@@ -1,0 +1,159 @@
+# prompt-jail
+
+prompt-jail creates and manages isolated sandboxes in which AI coding agents run, on Linux, Windows and Proxmox, with files, network and secrets closed by default. This glossary fixes the words the project uses for the parts of that system.
+
+## Language
+
+### Sandbox anatomy
+
+**Sandbox**:
+The unit prompt-jail creates and manages: one agent container, its gateway, the internal network between them and the sandbox's volumes.
+_Avoid_: Jail, container (for the whole), environment
+
+**Agent container**:
+The container inside a sandbox in which agents, tools and modules run. Its only network peer is the gateway.
+_Avoid_: Sandbox container, workload container, main container
+
+**Gateway**:
+The prompt-jail-owned container that is the agent container's only network peer. It enforces the allow-list, runs the credential broker, owns all inbound access and writes the runtime audit events.
+_Avoid_: Proxy, sidecar, companion, firewall
+
+**Helper**:
+The prompt-jail program that runs as the first process in the agent container. It supervises declared services and serves the management endpoint.
+_Avoid_: Init, supervisor, agent, daemon
+
+**Build container**:
+A throwaway container in which a definition's steps run, behind its own gateway that allows only the hosts the definition declares.
+_Avoid_: Builder, fetch container
+
+**Workstation**:
+The machine on which the user runs the CLI and keeps the vault and the state store. On the local backends it also runs the sandboxes; with Proxmox it does not.
+_Avoid_: Host (ambiguous on Proxmox), client, local machine
+
+### What runs in a sandbox
+
+**Agent**:
+An AI coding agent program installed in a sandbox, such as Claude Code or Codex CLI.
+_Avoid_: Using "agent" for any part of prompt-jail itself
+
+**Tool**:
+A program installed in a sandbox that manages or analyses agent work, such as T3 Code or Token Tracker.
+_Avoid_: Plugin, add-on
+
+**Module**:
+A ready-made set of software for one kind of work, such as `python` or `postgresql`, built into the sandbox's image.
+_Avoid_: Workload image, feature, layer
+
+**Component**:
+Anything that can be installed into a sandbox: a module, an agent or a tool.
+_Avoid_: Package, plugin, extension
+
+**Definition**:
+The signed, declarative description of one component: typed install steps, services to supervise, and the hosts it needs while building and while running.
+_Avoid_: Recipe, manifest, spec, definition file
+
+**Catalogue**:
+The versioned, signed set of definitions that the project publishes separately from the prompt-jail binary.
+_Avoid_: Registry, index, repository, store
+
+**Declared hosts**:
+The host names a definition says its component needs. Build-time hosts apply to the build container; runtime hosts are added to the sandbox's allow-list when the component is installed.
+_Avoid_: Default allow-list, required endpoints
+
+### Configuration and state
+
+**Definition file**:
+`sandbox.yaml`: the file that describes a sandbox. `create` reads it and `export` writes it; it is not the record of an existing sandbox.
+_Avoid_: Definition, config file, manifest
+
+**State store**:
+The per-sandbox record on the workstation of a sandbox's effective configuration. It is the source of truth for an existing sandbox.
+_Avoid_: Sandbox configuration, config, database
+
+**Backend**:
+A technology that runs sandboxes: Podman, WSL Containers or Proxmox LXC.
+_Avoid_: Runtime, platform, provider, engine
+
+**Adapter**:
+The part of prompt-jail that drives one backend behind the common backend interface.
+_Avoid_: Driver, plugin
+
+**Capability**:
+Something a backend declares it can do, such as sharing a folder from the workstation. The core refuses an operation whose capability is missing.
+_Avoid_: Feature flag, support level
+
+**Supported environment**:
+A setup in which an existing adapter is run and tested without an adapter of its own, such as the Linux build inside a WSL 2 distribution.
+_Avoid_: Backend, platform
+
+### Openings
+
+**Opening**:
+Any explicit grant that widens what a sandbox may reach: a shared folder, an allow-list entry, a granted credential, a published port or an access path. Every opening is visible in `inspect` and can be closed.
+_Avoid_: Permission, exception, hole
+
+**Allow-list**:
+The host names a sandbox may reach, enforced by its gateway. It consists of the declared hosts of installed components and entries the user added.
+_Avoid_: Whitelist, firewall rules, egress policy
+
+**Network mode**:
+One of `allowlist`, `none` and `full`. All three are enforced by the gateway.
+_Avoid_: Network policy, profile
+
+**Workstation service**:
+A service on the workstation that a sandbox may reach because the user allowed it by name and one port; the gateway forwards that port only.
+_Avoid_: Host service, host access, localhost access
+
+**Shared folder**:
+A folder on the workstation that the agent container may see; read-only unless marked writable. Available on the local backends only.
+_Avoid_: Bind mount (in user-facing text), mount
+
+**Project folder**:
+The one shared folder opened with `--project`, with write access, at `/workspace`.
+_Avoid_: Workspace (when it is a shared folder)
+
+**Workspace**:
+The copy of a repository that `--repo` clones onto a volume at `/workspace`. It belongs to the sandbox and works on every backend.
+_Avoid_: Project folder (when it is a clone), checkout
+
+**Volume**:
+Storage that belongs to a sandbox and survives rebuilds of the agent container.
+_Avoid_: Mount, disk, shared folder
+
+**Snapshot**:
+A saved copy of a sandbox's state store record and its own volumes. Shared folders are not part of it.
+_Avoid_: Backup, checkpoint, image
+
+### Credentials and access
+
+**Vault**:
+The encrypted store on the workstation in which prompt-jail keeps secrets.
+_Avoid_: Keychain (that holds the vault's key), secret store
+
+**Brokered secret**:
+A secret the gateway uses on the agent's behalf and holds in memory only. It never enters the agent container.
+_Avoid_: Injected secret, proxy secret
+
+**Placed secret**:
+A secret that a program inside the agent container must hold itself, mounted there in memory. An agent can read it.
+_Avoid_: Injected secret, mounted secret
+
+**Credential broker**:
+The gateway function through which Git in the agent container reaches a connected provider: it checks host and organisation and adds the token.
+_Avoid_: Git broker, Git proxy, token proxy
+
+**Management channel**:
+The path the CLI uses to run commands in a sandbox, copy files in and hand over secrets: the runtime's native exec on the local backends, and SSH through the gateway on Proxmox.
+_Avoid_: Control channel, admin SSH, exec channel
+
+**User-facing SSH**:
+The SSH access a user switches on with `ssh enable` to connect an editor or a terminal, relayed by the gateway. Off by default and separate from the management channel.
+_Avoid_: SSH (unqualified), management SSH
+
+**Network pool**:
+The set of isolated networks an administrator creates once on a Proxmox server for prompt-jail to use, one per sandbox or build container.
+_Avoid_: VNet pool, bridge pool
+
+**Audit log**:
+The record on the workstation of what happened to and in a sandbox: the CLI's own actions plus the runtime events the gateway wrote and the CLI collected.
+_Avoid_: Log, history, trace

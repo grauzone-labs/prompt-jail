@@ -1,0 +1,17 @@
+---
+status: accepted
+---
+
+# All inbound access terminates at the gateway
+
+The concept placed the token-gated reverse proxy, the user-facing SSH server's published port and Tailscale inside the container the agent controls. We move all three to the gateway: it owns the sandbox's one published port and the reverse proxy, relays user-facing SSH to the agent container, and runs Tailscale as an embedded library. The agent container publishes nothing. An agent can then neither read the access token nor tamper with the check, and Tailscale's own traffic never appears on the sandbox's allow-list, so the tailnet cannot become a way around it.
+
+## Considered options
+
+- **Keep all three in the agent container.** Rejected: the token and its check sit within the agent's reach, and Tailscale's control and relay hosts would have to be on the allow-list.
+- **Split:** reverse proxy and SSH relay in the gateway, Tailscale in the agent container. Rejected: it keeps the allow-list conflict.
+
+## Consequences
+
+- The gateway is the whole trusted core: DNS, egress forwarding, credential broker, reverse proxy, SSH relay, Tailscale and audit. A flaw there affects everything.
+- Adding a tool with a web interface later is a route change in the gateway, not a new published port.
