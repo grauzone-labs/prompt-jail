@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1344" height="918" viewBox="0 0 1344 918"><defs>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#B9B9AF"/></marker>
+  <marker id="b" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" fill="#B9B9AF"/></marker>
+</defs><rect width="1344" height="918" fill="#FFFFFF"/><text x="44" y="50" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="27" font-weight="600" fill="#1F1F1E" text-anchor="start">Five layers stand between an agent and your machine</text>
+<rect x="42" y="85" width="1260" height="84" rx="12" fill="#FFFFFF" stroke="#C9C9C1" stroke-width="2"/>
+<text x="672" y="134" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="21" font-weight="400" fill="#1F1F1E" text-anchor="middle">AI agent: may be faulty, or manipulated by content it reads</text>
+<rect x="42" y="198" width="1260" height="98" rx="12" fill="#EDEDEB" stroke="#C9C9C1" stroke-width="2"/>
+<text x="72" y="255" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">1 File system</text>
+<text x="410" y="240" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="20" font-weight="400" fill="#1F1F1E" text-anchor="start">Sees only the folders you share</text>
+<text x="410" y="268" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="20" font-weight="400" fill="#4A4A47" text-anchor="start">Read-only unless you allow writing</text>
+<rect x="42" y="311" width="1260" height="98" rx="12" fill="#EDEDEB" stroke="#C9C9C1" stroke-width="2"/>
+<text x="72" y="368" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">2 Network</text>
+<text x="410" y="353" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="20" font-weight="400" fill="#1F1F1E" text-anchor="start">Outbound: only addresses on the allow-list</text>
+<text x="410" y="381" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="20" font-weight="400" fill="#4A4A47" text-anchor="start">Inbound: web interfaces and SSH on localhost only</text>
+<rect x="42" y="424" width="1260" height="98" rx="12" fill="#EDEDEB" stroke="#C9C9C1" stroke-width="2"/>
+<text x="72" y="481" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">3 Credentials</text>
+<text x="410" y="466" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="20" font-weight="400" fill="#1F1F1E" text-anchor="start">Encrypted vault on the host, key in the OS keychain</text>
+<text x="410" y="494" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="20" font-weight="400" fill="#4A4A47" text-anchor="start">Reach a sandbox in memory only, and only if granted</text>
+<rect x="42" y="537" width="1260" height="98" rx="12" fill="#EDEDEB" stroke="#C9C9C1" stroke-width="2"/>
+<text x="72" y="594" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">4 Privileges</text>
+<text x="410" y="579" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="20" font-weight="400" fill="#1F1F1E" text-anchor="start">Rootless container or its own virtual machine, non-root user, no extra capabilities</text>
+<text x="410" y="607" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="20" font-weight="400" fill="#4A4A47" text-anchor="start">CPU, memory and disk limits</text>
+<rect x="42" y="650" width="1260" height="98" rx="12" fill="#EDEDEB" stroke="#C9C9C1" stroke-width="2"/>
+<text x="72" y="707" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">5 Software supply</text>
+<text x="410" y="692" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="20" font-weight="400" fill="#1F1F1E" text-anchor="start">Images and packages pinned and verified before use</text>
+<text x="410" y="720" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="20" font-weight="400" fill="#4A4A47" text-anchor="start">No hidden self-updates</text>
+<rect x="42" y="778" width="1260" height="84" rx="12" fill="#E3ECF6" stroke="#2A7ADE" stroke-width="3"/>
+<text x="672" y="828" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="middle">Your machine: files, accounts and network stay out of reach</text></svg>

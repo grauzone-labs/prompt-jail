@@ -16,33 +16,11 @@ Containers limit these risks, but setting them up safely takes container know-ho
 
 ## The solution
 
-prompt-jail puts every agent into a sandbox: an isolated container that sees only the project folder, the network addresses and the credentials it was explicitly given. The developer needs no container knowledge – prompt-jail drives Podman, WSL Containers or Proxmox behind one set of commands.
+prompt-jail puts every agent into a sandbox: an isolated agent container that sees only the project folder, the network addresses and the credentials it was explicitly given. All its network traffic passes through a small gateway that prompt-jail runs beside it. The developer needs no container knowledge – prompt-jail drives Podman, WSL Containers or Proxmox behind one set of commands.
 
-**An agent sees only what its sandbox was given**
+![An agent sees only what its sandbox was given: on your machine, the prompt-jail CLI creates and controls the sandbox, shared folders reach only the agent container, and the vault hands Git tokens to the gateway and other secrets to the agent container, in memory only. Inside the sandbox, the agent container holds agents, tools and workload modules and sends all traffic to the gateway, which reaches the optional LLM proxy and the allow-listed internet addresses.](prompt-jail-architecture.svg)
 
-```mermaid
-flowchart LR
-  subgraph HOST["Your machine"]
-    CLI["prompt-jail CLI<br/>Controls every sandbox<br/>Same commands everywhere"]
-    FOLDER["Project folder<br/>Only folders you share<br/>Read-only by default"]
-    VAULT["Encrypted vault<br/>Tokens and keys, encrypted<br/>Key kept in the OS keychain"]
-    subgraph SANDBOX["Sandbox (isolated container): no admin rights, limited resources"]
-      direction TB
-      AGENTS["Agents<br/>Claude Code, Codex, Copilot CLI<br/>Qwen Code, Mistral Vibe, Hermes and more"]
-      TOOLS["Tools<br/>T3 Code, Paperclip, Token Tracker<br/>Web interfaces on localhost only"]
-      MODULES["Workload modules<br/>Azure, .NET, Python, databases, web<br/>Added on top of one base image"]
-    end
-  end
-  PROXY["LLM proxy (optional)<br/>On this machine or on another host<br/>Holds the provider logins<br/>Sandbox gets a proxy token"]
-  NET["Internet<br/>Only addresses on the allow-list can be reached"]
-  CLI -->|creates and controls| SANDBOX
-  FOLDER <-->|shared folders only| SANDBOX
-  VAULT -->|secrets, in memory only| SANDBOX
-  SANDBOX -->|model requests| PROXY
-  SANDBOX -->|allow-list only| NET
-```
-
-The CLI and the vault stay on the host; agents, tools and workload modules run inside the sandbox. The optional LLM proxy can run on the same machine or on another host. The same picture applies on all four backends: Podman on Linux, Podman in WSL 2, WSL Containers and Proxmox LXC, where the sandbox runs on a separate server.
+The CLI and the vault stay on your machine, the workstation. Agents, tools and workload modules run in the agent container. The gateway beside it is the agent container's only network peer: it carries the allow-list, the credential broker, all inbound access and the audit log, outside the agent's reach. The optional LLM proxy can run on the same machine or on another host. The same picture applies on all three backends: Podman on Linux, WSL Containers on Windows and Proxmox LXC, where the sandbox runs on a separate server. Podman inside WSL 2 is a supported environment: the Linux build of prompt-jail runs inside the WSL distribution and uses the Linux Podman backend.
 
 ## Why prompt-jail
 
@@ -50,7 +28,7 @@ The CLI and the vault stay on the host; agents, tools and workload modules run i
 | --- | --- |
 | Secure by default | A new sandbox has no access to host files, no outbound network and no credentials until something is explicitly allowed. |
 | No container know-how needed | A wizard or a single command creates a ready-to-use sandbox; `doctor` and `setup` take care of the prerequisites. |
-| The same on every platform | Identical commands and definition files on Linux, Windows and Proxmox; one Go codebase, one binary per platform. |
+| The same on every platform | Identical commands on Linux, Windows and Proxmox; a definition file that takes its project from a repository works on every backend; one Go codebase, one binary per platform. |
 | Batteries included | Nine agents, modular workload images (Azure, .NET, Python, databases, web) and tools such as T3 Code, Paperclip and Token Tracker install with one command each. |
 | Reproducible and shareable | One definition file describes a sandbox completely; a team shares it and everyone gets the same environment. |
 | Credentials stay protected | Tokens live in an encrypted vault on the host; an optional LLM proxy keeps provider logins out of the sandboxes entirely. |
@@ -65,7 +43,7 @@ The primary users are developers and technically skilled power users who run LLM
 | Throwaway experiments | Create a sandbox, let the agent try something, discard it completely afterwards. |
 | Team standard | A shared definition file gives every team member the same agent environment on Linux or Windows. |
 | Controlled network access | The agent may reach only allowed endpoints (e.g. LLM API, package registry). |
-| Snapshot and reset | Save a known-good state and roll back after a failed agent run. |
+| Snapshot and reset | Save a known-good state of the sandbox's own storage and roll back after a failed agent run. |
 
 ## Quick start
 
@@ -89,22 +67,27 @@ The same sandbox as a single command, for those who prefer it:
 prompt-jail create myproject --project ~/src/myproject --modules python --agents claude-code
 ```
 
-It reads: create a sandbox named `myproject`, share the project folder with it, add the Python tools and install Claude Code. Everything not mentioned stays closed: no other folders, no credentials, and no network beyond the agent's own model provider.
+It reads: create a sandbox named `myproject`, share the project folder with it, add the Python tools and install Claude Code. Everything not mentioned stays closed: no other folders, no credentials, and no network beyond the model provider addresses that installing Claude Code opens. A sandbox with nothing installed has no outbound network at all.
 
 ## Terms in plain words
 
 | Term | Meaning |
 | --- | --- |
-| Sandbox | An isolated environment (a container) in which agents and tools run. What happens inside cannot touch the rest of the machine. |
+| Sandbox | An isolated environment in which agents and tools run: an agent container plus its gateway. What happens inside cannot touch the rest of the machine. |
+| Agent container | The container inside a sandbox where agents, tools and modules run. It has no way out to the network except through the gateway. |
+| Gateway | A small container that prompt-jail runs beside the agent container. All traffic into and out of the sandbox passes through it, so the allow-list, the credential broker and the audit log sit outside the agent's reach. |
+| Workstation | The machine on which you run prompt-jail and keep the vault. On Linux and Windows it also runs the sandboxes; with Proxmox the sandboxes run on a separate server. |
 | Backend | The technology that runs the sandbox: Podman, WSL Containers or Proxmox LXC. prompt-jail picks one automatically. |
 | Module | A ready-made set of tools for one kind of work, e.g. `python` or `postgresql`. |
-| Project folder (bind mount) | A folder on your machine that the sandbox may see. Changes are visible on both sides. |
+| Component | Anything that can be installed into a sandbox: a module, an agent or a tool. Each is described by a signed definition from the catalogue. |
+| Project folder (bind mount) | A folder on your machine that the sandbox may see. Changes are visible on both sides. Available on the two local backends; a sandbox on Proxmox takes its project from a repository. |
 | Volume | Storage that belongs to the sandbox and survives rebuilds, e.g. for a database. It is not a folder on your machine. |
 | Allow-list | The list of internet addresses a sandbox may reach. Everything else is blocked. |
 | Vault | The encrypted store on your machine in which prompt-jail keeps tokens and keys. |
 | Unprivileged (rootless) | The sandbox runs without administrator rights on your machine. |
 | Localhost (loopback) | An address that only your own machine can reach, not the network. |
-| Definition file | `sandbox.yaml`: a text file that describes a sandbox, so it can be recreated or shared. |
+| Definition file | `sandbox.yaml`: a text file that describes a sandbox, so it can be created again or shared. It is read when a sandbox is created and written by `export`. |
+| State store | The record prompt-jail keeps on the workstation of everything a sandbox was given. It is the source of truth for an existing sandbox. |
 
 ## Command overview
 
@@ -140,36 +123,19 @@ Rules that keep the commands easy to use:
 
 Security is the starting state of every sandbox, not an option: everything is closed until the user opens it, and every opening is explicit, visible and reversible.
 
-**Five layers stand between an agent and your machine**
-
-```mermaid
-flowchart TB
-  AGENT["AI agent: may be faulty, or manipulated by content it reads"]
-  subgraph LAYERS["Five layers of protection, all active by default"]
-    direction TB
-    L1["1 File system<br/>Sees only the folders you share<br/>Read-only unless you allow writing"]
-    L2["2 Network<br/>Outbound: only addresses on the allow-list<br/>Inbound: web interfaces and SSH on localhost only"]
-    L3["3 Credentials<br/>Encrypted vault on the host, key in the OS keychain<br/>Reach a sandbox in memory only, and only if granted"]
-    L4["4 Privileges<br/>Rootless container or its own virtual machine, non-root user, no extra capabilities<br/>CPU, memory and disk limits"]
-    L5["5 Software supply<br/>Images and packages pinned and verified before use<br/>No hidden self-updates"]
-    L1 --- L2 --- L3 --- L4 --- L5
-  end
-  MACHINE["Your machine: files, accounts and network stay out of reach"]
-  AGENT --- L1
-  L5 --- MACHINE
-```
+![Five layers stand between an agent and your machine: file system, network, credentials, privileges and software supply.](prompt-jail-security-layers.svg)
 
 All five layers are active in every new sandbox without any configuration; an agent has to get past each of them to reach the host.
 
 | Principle | How prompt-jail applies it |
 | --- | --- |
-| Closed by default | A new sandbox has no host files, no outbound network, no credentials, no SSH and no remote access. Web interfaces are reachable on localhost only. |
-| Least privilege | Unprivileged (rootless) containers, a non-root user inside, no extra kernel capabilities, no privilege escalation, and never access to the host's container engine. Docker Engine and Docker Desktop are excluded for this reason. WSL Containers, which use a Docker engine internally, isolate each session in its own virtual machine instead. |
-| Secrets stay out of sandboxes | Credentials are stored encrypted on the host, with the key in the operating system's keychain. They never appear in images, definition files, snapshots, exports or logs. |
-| Controlled network | Each sandbox has its own allow-list. Agents and tools bring only the addresses they need; Tailscale and SSH cannot be used to route around it. |
-| Verified software | Images are pinned and signature-checked; agent and tool packages are pinned and checksum-verified. Nothing updates itself unnoticed. |
+| Closed by default | A new sandbox has no host files, no outbound network, no credentials, no user-facing SSH and no remote access. Web interfaces are reachable on localhost only. |
+| Least privilege | Unprivileged (rootless) containers, a non-root user inside, no extra kernel capabilities, no privilege escalation, and never access to the host's container engine. Docker Engine and Docker Desktop are excluded for this reason. WSL Containers, which use a Docker engine internally, isolate through the virtual machine instead: prompt-jail gives every sandbox its own session, and so its own virtual machine. |
+| Secrets stay out of sandboxes | Credentials are stored encrypted on the workstation, with the key in the operating system's keychain. They never appear in images, definition files, snapshots, exports or logs. A Git token is handed to the gateway in memory when the sandbox starts and never enters the agent container. |
+| Controlled network | Each sandbox has its own allow-list, enforced by its gateway: the agent container can reach nothing else. Agents and tools bring only the addresses they declare; Tailscale and SSH access run through the gateway and cannot be used to route around it. |
+| Verified software | The base image and every module, agent and tool definition are signature-checked; packages are pinned, with checksums for their whole dependency tree. Nothing updates itself unnoticed. |
 | Explicit and reversible | Every opening is a named command or a line in the definition file, has an off switch, and shows up in `prompt-jail inspect`. |
-| Transparent | `--dry-run` shows what a command would do. An audit log records sandbox creation, every opening, credential use and SSH connections. |
+| Transparent | `--dry-run` shows what a command would do. An audit log records sandbox creation, every opening, credential use, SSH connections and refused addresses; the gateway writes the runtime events where the agent cannot reach them. |
 | Limited damage | Resource limits, snapshots and throwaway sandboxes keep mistakes cheap; one sandbox cannot reach another. |
 
 **What a sandbox protects against – and what remains**
@@ -178,24 +144,48 @@ A sandbox limits the damage an agent can do. It does not make an agent trustwort
 
 | Threat | Protection | What remains |
 | --- | --- | --- |
-| Agent deletes or changes files | Only shared folders are visible, read-only by default; snapshots allow a reset. | A shared folder with write access can still be damaged; Git and snapshots are the safety net. |
+| Agent deletes or changes files | Only shared folders are visible, and they are read-only unless shared as the project folder; snapshots allow a reset of the sandbox's own storage. | The project folder is shared with write access and can still be damaged. A snapshot does not cover folders on your machine; Git is the safety net there. |
 | Agent reads keys and tokens on the machine | The home directory, SSH keys and browser profiles of the host are not visible. | A credential granted to a sandbox can be used by the agent in it. Grant narrowly scoped, short-lived tokens. |
-| Agent sends data out | Outbound traffic is blocked except for the allow-list. | Allowed addresses (model provider, Git host, package registry) remain possible channels. |
+| Agent sends data out | Outbound traffic is blocked except for the allow-list. Names that are not allowed are never looked up, so DNS cannot carry data out. | Allowed addresses (model provider, Git host, package registry) remain possible channels. The gateway filters by host name and does not open encrypted traffic, so it cannot see what is sent to an allowed host. |
 | Compromised package or tool | It runs unprivileged inside the sandbox; versions are pinned and verified. | It can affect the shared project folder and use granted credentials. |
-| Break-out of the container | Unprivileged containers with hardened defaults; on Windows the sandbox also runs inside the WSL virtual machine, on Proxmox on a separate server. | Vulnerabilities in the kernel or the container engine; `doctor` warns about outdated versions. |
-| Access to tools from the network | Web interfaces and SSH listen on localhost only and require a per-sandbox token; remote access only through the user's private Tailscale network. | A compromised device inside that Tailscale network. |
-| Editor connection used against the host | SSH is off by default; forwarding from the sandbox back to the host is blocked. | VS Code Remote-SSH trusts the remote side: Microsoft's security note says a compromised remote could run code on the local machine (see SSH access). |
+| Break-out of the container | Unprivileged containers with hardened defaults; on Windows every sandbox runs in its own virtual machine, on Proxmox on a separate server. | Vulnerabilities in the kernel or the container engine; `doctor` warns about outdated versions. On Windows the agent container and its gateway share one virtual machine, so a break-out reaches that sandbox's own gateway, but no other sandbox. |
+| Access to tools from the network | Web interfaces and SSH are published on localhost only and require a per-sandbox token, which the gateway checks outside the agent's reach; remote access only through the user's private Tailscale network. | A compromised device inside that Tailscale network. |
+| Editor connection used against the host | User-facing SSH is off by default; forwarding from the sandbox back to the host is blocked. | VS Code Remote-SSH trusts the remote side: Microsoft's security note says a compromised remote could run code on the local machine (see SSH access). |
+
+## The gateway
+
+Every sandbox consists of two containers: the agent container and its gateway. The agent container sits on an internal network without a route to the outside, and the gateway is its only peer. Everything that must stay out of an agent's reach therefore lives in the gateway.
+
+| Function | How the gateway does it |
+| --- | --- |
+| Outbound traffic | The gateway is the agent container's only DNS resolver. For an allowed name it answers with its own address and forwards the connection to the real host, which it reads from the TLS handshake (SNI) or the HTTP `Host` header. For every other name it answers "no such name" and looks nothing up. |
+| Credential broker | Git inside the agent container is pointed at an endpoint on the gateway. The gateway checks the host and organisation, adds the token and opens the encrypted connection to the provider. |
+| Inbound access | The gateway owns the sandbox's one published port and runs the token-gated reverse proxy for web interfaces, the relay for user-facing SSH, and Tailscale. The agent container publishes nothing. |
+| Services on the workstation | A service such as an LLM proxy or Ollama is allowed by name and one port. The gateway presents it to the agent container under a fixed internal name and forwards that port only. |
+| Audit log | The gateway writes runtime events (each brokered Git request, each SSH connection, each refused name) to a small volume that only the gateway mounts. The CLI collects them into the log on the workstation whenever it talks to the sandbox. |
+
+Limits that follow from this design:
+
+- **Host names, not content:** the gateway does not open encrypted traffic and installs no certificate in the sandbox. Allow-lists are per host name, not per path, and the audit log records host names for general traffic and full addresses only for brokered Git.
+- **HTTPS and HTTP only:** only TLS connections that name their host and plain HTTP pass. Git works over HTTPS through the broker; Git over SSH does not. Any other protocol, such as an external database, needs an explicit `host:port` entry that the gateway maps to a dedicated port.
+- **No background service on the workstation:** prompt-jail runs no daemon in phase 1. The gateway is the long-lived part of each sandbox, and the CLI talks to it only while a command runs.
+- **Nothing kept in the gateway:** the gateway is one program from the prompt-jail repository, released together with the CLI. It keeps no state except the audit volume, so an update replaces it at the next `start`, which briefly drops the agent's connections.
+
+Inside the agent container, a small prompt-jail helper runs as the first process on every backend. It starts and stops the services that modules and tools declare, reports their state to the CLI, and runs as root while agents do not, so an agent cannot change which services run.
 
 ## Scope of phase 1
 
-Phase 1 supports four platform/runtime combinations. Each is implemented as its own backend adapter behind a common interface.
+Phase 1 supports three backends. Each is implemented as its own backend adapter behind a common interface. Proxmox is built last, but the interface is designed for it from the start, because it is the only backend whose sandboxes do not run on the workstation.
 
 | Backend | Host OS | Runtime | Control path | Notes |
 | --- | --- | --- | --- | --- |
-| Linux + Podman | Linux (x86\_64, arm64) | Podman (rootless preferred) | Podman REST API via socket, or `podman` CLI | Reference backend; most mature isolation options. |
-| Windows + WSL + Podman | Windows 11 | Podman inside WSL 2 (`podman machine`) | Podman REST API forwarded to Windows, or `podman` CLI | Reuses most of the Linux adapter logic. |
-| Windows + WSL Containers | Windows 11 | WSL Containers (`wslc`), generally available since WSL 3.0.1 (Sep 2026) | `wslc` CLI first; native WSL container API later | Newest runtime; every session runs in its own virtual machine with its own disk, separate from the WSL 2 distributions, with a Docker engine inside; the virtual machine is the isolation boundary; no Compose support yet. |
-| Proxmox VE + LXC | Proxmox VE 9.1 or later (x86\_64) | Unprivileged LXC containers | Proxmox VE REST API with an API token, run from the user's workstation | Sandboxes run on a remote server; prompt-jail builds classic LXC templates from the same modules, because the OCI import of Proxmox VE is still a technology preview; an LLM proxy, if used, is reached over the network. |
+| Linux + Podman | Linux (x86\_64, arm64) | Podman (rootless) | `podman` command and its native exec | Reference backend; built first. |
+| Windows + WSL Containers | Windows 11 | WSL Containers (`wslc`), generally available since WSL 3.0.1 (Sep 2026) | `wslc` command and its native exec; native WSL container API later | Newest runtime; a session is one virtual machine with its own disk and a Docker engine inside, separate from the WSL 2 distributions. prompt-jail uses one session per sandbox, so the virtual machine is the isolation boundary between sandboxes; no Compose support yet. |
+| Proxmox VE + LXC | Proxmox VE 9.1 or later (x86\_64) | Unprivileged LXC containers | Proxmox VE REST API with an API token for lifecycle; a management SSH channel through the gateway for commands, because the API cannot run a command in a container | Built last. Sandboxes run on a remote server; the project comes from a repository, not a shared folder; prompt-jail builds LXC templates on the server from the same definitions, because the OCI import of Proxmox VE is still a technology preview; an administrator prepares a pool of isolated networks once; an LLM proxy, if used, is reached over the network. |
+
+**Supported environment: Podman inside WSL 2.** There is no separate backend for Podman on Windows. A user who prefers Podman runs the Linux build of prompt-jail inside their WSL distribution, where it uses the Linux + Podman backend unchanged. The Windows build supports WSL Containers only. Inside WSL the vault key is protected by a passphrase file, and the Windows `doctor`, `setup` and wizard do not manage this environment. This support still depends on a hands-on check of Podman's networks inside WSL 2 (see Open questions).
+
+**Backends declare what they can do.** Sharing a folder from the workstation is a capability of the two local backends. Where a capability is missing, prompt-jail refuses with a message that names the alternative: on Proxmox, `--project` points to `--repo`.
 
 Architectures: x86\_64 is mandatory for all backends; arm64 is mandatory on Linux and a goal on Windows.
 
@@ -216,9 +206,10 @@ prompt-jail create demo --backend podman
 prompt-jail create demo --backend wslc
 
 # Proxmox: store the API token once, register the server, then create a sandbox on it
+# (the project comes from a repository, because a folder on your machine cannot be shared with a remote server)
 prompt-jail secret add pve-token --type proxmox-api-token
 prompt-jail backend add proxmox --url https://pve01.example.local:8006 --secret pve-token
-prompt-jail create demo --backend proxmox --node pve01
+prompt-jail create demo --backend proxmox --node pve01 --repo https://github.com/example/demo.git
 ```
 
 ## Functional objectives
@@ -228,42 +219,44 @@ prompt-jail create demo --backend proxmox --node pve01
 - Detect the host OS, installed runtimes (Podman, WSL version, `wslc`, Proxmox VE access) and their versions.
 - `prompt-jail doctor` checks all prerequisites and reports each one as OK, missing or outdated, with the reason and the fix.
 - `prompt-jail setup` installs or updates missing prerequisites for the selected backend.
-- Select a backend automatically, with manual override. On Windows, WSL Containers are the default; Podman in WSL 2 is used when the user chooses it.
+- Select a backend automatically, with manual override. On Windows the backend is WSL Containers; users who prefer Podman run the Linux build of prompt-jail inside their WSL distribution.
 
 Rules for `setup`:
 
 - It always shows a plan first (what will be installed, from where, and whether admin rights or a reboot are needed) and asks for confirmation; `--dry-run` shows only the plan, `--yes` skips the confirmation for scripted use.
 - It uses the platform's standard package sources (e.g. apt/dnf on Linux, `wsl --install` / `wsl --update` and winget on Windows) instead of downloading binaries itself.
-- It requests admin rights only for the steps that need them and never changes anything on a Proxmox VE server; for Proxmox it only checks access and reports what an administrator must do.
+- It requests admin rights only for the steps that need them and never changes anything on a Proxmox VE server; for Proxmox it only checks access and reports what an administrator must do, including the one-time creation of the pool of isolated networks.
 - After running, it calls `doctor` again and shows the result.
 
 | Backend | `doctor` checks | `setup` installs or fixes |
 | --- | --- | --- |
 | Linux + Podman | Podman version, rootless setup (subuid/subgid ranges), user namespaces, cgroups v2 | Podman and its rootless helpers via the distribution's package manager; subuid/subgid entries |
-| Windows + WSL + Podman | WSL installed and version, virtualisation enabled, Podman and `podman machine` present and running | WSL feature and WSL update; Podman via winget; initialises and starts the Podman machine |
+| Linux build inside WSL 2 | As Linux + Podman, inside the distribution | As Linux + Podman, inside the distribution; nothing on the Windows side |
 | Windows + WSL Containers | WSL version that includes WSL Containers, `wslc` available, not blocked by policy | `wsl --update`; reports if an Intune policy blocks WSL Containers |
-| Proxmox VE + LXC | API reachable, token valid and permitted, Proxmox VE version, storage for templates | Nothing on the server; stores the API token in the vault and lists required permissions |
+| Proxmox VE + LXC | API reachable, token valid and permitted, Proxmox VE version, storage for templates, network pool present and usable | Nothing on the server; stores the API token in the vault, lists required permissions and prints the steps for the administrator |
 | All backends | Credential vault and OS keychain available, LLM proxy reachable (if registered) | Initialises the credential vault |
 
 **Sandbox lifecycle**
 
 - Create, start, stop, attach to, list and delete sandboxes.
 - Execute commands inside a sandbox and open an interactive shell.
-- Snapshot and restore a sandbox state where the backend supports it.
+- Snapshot and restore a sandbox on every backend. A snapshot contains the sandbox's record from the state store and the sandbox's own volumes, including the workspace of a sandbox created with `--repo`. Folders shared from your machine are not included.
 - Add and remove agents and tools in a running sandbox, without recreating or restarting it (see Supported agents and Supporting tools).
+- The agent container is disposable: prompt-jail can rebuild it from the state store at any time. Everything that must survive lives on volumes: the home directory, agent configuration and logins, tool state and SSH host keys. Anything installed by hand inside the container is lost on a rebuild, so prompt-jail warns before it recreates a container.
+- `configure` applies a change to the running sandbox where the runtime allows it; otherwise it recreates the container after confirmation.
 - Update agents and tools in a running sandbox, check for available updates and roll back a failed update (see Updates below).
 - `create` builds and starts a sandbox in one step (`--no-start` only builds it). `delete` asks for confirmation and keeps volumes unless told otherwise.
 
 **Updates for agents and tools**
 
 - **Check:** `prompt-jail update --check` lists installed and available versions of all agents and tools, per sandbox or across all sandboxes.
-- **Update:** agents and tools are updated individually or all at once, in a running sandbox; the toolkit fetches and verifies the packages itself, as for an installation.
+- **Update:** agents and tools are updated individually or all at once, in a running sandbox; the toolkit installs and verifies the packages in a build container, as for an installation.
 - **Pinning:** a version can be pinned in the definition file or on the command line (e.g. `qwen-code@1.4`); pinned agents and tools are skipped by bulk updates until the pin is changed.
-- **Safety net:** before an update, the toolkit takes a snapshot where the backend supports it, and backs up the tool's state volume (e.g. the Paperclip database); `--rollback` restores the previous version.
+- **Safety net:** before an update, the toolkit takes a snapshot, which includes the tool's state volume (e.g. the Paperclip database); `--rollback` restores the previous version.
 - **No hidden self-updates:** where an agent or tool updates itself automatically, the toolkit turns this off by default, so versions only change through `prompt-jail` and sandboxes stay reproducible.
-- **Recorded:** the installed version is stored in the sandbox configuration, so `export` and rebuilds use the same version.
+- **Recorded:** the installed version is stored in the state store, so `export` and rebuilds use the same version.
 - **Configuration and integrations survive:** after an update, the toolkit re-applies the tool configuration, proxy settings, hooks (e.g. Token Tracker) and port forwardings.
-- - **Automatic update on start (optional):** with `--auto-update on-start`, the toolkit checks for and installs updates every time the sandbox starts, before agents and tools are launched. The scope can be limited to agents or tools, pinned versions are respected, and the usual snapshot and backup are taken first. If an update fails or the package source is unreachable, the sandbox starts with the previous versions and shows a warning. The option is off by default, since it lengthens the start and makes sandboxes less reproducible.
+- **Automatic update on start (optional):** with `--auto-update on-start`, the toolkit checks for and installs updates every time the sandbox starts, before agents and tools are launched. The scope can be limited to agents or tools, pinned versions are respected, and the usual snapshot and backup are taken first. If an update fails or the package source is unreachable, the sandbox starts with the previous versions and shows a warning. The option is off by default, since it lengthens the start and makes sandboxes less reproducible.
 
   ```bash
   # Turn on automatic updates at every start (agents and tools)
@@ -286,6 +279,7 @@ Rules for `setup`:
 - A definition file is optional: every setting can also be given as a command-line option, so a sandbox can be created with a single command.
 - When both are used, command-line options override the values in the definition file.
 - `--export <file>` writes the effective configuration of a command-line call as a definition file; with `--dry-run` only the file is written and no sandbox is created. `prompt-jail export <sandbox>` does the same for an existing sandbox.
+- The source of truth for an existing sandbox is its record in the state store on the workstation. The definition file is read by `create` and written by `export`; editing the file afterwards does not change a sandbox. A sandbox is managed from the workstation that created it.
 
 **Setup wizard**
 
@@ -295,7 +289,7 @@ Rules for `setup`:
 2. **Workloads:** pick modules from a list (e.g. Web development, PostgreSQL, Azure DevOps).
 3. **Agents:** pick agents; choose proxy mode (if a proxy is registered) or direct mode.
 4. **Tools:** pick tools and their remote access (none or Tailscale).
-5. **Files and data:** add bind mounts for project folders and volumes for persistent data.
+5. **Files and data:** share project folders (local backends) or name the repository to clone, and add volumes for persistent data.
 6. **Network:** shows the allow-list suggested by the chosen modules and agents; entries can be added or removed.
 7. **Credentials:** set the Git identity, connect Azure DevOps or GitHub, and select existing secrets from the vault or add new ones without leaving the wizard.
 8. **Access and maintenance:** SSH on or off, automatic updates on start, resource limits.
@@ -319,14 +313,14 @@ prompt-jail wizard --defaults
 
 **Isolation controls**
 
-- Explicit, read-only-by-default mounts: bind mounts for project folders on the host and named volumes for persistent sandbox data.
-- Network modes: none, allow-list of hosts, full.
+- Explicit mounts: a shared folder is read-only unless marked writable; `--project` is the named opening that shares the project folder with write access; named volumes hold persistent sandbox data.
+- Network modes, all enforced by the gateway: `allowlist` (the default: declared and user-added addresses), `none` (no outbound network at all, even for installed agents) and `full` (every host name, still logged, still HTTPS and HTTP only, and still without access to the workstation or to other sandboxes).
 - CPU, memory and disk limits.
 - Secret injection (e.g. API keys) from the encrypted credential vault, without writing them into images or definition files.
 - Hardened container defaults on every backend: non-root user, no privilege escalation, no extra kernel capabilities, no host devices, and no access to the container engine's socket.
-- Sandboxes cannot reach each other or services on the host, except those explicitly allowed (e.g. an LLM proxy running on the host).
+- Sandboxes cannot reach each other or services on the workstation, except a service explicitly allowed by name and port (e.g. an LLM proxy or Ollama running there); the gateway forwards that one port and nothing else.
 - `prompt-jail inspect <sandbox>` lists everything a sandbox may access: folders, volumes, network addresses, credentials, published ports, SSH and remote access.
-- Proxmox: connections verify the server's certificate, and the API token is limited to a dedicated role and resource pool.
+- Proxmox: connections verify the server's certificate, the API token is limited to a dedicated role and resource pool, and prompt-jail uses only the isolated networks an administrator created for it.
 
 **Interfaces**
 
@@ -453,7 +447,7 @@ credentials: []         # further secrets from the vault, by name
 proxy: true
 ```
 
-A shared folder (bind mount) lets the sandbox see a folder on your machine; `--project <folder>` is the short form for sharing the project folder at `/workspace` with write access. A volume keeps data such as a database or a package cache across sandbox rebuilds without exposing any folder of your machine. Each backend maps volumes to its own mechanism: Podman volumes, named volumes in WSL Containers (optionally backed by a virtual disk with a size limit) and Proxmox VE mount points.
+A shared folder (bind mount) lets the sandbox see a folder on your machine. It is read-only unless marked writable. `--project <folder>` is the short form for sharing the project folder at `/workspace` with write access, because changing the project is the agent's job. `--repo <url>` clones a repository through the credential broker onto a volume at `/workspace` instead, and the work flows back by push; it works on every backend and is the way to bring a project into a Proxmox sandbox. A volume keeps data such as a database or a package cache across sandbox rebuilds without exposing any folder of your machine. Each backend maps volumes to its own mechanism: Podman volumes, named volumes in WSL Containers (optionally backed by a virtual disk with a size limit) and Proxmox VE mount points.
 
 ```bash
 # Create and list volumes (storage that survives sandbox rebuilds)
@@ -473,7 +467,7 @@ Sandbox images are built from one shared base image plus optional workload modul
 
 | Image | Purpose | Main contents |
 | --- | --- | --- |
-| Base | Foundation for every sandbox | Minimal Linux, non-root user, shell tools, Git, curl, CA certificates, runtime for CLI agents |
+| Base | Foundation for every sandbox | Ubuntu LTS, non-root user, the prompt-jail helper as first process, shell tools, Git, curl, CA certificates, runtime for CLI agents |
 | Azure DevOps | Working with Azure Repos, Pipelines and Boards | Git (through the credential broker), Azure CLI with the `azure-devops` extension (`az devops`, `az repos`, `az pipelines`, `az boards`) |
 | GitHub | Working with GitHub repositories, pull requests and issues | Git (through the credential broker), GitHub CLI (`gh`) |
 | Azure | Working with Microsoft Azure | Azure CLI, Azure Developer CLI (azd), Bicep, Azure PowerShell, Azure Functions Core Tools |
@@ -487,14 +481,24 @@ Sandbox images are built from one shared base image plus optional workload modul
 Design rules for the modules:
 
 - Every workload image derives from the base image; modules never depend on each other.
-- Modules can be combined in one sandbox (e.g. Web development + PostgreSQL); the toolkit composes the resulting image from the selected modules.
-- Database modules separate client tools (inside the agent sandbox) from the database server, which can run as its own container.
+- Modules can be combined in one sandbox (e.g. Web development + PostgreSQL); the toolkit builds the resulting image on the user's backend by running the selected modules' steps on top of the base.
+- Database modules separate client tools from the database server. In phase 1 the server runs inside the agent container as a supervised service under its own user, with its data on a volume; a server in its own container follows with the multi-container work of phase 3.
 - Each module has its own version and changelog, so it can be updated independently of the base.
 - Microsoft SQL Server on Linux is available for x86\_64 only, so this module's server part is not offered on arm64 hosts.
 - Teams can add their own modules following the same structure.
-- Published images are signed with Sigstore (cosign), and so are the LXC templates for Proxmox; the toolkit verifies the signature and pins each image by its digest, so a sandbox is always built from exactly the reviewed image.
+- The base image and every module definition are signed with Sigstore (cosign), and so is the base LXC template for Proxmox. The toolkit verifies the signatures, pins the base by its digest and records the digest of the locally built image in the state store. The signature covers the reviewed base and the reviewed install steps, not the final image, which is built locally.
 - Team modules are built locally from the given folder; the toolkit shows what a module installs before it is added.
-- For Proxmox, the toolkit builds LXC templates from the same module definitions. Modules therefore describe their installation steps independently of the image format.
+- For Proxmox, the toolkit builds LXC templates on the server from the same module definitions: it creates a temporary container from the uploaded base template, runs the module steps in it and converts the result into a template. Modules therefore describe their installation steps independently of the image format.
+
+**Definitions, catalogue and builds**
+
+Modules, agents and tools are all described the same way, and that description is what prompt-jail trusts.
+
+- **Definition:** a declarative YAML file with typed steps: distribution packages with pinned versions, a download with a checksum, an npm or pip install with a lockfile, files to place, services to supervise, the hosts needed while building and the hosts needed while running. A free-form `run` step exists for unusual installers and is shown prominently before a module is added.
+- **Build container:** steps that need the network never run in the sandbox. They run in a throwaway build container on the backend, started from the sandbox's own image behind its own gateway, which allows only the hosts the definition declares. Modules are built into the image there; agents and tools are installed into a self-contained directory, verified and then copied into the running sandbox.
+- **Catalogue:** the definitions are published as their own versioned, signed catalogue, separate from the prompt-jail binary, because agents release far more often than the toolkit. The binary carries the trust root and a baseline copy for offline use.
+- **New versions:** a pipeline detects an upstream release, waits a cooling-off period of a few days, regenerates the lockfile and runs an install test. A change of version only is then signed and published automatically. Any change to what a definition may do (its steps, declared hosts or services) needs a maintainer's approval. An urgent security fix can skip the cooling-off period with a maintainer's approval.
+- **What "verified" means:** users get exactly the tested dependency tree, and a definition's reach cannot change unnoticed. Nobody audits the code of the agents and tools themselves.
 
 **Command examples**
 
@@ -516,16 +520,17 @@ prompt-jail module update dotnet
 
 ## Credential handling
 
-Credentials such as Azure DevOps personal access tokens (PATs) are stored only in an encrypted credential vault managed by the toolkit – never in images, definition files, environment files or the sandbox filesystem.
+Credentials such as Azure DevOps personal access tokens (PATs) are stored only in an encrypted credential vault managed by the toolkit on the workstation – never in images, definition files, environment files or on disk in a sandbox.
 
 - **Encrypted at rest:** the vault is a container file on the host, encrypted with age; its key is held in the operating system's keychain (see table below) or protected by a passphrase.
-- **Git through a broker:** Git traffic to Azure DevOps and GitHub passes through a credential broker that prompt-jail runs on the host. Git inside the sandbox sends its requests without a token; the broker checks that they go to the connected organisation or host and adds the token outside the sandbox. The token never enters the sandbox, so an agent can use the repository access but cannot read or copy the token. A sandbox on a remote Proxmox server reaches the broker through an encrypted connection (its SSH connection or Tailscale).
+- **Git through a broker:** Git traffic to Azure DevOps and GitHub passes through a credential broker in the sandbox's gateway. Git inside the agent container is pointed at the broker and sends its requests without a token; the broker checks that they go to the connected organisation or host, adds the token and opens the encrypted connection to the provider. The token never enters the agent container, so an agent can use the repository access but cannot read or copy the token. Git works over HTTPS only.
+- **Handed over at start, kept in memory:** `prompt-jail start` unlocks the vault and hands the token to the gateway, which holds it in memory only. `secret rotate` and `secret withdraw` update or remove it in a running gateway the same way. If a gateway restarts without the CLI – after a crash, or when a Proxmox server reboots – the sandbox has no Git access until the next `prompt-jail start`, and the sandbox's status says so.
 - **Other credentials, decrypted only at runtime:** credentials that a program inside the sandbox must hold itself (e.g. an agent's API key in direct mode, or a token for `az devops` or `gh`) are unlocked when the sandbox starts and mounted into an in-memory file system (tmpfs); nothing is written to disk inside the sandbox.
 - **No keyring inside the sandbox:** sandboxes are headless, so a desktop keyring cannot be unlocked there; the broker and the in-memory mount replace it.
 - **Per-sandbox scoping:** each sandbox definition names the credentials it needs; a sandbox without such an entry gets none.
 - **Lifecycle:** the toolkit can add, rotate, list (names only, never values) and revoke credentials, and warns before a PAT expires.
 - **Know the limit:** a credential that is placed inside a sandbox can be read by an agent in it. Such credentials should have the smallest possible scope and a short lifetime; wherever possible, the broker is used instead.
-- **Granted per sandbox:** access is given and taken away per sandbox (`secret grant`, `secret withdraw`), and every use is written to the audit log.
+- **Granted per sandbox:** access is given and taken away per sandbox (`secret grant`, `secret withdraw`), and every use is written to the audit log: the CLI records grants and withdrawals, the gateway records each brokered request.
 
 **Keychain per host platform**
 
@@ -533,7 +538,7 @@ Credentials such as Azure DevOps personal access tokens (PATs) are stored only i
 | --- | --- | --- |
 | Windows | Windows Credential Manager | Also the default store of Git Credential Manager on Windows. |
 | Linux with desktop | Secret Service keyring (GNOME Keyring, KWallet) via libsecret | Needs a graphical session to unlock the keyring. |
-| Linux headless / Proxmox client | Passphrase-protected age key file | Works without a graphical session. |
+| Linux headless / Proxmox client / Linux build inside WSL 2 | Passphrase-protected age key file | Works without a graphical session. |
 
 **Command examples**
 
@@ -560,7 +565,7 @@ prompt-jail secret revoke ado-pat
 `prompt-jail git` sets who a sandbox commits as and which Git providers it may reach. Phase 1 supports Azure DevOps and GitHub (including GitHub Enterprise Server); both work the same way.
 
 - **Identity:** name and e-mail for commits are set per sandbox, or once as the default for new sandboxes. `--from-host` copies only these two values from the Git configuration of the host; the host's Git configuration file and credential store are never shared.
-- **Connect a provider:** `git connect` links a secret from the vault to a provider. Git traffic for exactly that host (and, for Azure DevOps, that organisation) is then routed through the credential broker; the token stays on the host.
+- **Connect a provider:** `git connect` links a secret from the vault to a provider. Git traffic for exactly that host (and, for Azure DevOps, that organisation) is then routed through the credential broker; the token stays outside the agent container.
 - **Provider command-line tools:** `az devops` and `gh` call the provider's API directly and need the token inside the sandbox. They are therefore off by default; `--with-cli` enables them for a sandbox and places the token in its memory (see "Know the limit" above).
 - **Disconnect:** `git disconnect` ends the broker route for the sandbox and withdraws any token placed in it.
 - **Tokens:** Azure DevOps uses a PAT; GitHub uses a fine-grained personal access token limited to the repositories the sandbox works on. Both should have the smallest possible scope and a short lifetime.
@@ -578,7 +583,7 @@ prompt-jail git identity myproject --from-host
 prompt-jail git identity --default --name "Jane Doe" --email jane.doe@example.com
 
 # Azure DevOps: store a PAT once, then connect the sandbox to your organisation
-# (Git works through the broker; the token stays on your machine)
+# (Git works through the broker; the token never enters the agent container)
 prompt-jail secret add ado-pat --type azure-devops-pat --expires 2027-03-01
 prompt-jail git connect myproject azure-devops --organization contoso --secret ado-pat
 
@@ -604,9 +609,10 @@ prompt-jail git disconnect myproject github
 
 Each sandbox can run an SSH server that is switched on and off by command. It serves as the access path for editors such as Visual Studio Code (Remote-SSH) and as a tunnel for logins that need a browser on the host, such as the Azure CLI.
 
-- **Off by default:** `prompt-jail ssh enable` starts the SSH server and publishes it; `prompt-jail ssh disable` stops it, removes the published port and revokes the authorised keys. The setting survives restarts and rebuilds.
+- **Off by default:** `prompt-jail ssh enable` starts the SSH server in the agent container and publishes it through the gateway; `prompt-jail ssh disable` stops it, removes the published port and revokes the authorised keys. The setting survives restarts and rebuilds.
+- **Not the management channel:** on Proxmox, prompt-jail itself always reaches a sandbox over a separate management channel through the gateway, with its own per-sandbox key, because the Proxmox API cannot run a command in a container. That channel is not the user-facing SSH described here and cannot be used to log in.
 - **Key-based only:** no passwords, no root login; the user's public key is added on `enable`. Each sandbox keeps stable host keys, so a rebuild does not cause host-key warnings.
-- **Reachable locally or via tailnet:** by default on a loopback port of the host; optionally via the sandbox's Tailscale hostname. For Proxmox sandboxes, SSH is reached on the container's address or via Tailscale.
+- **Reachable locally or via tailnet:** by default on a loopback port of the host, relayed by the gateway; optionally via the sandbox's Tailscale hostname. For Proxmox sandboxes, SSH is reached on the gateway's address or via Tailscale.
 - **SSH config entry:** `prompt-jail ssh config` writes a host entry (e.g. `prompt-jail-myproject`) into a toolkit-managed file included from `~/.ssh/config`. VS Code Remote-SSH, Orca and plain `ssh` can then connect by name.
 - **Visual Studio Code:** `prompt-jail ssh code` opens VS Code connected to the sandbox. VS Code needs a server component inside the sandbox; the toolkit pre-installs it through a module, so the sandbox's network is not opened for it.
 - **Tunnel for browser logins:** many CLI logins (e.g. `az login`) open a browser and redirect to a local port. `prompt-jail ssh forward` forwards that port from the host into the sandbox, so the browser on the host completes the login; device-code login remains available as a fallback.
@@ -675,13 +681,13 @@ Hermes Agent is a general-purpose agent with persistent memory, self-written ski
 Requirements for agent modules:
 
 - Each agent module declares its install method (npm package, binary, pip), its config paths and the API keys it needs; keys are injected as secrets at runtime.
-- Each agent module ships a default network allow-list with its provider's API endpoints.
-- Agents that support local models can reach an inference server on the host (e.g. Ollama, LM Studio) through an explicitly allowed endpoint.
+- Each agent module declares the provider API endpoints it needs. Installing the agent adds them to the sandbox's allow-list and shows them; removing the agent takes them away again.
+- Agents that support local models can reach an inference server on the workstation (e.g. Ollama, LM Studio) once it is allowed by name and port; the gateway forwards that one port.
 - Several agents can be installed in one sandbox; the user picks the active one at start.
 - The agent list is reviewed at least once per quarter, because the open-weight agent landscape changes quickly.
 - Agents can be added to and removed from a running sandbox. Removal also deletes the agent's configuration and its proxy token.
-- Runtime changes are recorded in the sandbox's configuration, so `prompt-jail export` reflects them and a rebuilt sandbox gets the same agents again.
-- Installing an agent does not widen the sandbox's network: the toolkit downloads the package outside the sandbox, checks it against the pinned version and checksum, and only then installs it inside.
+- Runtime changes are recorded in the state store, so `prompt-jail export` reflects them and a rebuilt sandbox gets the same agents again.
+- Installing an agent does not widen the sandbox's network beyond the endpoints the agent declares: the toolkit installs the package in a throwaway build container that may reach only the hosts the definition names, checks it against the pinned version and the checksums of its dependency tree, and only then copies it into the running sandbox.
 
 **Command examples**
 
@@ -721,7 +727,7 @@ The LLM proxy is an optional component, and it can run on the user's machine or 
 - **One place for provider logins:** the proxy holds all provider logins (API keys, and subscription logins only where the provider's terms allow it). The proxy keeps these logins itself, wherever it runs; the vault stores only the access key prompt-jail needs to reach it.
 - **Sandboxes never see real credentials:** each sandbox gets only the proxy URL and its own proxy token, which can be revoked per sandbox.
 - **Pluggable proxy:** the toolkit supports proxies that expose OpenAI-, Anthropic- and Gemini-compatible endpoints; [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (Go, MIT) is the reference candidate.
-- **Network:** in proxy mode, a sandbox's allow-list contains the proxy's address instead of the provider APIs. For a proxy on the same machine, the toolkit resolves the host address correctly for each backend; for a proxy on another host, the sandbox may reach exactly that host and port.
+- **Network:** in proxy mode, a sandbox's allow-list contains the proxy's address instead of the provider APIs. For a proxy on the same machine, the gateway forwards exactly the proxy's port as a named service of the workstation; for a proxy on another host, the sandbox may reach exactly that host and port.
 - **Protected connection:** a proxy on the same machine listens on localhost or an internal interface only. A proxy on another host is reached over an encrypted connection only (HTTPS with certificate check, or the user's Tailscale network); prompt-jail refuses an unencrypted connection to another host.
 - **Direct mode stays fully supported:** sandboxes without a proxy, and agents that cannot use one, connect to their providers directly; their credentials come from the vault, and their allow-list contains the provider endpoints.
 
@@ -777,8 +783,8 @@ Besides agents, the toolkit supports tools that manage or analyse agent work, ma
 | Paperclip | Agent orchestrator | Open-source control plane that organises agents as a team with roles, tasks, budgets and audit logs; bundles a Node.js server, PostgreSQL and a web UI | Server, database and all agents inside one sandbox (phase 1) | Local adapters start the agent CLIs as child processes in the same sandbox; web UI published to the host on a loopback port |
 | Token Tracker | Analysis | Local-first dashboard for token usage, costs and rate limits across many coding agents | Inside the sandbox | Reads the agents' local session files; dashboard published to the host on a loopback port |
 | Tokscale | Analysis | CLI and visualisation dashboard for token usage and costs across multiple coding agents | Inside the sandbox | Reads the agents' local session files; CLI output in the terminal, dashboard published on a loopback port |
-| Tailscale | Remote access | Joins the sandbox to the user's private Tailscale network (tailnet), so its web UIs and SSH can be reached from other devices, e.g. a phone or a second computer | Inside the sandbox, in userspace networking mode | Needs no TUN device or extra privileges; auth key comes from the credential vault; sandbox registers as an ephemeral node |
-| Browser editor | Editor | Code editor that runs inside the sandbox and is used in the browser (built on code-server); the safer alternative to VS Code Remote-SSH | Inside the sandbox | Web UI behind the sandbox's reverse proxy on localhost; the editor has no connection into the host |
+| Tailscale | Remote access | Joins the sandbox to the user's private Tailscale network (tailnet), so its web UIs and SSH can be reached from other devices, e.g. a phone or a second computer | In the sandbox's gateway, as a built-in part of it | Needs no TUN device or extra privileges; auth key comes from the credential vault; sandbox registers as an ephemeral node; the agent container gets no access to the tailnet |
+| Browser editor | Editor | Code editor that runs inside the sandbox and is used in the browser (built on code-server); the safer alternative to VS Code Remote-SSH | Inside the sandbox | Web UI behind the gateway's reverse proxy on localhost; the editor has no connection into the host |
 
 Requirements for tool modules:
 
@@ -787,19 +793,19 @@ Requirements for tool modules:
 - Sandboxes can optionally run an SSH server with key-based login only, so host-side orchestrators such as Orca can connect.
 - Analysis tools run in the same sandbox as the agents they observe, so session data never has to leave the sandbox.
 - The tool list is reviewed together with the agent list, as these projects are young and change quickly.
-- Tools can be added to and removed from a running sandbox; runtime changes are recorded in the sandbox's configuration like agent changes.
-- Many container runtimes fix published ports when a container is created. So that tools with web interfaces can be added later, each sandbox gets one published port at creation time, and a small reverse proxy inside the sandbox routes it to the tools (see Port forwarding for tools).
-- Tailscale is off by default and enabled per sandbox. It runs in userspace networking mode, so it works in unprivileged containers without a TUN device.
-- The Tailscale auth key is stored in the credential vault and injected like other secrets; throwaway sandboxes use ephemeral keys so they disappear from the tailnet when they stop.
-- Tailscale only opens inbound access to the sandbox's own services (web UIs, SSH). It must not become a way around the network allow-list: the sandbox does not use exit nodes or routes into the tailnet unless they are explicitly allowed.
-- The sandbox's reverse proxy accepts only its own host names and requires a per-sandbox access token, so other programs and web pages on the host cannot reach the tools unnoticed. `prompt-jail tool urls` opens the interfaces with that token.
-- Tool packages are fetched and verified by the toolkit like agent packages; installing a tool does not widen the sandbox's network.
+- Tools can be added to and removed from a running sandbox; runtime changes are recorded in the state store like agent changes.
+- Many container runtimes fix published ports when a container is created. So that tools with web interfaces can be added later, each sandbox gets one published port at creation time. It belongs to the gateway, whose reverse proxy routes it to the tools in the agent container (see Port forwarding for tools); the agent container publishes nothing.
+- Tailscale is off by default and enabled per sandbox. It runs inside the gateway, so it needs no TUN device and its own traffic never appears on the sandbox's allow-list.
+- The Tailscale auth key is stored in the credential vault and handed to the gateway in memory like a Git token; throwaway sandboxes use ephemeral keys so they disappear from the tailnet when they stop.
+- Tailscale only opens inbound access to the sandbox's own services (web UIs, SSH). It cannot become a way around the network allow-list: it runs in the gateway, and the agent container cannot use the tailnet, exit nodes or routes into it.
+- The gateway's reverse proxy accepts only its own host names and requires a per-sandbox access token, so other programs and web pages on the host cannot reach the tools unnoticed, and an agent can neither read the token nor change the check. `prompt-jail tool urls` opens the interfaces with that token.
+- Tool packages are installed in a build container and verified like agent packages; installing a tool does not widen the sandbox's network beyond the hosts the tool declares.
 
 **Tool configuration**
 
-Each tool module exposes its relevant settings through one command, `prompt-jail tool configure <sandbox> <tool>`. The toolkit translates them into the tool's own flags, environment variables or config files, stores secrets in the vault and records the settings in the sandbox configuration, so `export` and rebuilds keep them. Every tool starts with safe defaults: loopback only, no cloud features, no remote access.
+Each tool module exposes its relevant settings through one command, `prompt-jail tool configure <sandbox> <tool>`. The toolkit translates them into the tool's own flags, environment variables or config files, stores secrets in the vault and records the settings in the state store, so `export` and rebuilds keep them. Every tool starts with safe defaults: loopback only, no cloud features, no remote access.
 
-A shared option `--remote tailscale` makes a tool reachable over the tailnet. Because all web interfaces sit behind the sandbox's internal reverse proxy, the toolkit publishes that proxy once via Tailscale Serve (HTTPS, tailnet only) and adjusts each tool's own security settings where needed. Public exposure via Tailscale Funnel is not offered.
+A shared option `--remote tailscale` makes a tool reachable over the tailnet. Because all web interfaces sit behind the gateway's reverse proxy, the toolkit publishes that proxy once via Tailscale Serve (HTTPS, tailnet only) and adjusts each tool's own security settings where needed. Public exposure via Tailscale Funnel is not offered.
 
 | Tool | Configuration scenarios | Toolkit default |
 | --- | --- | --- |
@@ -815,12 +821,12 @@ A shared option `--remote tailscale` makes a tool reachable over the tailnet. Be
 
 Every tool with a web interface is reachable from the host automatically after installation; `prompt-jail tool urls` lists the addresses.
 
-- **Default – one port, routed by name:** the sandbox's single published port leads to its internal reverse proxy, which routes by host name, e.g. `http://token-tracker.myproject.localhost:7000`. Names under `.localhost` resolve to the local machine in common browsers, and routing by host name avoids problems with web apps that expect to run at the root path.
+- **Default – one port, routed by name:** the sandbox's single published port leads to the gateway's reverse proxy, which routes by host name, e.g. `http://token-tracker.myproject.localhost:7000`. Names under `.localhost` resolve to the local machine in common browsers, and routing by host name avoids problems with web apps that expect to run at the root path.
 - **Dedicated port per tool:** for tools or clients that need their own port (e.g. a desktop app or a tool that does not work behind a proxy), `prompt-jail tool forward` maps a tool directly to a chosen host port, e.g. Token Tracker to `localhost:7680`.
-- **Via SSH tunnel:** when the backend cannot publish ports on the user's machine – e.g. a Proxmox sandbox on a remote server – the toolkit forwards the same ports through the sandbox's SSH connection (`--via ssh`); SSH must be enabled for this.
+- **Via SSH tunnel:** when the backend cannot publish ports on the user's machine – e.g. a Proxmox sandbox on a remote server – the toolkit forwards the same ports through its management channel to the gateway (`--via ssh`); user-facing SSH does not have to be enabled for this.
 - **Via tailnet:** with `--remote tailscale`, the tool is reachable on the sandbox's tailnet address instead (see Tool configuration).
 - **Loopback only:** forwarded ports bind to `127.0.0.1` on the host unless the user explicitly chooses another address.
-- **Lifecycle:** forwardings are recorded in the sandbox configuration, re-created on start and removed together with the tool.
+- **Lifecycle:** forwardings are recorded in the state store, re-created on start and removed together with the tool.
 
 **Command examples**
 
@@ -851,8 +857,7 @@ prompt-jail tool urls myproject
 prompt-jail tool forward myproject token-tracker --port 7680
 #   -> http://localhost:7680
 
-# Same for a Proxmox sandbox on a remote server, through the SSH connection
-prompt-jail ssh enable myproject --key ~/.ssh/id_ed25519.pub
+# Same for a Proxmox sandbox on a remote server, through the management channel
 prompt-jail tool forward myproject token-tracker --port 7680 --via ssh
 
 # List and stop forwardings
@@ -905,8 +910,8 @@ prompt-jail tool urls myproject
 | Distribution | A single self-contained executable per OS/architecture; no separate language runtime required. |
 | Security | Least privilege by default; rootless containers wherever possible; no secrets in logs or images. |
 | Usability | A new user gets a working sandbox in under 10 minutes; consistent commands across all backends. |
-| Maintainability | Backend adapters share one interface and one test suite; adding a backend requires no changes to the core. |
-| Testability | All tests are written in Go and run in CI on Linux and Windows for every supported backend. |
+| Maintainability | Backend adapters share one interface and one test suite; backends declare their capabilities, and the core refuses clearly when one is missing; adding a backend requires no changes to the core. |
+| Testability | All tests are written in Go. Linux tests run in CI for every pull request; Windows and Proxmox tests run on project-owned machines for trusted branches only. |
 | Transparency | Every action the toolkit performs on the runtime can be shown (dry-run / verbose mode). |
 | Licence | Apache License 2.0. |
 
@@ -929,7 +934,7 @@ Why Go over the alternatives:
 - **Python** is fastest to prototype, but shipping it as a dependable, runtime-free tool on Windows is cumbersome.
 - **C# / .NET** fits Windows well but has little traction in the Linux container ecosystem.
 
-Architecture consequence: the core (CLI, definition parsing, validation, templates) is platform-neutral Go. Each backend is an adapter behind a shared Go interface; Windows-specific code is isolated via build tags.
+Architecture consequence: the core (CLI, definition parsing, validation, templates) is platform-neutral Go. Each backend is an adapter behind a shared Go interface; Windows-specific code is isolated via build tags. The gateway and the helper are Go programs from the same repository, built and released together with the CLI, so their versions cannot drift apart.
 
 Development requirement: all tests are written in Go as well. Unit tests, integration tests against the real backends, end-to-end tests of the CLI and the security tests all use Go's `testing` package and run with `go test`. The project uses no test scripts in other languages (shell, PowerShell, Python), so one toolchain builds and verifies prompt-jail on every platform.
 
@@ -938,23 +943,18 @@ Development requirement: all tests are written in Go as well. Unit tests, integr
 - No terminal UI or web UI; the CLI is the only interface in phase 1 (both UIs are planned for phase 2).
 - No macOS support.
 - No Docker backend of its own: Docker Engine and Docker Desktop are not supported, because the toolkit relies on unprivileged, rootless containers. The one exception is WSL Containers, which run a Docker engine inside their own virtual machine; there the virtual machine provides the isolation.
-- No orchestration of multiple sandboxes as one application (Compose-style); WSL Containers do not yet support Compose either.
+- No orchestration of multiple sandboxes as one application (Compose-style) and no separate service containers: a sandbox is exactly one agent container and its gateway. WSL Containers do not yet support Compose either.
 - No own LLM agent: the toolkit hosts agents, it does not provide one.
-- No remote or cloud execution; sandboxes run on the local machine.
+- No hosted or cloud execution: sandboxes run on the workstation or on a Proxmox server the user controls.
+- No background service (daemon) on the workstation: the long-lived functions live in each sandbox's gateway.
+- No inspection of encrypted traffic: the gateway filters by host name and never installs a certificate in a sandbox.
+- No adapter that drives Podman inside WSL 2 from Windows: that setup uses the Linux build of prompt-jail.
+- No catalogue run by a team with its own signing key: team modules come from a local folder.
 - No installation or operation of an LLM proxy: prompt-jail only connects to an existing one.
 
 ## Outlook: later phases
 
-**Phase 1 delivers the secure core; later phases add comfort and reach**
-
-```mermaid
-flowchart LR
-  P1["Phase 1: Secure core<br/>CLI and setup wizard<br/>Four backends<br/>Nine agents, seven tools<br/>Modular images<br/>Vault, SSH, updates<br/>Optional LLM proxy"]
-  P2["Phase 2: Easier to use<br/>Terminal UI and web UI<br/>Internal API (daemon)<br/>Sandbox as WSL distro"]
-  P3["Phase 3: Deeper integration<br/>WSL container API<br/>Multi-container setups<br/>Orchestrator + workers"]
-  LATER["Later: On the horizon<br/>macOS support<br/>Tray app<br/>Team policy profiles"]
-  P1 --> P2 --> P3 --> LATER
-```
+![Phase 1 delivers the secure core; phase 2 adds the terminal and web UI, phase 3 deeper integration, and later macOS support, a tray app and team policy profiles.](prompt-jail-roadmap.svg)
 
 Phase 1 is the scope of this document; every later phase builds on the same core and the same commands.
 
@@ -970,14 +970,15 @@ Phase 1 is the scope of this document; every later phase builds on the same core
 
 ## Success criteria for phase 1
 
-- The same definition file produces a working sandbox on all four backends without modification.
-- All lifecycle commands (create, start, exec, stop, delete) work identically on all four backends.
+- A definition file that takes its project from a repository produces a working sandbox on all three backends without modification; one that shares a folder works on the two local backends.
+- All lifecycle commands (create, start, exec, stop, delete) work identically on all three backends.
 - A sandbox without explicit mounts or network rules has no access to host files and no outbound network.
 - Release artifacts are built from one repository for Linux (x86\_64, arm64) and Windows (x86\_64).
-- The CI pipeline tests every backend on its real host OS, including a Proxmox VE test node.
+- The CI pipeline tests every backend on its real host OS: Linux on hosted runners, Windows and a Proxmox VE test node on project-owned machines.
+- The gateway design has passed a hands-on network check on all three backends before any release is declared stable.
 - An automated security test verifies the defaults on every backend: no host files, no outbound network, no readable credentials, no port reachable from the network.
 - A developer without container experience creates a first sandbox with the wizard in under 10 minutes, without reading Podman documentation.
-- A Git token connected through the credential broker cannot be read from inside the sandbox.
+- A Git token connected through the credential broker cannot be read from inside the agent container.
 
 ## Decisions taken
 
@@ -985,23 +986,60 @@ Phase 1 is the scope of this document; every later phase builds on the same core
 | --- | --- |
 | Programming language | Go, for the toolkit and for all tests |
 | Container engines | Podman, WSL Containers and Proxmox LXC; no Docker Engine or Docker Desktop, because the toolkit relies on unprivileged containers. Exception: WSL Containers use a Docker engine internally and isolate through their own virtual machine |
-| Licence | Apache License 2.0 |
+| Licence | Apache License 2.0 (ADR 0022) |
 | Definition file | YAML (`sandbox.yaml`) |
 | Windows support | Windows 11 only, with WSL 3.0.1 or later |
 | Credential vault | Encrypted with age; the key is held in the operating system's keychain |
 | LLM proxy | Optional; prompt-jail only connects to an existing proxy, on the same machine or on another host |
-| Credential broker | Part of phase 1 for Git access to Azure DevOps and GitHub; the token stays on the host |
+| Credential broker | Part of phase 1 for Git access to Azure DevOps and GitHub; it runs in the gateway, and the token never enters the agent container |
 | Browser editor | Tool module in phase 1, as the safer alternative to VS Code Remote-SSH |
 | Commit signing | Commits made inside a sandbox are unsigned in phase 1; signing keys stay on the host and the user signs when merging |
-| Default backend on Windows | WSL Containers; Podman in WSL 2 on request |
-| Images on Proxmox | Own LXC templates built from the same modules; no dependency on the OCI import, which is a technology preview |
-| Signing | Sigstore (cosign) for images and LXC templates |
+| Backend on Windows | WSL Containers; Podman in WSL 2 is a supported environment that runs the Linux build (ADR 0014) |
+| Images on Proxmox | Own LXC templates built on the server from the same definitions; no dependency on the OCI import, which is a technology preview (ADR 0017) |
+| Signing | Sigstore (cosign) for the base image, the base LXC template and the catalogue of definitions |
 | Browser editor product | code-server, because it follows VS Code releases and security fixes closely |
 | Provider logins through the proxy | API keys; subscription logins stay with the provider's own agent in direct mode |
+| Enforcement point | A gateway container beside every agent container; no background service on the workstation (ADR 0001) |
+| Outbound traffic | Steered by DNS through the gateway and filtered by host name; encrypted traffic is not opened; three network modes, all behind the gateway; workstation services allowed by name and port (ADR 0002) |
+| Default network | Closed; installing an agent or tool opens the addresses its definition declares (ADR 0003) |
+| Inbound access | Published port, reverse proxy, SSH relay and Tailscale all live in the gateway (ADR 0004) |
+| Gateway | One Go program from the same repository, released with the CLI, without state of its own (ADR 0005) |
+| Inside the agent container | A prompt-jail helper runs as the first process and supervises services, including database servers (ADR 0006) |
+| Source of truth | A state store on the workstation; the definition file is input to `create` and output of `export` (ADR 0007) |
+| Container lifetime | Disposable agent container, durable volumes; a snapshot is the state record plus the sandbox's own volumes (ADR 0008) |
+| Git tokens in the gateway | Handed over at `start`, held in memory only (ADR 0009) |
+| Audit log | CLI actions on the workstation plus gateway events on a volume only the gateway mounts (ADR 0010) |
+| Proxmox | In phase 1, built last, designed in first; the project comes from a repository; backends declare capabilities (ADR 0011) |
+| Proxmox control | A management SSH channel through the gateway, authenticated on first contact by a one-time secret (ADR 0012) |
+| Proxmox networks | A pool of isolated networks created once by an administrator (ADR 0013) |
+| Local control path | The `podman` and `wslc` commands and their native exec (ADR 0015) |
+| WSL Containers sessions | One session, and so one virtual machine, per sandbox (ADR 0016) |
+| Image composition | Built locally from a signed base and signed definitions (ADR 0017) |
+| Install-time downloads | In a throwaway build container behind its own gateway (ADR 0018) |
+| Definition format | Declarative YAML with typed steps and a visible free-form step (ADR 0019) |
+| Base distribution | Ubuntu LTS (ADR 0020) |
+| Catalogue | Published and signed separately from the binary; automated version bumps with a cooling-off period and a maintainer's approval for capability changes (ADR 0021) |
+| Project folder | Shared folders are read-only unless marked writable; `--project` is the named opening with write access |
+| Build order and verification | Linux first; a hands-on network check on every backend gates any stable release; Windows and Proxmox are tested on project-owned machines (ADR 0023) |
 
 ## Open questions
 
-All questions raised so far are decided; the results are listed under Decisions taken.
+The design questions are decided; the results are listed under Decisions taken and recorded in `docs/adr/`. The following points are still open.
+
+**Hands-on network checks (the spike).** The gateway design was confirmed from documentation, API descriptions and source code only. These behaviours must be tried on a real machine per backend. If a check on Podman, WSL Containers or the Proxmox network fails, the gateway decision (ADR 0001) is reopened.
+
+| Backend | To be checked |
+| --- | --- |
+| Rootless Podman | Whether an agent container on an internal network can reach the workstation's loopback; making the gateway the only DNS resolver; publishing a port from a container that is on two networks |
+| WSL Containers | A container on an internal and an outbound network at once; creating and selecting a session per sandbox from the `wslc` command; reaching the Windows host name from an internal network |
+| Proxmox VE | Token permissions for converting a container into a template and copying it; passing a one-time secret into a new container through the API; whether consoles really reject API tokens |
+| Podman inside WSL 2 | Internal networks and published ports; if this fails, Podman inside WSL 2 leaves phase 1 |
+
+**Open work.**
+
+- **Spike checklist:** the checks above are to be written up as a GitHub issue. Open; not yet created.
+- **Test machines:** a Windows 11 machine with WSL 3.0.1 or later and a Proxmox VE 9.1 or later node are planned, without an owner or a date yet. Until both exist and the checks have passed, the gateway and the adapter interface are provisional and no stable release is made.
+- **Base distribution:** Ubuntu LTS is to be confirmed against the vendors' support pages (SQL Server, Playwright, Azure CLI) when the modules are written.
 
 ## Sources
 
@@ -1033,3 +1071,10 @@ All questions raised so far are decided; the results are listed under Decisions 
 - [Using your Claude or ChatGPT plan in coding tools: what's allowed](https://dbggr.dev/articles/claude-chatgpt-subscription-coding-tools/) – Dbggr (OpenAI and Anthropic terms compared)
 - [Google limits Antigravity bans to the coding tool, spells out banned agent setups](https://www.infoworld.com/article/4255695/google-limits-antigravity-bans-to-the-coding-tool-spells-out-banned-agent-setups.html) – InfoWorld, 2 Dec 2026
 - [code-server](https://github.com/coder/code-server) – Coder (browser editor)
+- [podman-network-create](https://docs.podman.io/en/latest/markdown/podman-network-create.1.html) – Podman documentation (internal networks, DNS on internal networks)
+- [Podman issue 27315](https://github.com/containers/podman/issues/27315) – internal network on rootless Podman; DNS forwarding disabled there
+- [WSL source, release 3.0.5](https://github.com/microsoft/WSL/tree/3.0.5/src/windows) – `wslc network create --internal`, repeated `--network`, session runtime
+- [WSL container settings](https://learn.microsoft.com/en-us/windows/wsl/wsl-container-settings) – Microsoft Learn (default session, loopback binding, host name)
+- [Proxmox VE API viewer](https://pve.proxmox.com/pve-docs/api-viewer/) – no command execution for LXC; permissions for networks and template upload
+- [Proxmox VE user management](https://pve.proxmox.com/pve-docs/chapter-pveum.html) and [SDN](https://pve.proxmox.com/pve-docs/chapter-pvesdn.html) – permissions for creating and using networks
+- [Execute command in node with API](https://forum.proxmox.com/threads/execute-command-in-node-with-api.112290/) – Proxmox forum (staff: use SSH to run commands in a container)

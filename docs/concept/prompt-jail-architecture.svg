@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1344" height="1150" viewBox="0 0 1344 1150"><defs>
+  <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#B9B9AF"/></marker>
+  <marker id="b" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10,0 L0,5 L10,10 z" fill="#B9B9AF"/></marker>
+</defs><rect width="1344" height="1150" fill="#FFFFFF"/><text x="44" y="50" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="27" font-weight="600" fill="#1F1F1E" text-anchor="start">An agent sees only what its sandbox was given</text>
+<rect x="42" y="85" width="1260" height="800" rx="16" fill="#EDEDEB" stroke="#C9C9C1" stroke-width="2"/>
+<text x="72" y="127" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">Your machine</text>
+<rect x="70" y="155" width="360" height="128" rx="12" fill="#EDEDEB" stroke="#C9C9C1" stroke-width="2"/>
+<text x="96" y="197" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">prompt-jail CLI</text>
+<text x="96" y="227" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Controls every sandbox</text>
+<text x="96" y="255" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Same commands everywhere</text>
+<rect x="70" y="375" width="360" height="128" rx="12" fill="#EDEDEB" stroke="#C9C9C1" stroke-width="2"/>
+<text x="96" y="417" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">Project folder</text>
+<text x="96" y="447" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Only folders you share</text>
+<text x="96" y="475" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Read-only unless marked writable</text>
+<rect x="70" y="606" width="360" height="128" rx="12" fill="#EDEDEB" stroke="#C9C9C1" stroke-width="2"/>
+<text x="96" y="648" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">Encrypted vault</text>
+<text x="96" y="678" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Tokens and keys, encrypted</text>
+<text x="96" y="706" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Key kept in the OS keychain</text>
+<rect x="712" y="155" width="562" height="698" rx="14" fill="#D6E0EA" stroke="#2A7ADE" stroke-width="3"/>
+<text x="736" y="196" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">Sandbox</text>
+<text x="1250" y="196" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="18" font-weight="400" fill="#4A4A47" text-anchor="end">no admin rights, limited resources</text>
+<rect x="736" y="215" width="514" height="440" rx="12" fill="#E3ECF6" stroke="#C9C9C1" stroke-width="2"/>
+<text x="756" y="252" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="21" font-weight="600" fill="#1F1F1E" text-anchor="start">Agent container</text>
+<text x="1230" y="252" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="18" font-weight="400" fill="#4A4A47" text-anchor="end">no way out except the gateway</text>
+<rect x="754" y="270" width="478" height="112" rx="12" fill="#D6E0EA" stroke="#C9C9C1" stroke-width="2"/>
+<text x="780" y="312" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">Agents</text>
+<text x="780" y="342" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Claude Code, Codex, Copilot CLI</text>
+<text x="780" y="370" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Qwen Code, Mistral Vibe, Hermes and more</text>
+<rect x="754" y="396" width="478" height="112" rx="12" fill="#D6E0EA" stroke="#C9C9C1" stroke-width="2"/>
+<text x="780" y="438" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">Tools</text>
+<text x="780" y="468" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">T3 Code, Paperclip, Token Tracker</text>
+<text x="780" y="496" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Web interfaces on localhost only</text>
+<rect x="754" y="522" width="478" height="112" rx="12" fill="#D6E0EA" stroke="#C9C9C1" stroke-width="2"/>
+<text x="780" y="564" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">Workload modules</text>
+<text x="780" y="594" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Azure, .NET, Python, databases, web</text>
+<text x="780" y="622" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Added on top of one base image</text>
+<polyline points="993,655 993,694" fill="none" stroke="#B9B9AF" stroke-width="2" marker-end="url(#a)"/>
+<text x="1011" y="682" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="18" font-weight="400" fill="#4A4A47" text-anchor="start">all traffic</text>
+<rect x="736" y="695" width="514" height="130" rx="12" fill="#FFFFFF" stroke="#2A7ADE" stroke-width="2"/>
+<text x="762" y="737" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">Gateway</text>
+<text x="762" y="767" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Only network peer of the agent container</text>
+<text x="762" y="795" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Allow-list, credential broker, access, audit log</text>
+<polyline points="430,219 711,219" fill="none" stroke="#B9B9AF" stroke-width="2" marker-end="url(#a)"/>
+<text x="571" y="205" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="18" font-weight="400" fill="#4A4A47" text-anchor="middle">creates and controls</text>
+<polyline points="430,439 735,439" fill="none" stroke="#B9B9AF" stroke-width="2" marker-end="url(#a)" marker-start="url(#b)"/>
+<text x="571" y="425" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="18" font-weight="400" fill="#4A4A47" text-anchor="middle">shared folders only</text>
+<polyline points="430,636 735,636" fill="none" stroke="#B9B9AF" stroke-width="2" marker-end="url(#a)"/>
+<text x="571" y="622" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="18" font-weight="400" fill="#4A4A47" text-anchor="middle">other secrets, in memory only</text>
+<polyline points="430,716 735,716" fill="none" stroke="#B9B9AF" stroke-width="2" marker-end="url(#a)"/>
+<text x="571" y="702" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="18" font-weight="400" fill="#4A4A47" text-anchor="middle">Git tokens, in memory only</text>
+<polyline points="800,825 800,930 346,930 346,974" fill="none" stroke="#B9B9AF" stroke-width="2" marker-end="url(#a)"/>
+<text x="573" y="918" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="18" font-weight="400" fill="#4A4A47" text-anchor="middle">model requests</text>
+<polyline points="1010,825 1010,974" fill="none" stroke="#B9B9AF" stroke-width="2" marker-end="url(#a)"/>
+<text x="1028" y="940" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="18" font-weight="400" fill="#4A4A47" text-anchor="start">allow-list only</text>
+<rect x="42" y="975" width="608" height="128" rx="12" fill="#FFFFFF" stroke="#C9C9C1" stroke-width="2"/>
+<text x="68" y="1017" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">LLM proxy (optional)</text>
+<text x="68" y="1047" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">On this machine or on another host</text>
+<text x="68" y="1075" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Holds provider logins; sandbox gets a proxy token</text>
+<rect x="692" y="975" width="610" height="128" rx="12" fill="#FFFFFF" stroke="#C9C9C1" stroke-width="2"/>
+<text x="718" y="1017" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="22" font-weight="600" fill="#1F1F1E" text-anchor="start">Internet</text>
+<text x="718" y="1047" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">Only addresses on the allow-list can be reached</text>
+<text x="718" y="1075" font-family="Inter, Arial, Helvetica, 'Liberation Sans', sans-serif" font-size="19" font-weight="400" fill="#4A4A47" text-anchor="start">e.g. model provider, Git host, package registry</text></svg>
