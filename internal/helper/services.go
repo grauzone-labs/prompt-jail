@@ -1,0 +1,417 @@
+//go:build linux && !android && (amd64 || arm64)
+
+package helper
+
+import (
+	"errors"
+	"os"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/unix"
+)
+
+// state is the state of a service, as the helper reports it.
+type state string
+
+const (
+	// stateRunning: the service's process runs.
+	stateRunning state = "running"
+	// stateStopped: the helper stopped the service on request. It is also
+	// the state of a service before the helper has started it, which no
+	// request can see: the helper starts every service before it answers.
+	stateStopped state = "stopped"
+	// stateExited: the service's process ended without a request to stop it.
+	stateExited state = "exited"
+	// stateFailed: the helper could not start the service.
+	stateFailed state = "failed"
+)
+
+// status is what the helper reports about one service. It is the JSON form
+// that the management endpoint answers with.
+type status struct {
+	Name  string `json:"name"`
+	State state  `json:"state"`
+	// PID is the ID of the service's process while the service runs.
+	PID int `json:"pid,omitempty"`
+	// ExitCode is the exit code of a process that ended by exiting. It is a
+	// pointer so that the exit code 0 is reported, and no exit code is not.
+	ExitCode *int `json:"exitCode,omitempty"`
+	// Signal is the number of the signal that ended the process, such as 9
+	// for SIGKILL. No signal has the number 0.
+	Signal int `json:"signal,omitempty"`
+	// Error says why a failed service could not be started.
+	Error string `json:"error,omitempty"`
+}
+
+// service is one declared service and what became of it.
+type service struct {
+	declaration
+	status status
+	// run is the running process of the service, or nil.
+	run *run
+}
+
+// run is one run of a service: its process from the start until the helper
+// has cleaned it up.
+type run struct {
+	started
+	// stopRequested says that the helper asked the process to end.
+	stopRequested bool
+	// kill ends a process that does not end when asked to.
+	kill *time.Timer
+	// ended is closed when the helper has cleaned up the process.
+	ended chan struct{}
+	// final is the state of the service when this run ended. It is written
+	// before ended is closed and not changed afterwards.
+	final status
+}
+
+// services holds the declared services. It starts and stops them, and it
+// cleans up every child process of the helper that has ended, whether it
+// belongs to a service or not.
+//
+// One lock guards everything, and it is held whenever a process is started,
+// signalled or cleaned up. That closes three races. A process cannot end
+// and be cleaned up before the helper has noted its ID. The helper never
+// signals a process it has already cleaned up, whose ID the system may have
+// given to another process by then. And cleanUp cannot take a process away
+// from Go: when starting a process fails half-way, Go itself waits for the
+// end of the process it had begun, inside os.StartProcess.
+//
+// While holding the lock, the helper may look up accounts and check program
+// paths. It must not wait for the output reader or for the service to run.
+// Log lines go to a sink that never waits (output.go), and processes start
+// through a launcher before switching to the service's user (launch.go).
+//
+// cleanUp cleans up every child process of the helper, not only those of
+// services. Code in the helper that starts a process and waits for it
+// itself, as the package os/exec does, would lose it to cleanUp. Nothing
+// but services starts processes so far; before other code does, it needs a
+// way to register a process here, as startLocked does for a service.
+type services struct {
+	mu sync.Mutex
+	// declared are the services in the order of the services file.
+	declared []*service
+	// running maps the process ID of every running service to the service.
+	running map[int]*service
+	// shutDown sets closing before waiting for the lock. start checks
+	// closing under the lock before deciding whether to start a service.
+	closing atomic.Bool
+	// stopTimeout is how long a process may take to end after SIGTERM,
+	// before the helper kills it.
+	stopTimeout time.Duration
+	// output are the writing ends of the two pipes that the services write
+	// their stdout and their stderr to.
+	output [2]*os.File
+	log    func(format string, args ...any)
+}
+
+func newServices(declarations []declaration, stopTimeout time.Duration, output [2]*os.File, log func(string, ...any)) *services {
+	s := &services{
+		running:     map[int]*service{},
+		stopTimeout: stopTimeout,
+		output:      output,
+		log:         log,
+	}
+	for _, declared := range declarations {
+		s.declared = append(s.declared, &service{
+			declaration: declared,
+			status:      status{Name: declared.Name, State: stateStopped},
+		})
+	}
+	return s
+}
+
+// errUnknownService is the answer to a request that names a service which
+// is not declared.
+var errUnknownService = errors.New("no such service")
+
+// errShuttingDown is the answer to a request to start a service while the
+// helper is shutting down.
+var errShuttingDown = errors.New("the helper is shutting down")
+
+// find returns the declared service of that name. The caller holds the lock.
+func (s *services) find(name string) (*service, error) {
+	for _, service := range s.declared {
+		if service.Name == name {
+			return service, nil
+		}
+	}
+	return nil, errUnknownService
+}
+
+// startDeclared starts one service during initial startup. The caller can
+// check for signals before starting the next service, even if this one failed.
+func (s *services) startDeclared(index int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.startLocked(s.declared[index])
+}
+
+// start starts the service of that name, unless it runs already, and
+// returns its state. If the service is stopping, start waits for it to
+// end before trying again. During shutdown, start returns errShuttingDown.
+func (s *services) start(name string) (status, error) {
+	for {
+		s.mu.Lock()
+		service, err := s.find(name)
+		if err != nil {
+			s.mu.Unlock()
+			return status{}, err
+		}
+		if s.closing.Load() {
+			s.mu.Unlock()
+			return status{}, errShuttingDown
+		}
+		if stopping := service.run; stopping != nil && stopping.stopRequested {
+			s.mu.Unlock()
+			<-stopping.ended
+			continue
+		}
+		if service.run != nil {
+			running := service.status
+			s.mu.Unlock()
+			return running, nil
+		}
+		err = s.startLocked(service)
+		started := service.status
+		s.mu.Unlock()
+		return started, err
+	}
+}
+
+// startLocked starts the process of a service that does not run. The
+// caller holds the lock.
+//
+// A service runs from here on, although its process is still the launcher.
+// If the launcher cannot turn into the program, cleanUpOne finds out and
+// reports the service as failed.
+func (s *services) startLocked(service *service) error {
+	process, err := startProcess(service.declaration, s.output)
+	if err != nil {
+		service.status = status{Name: service.Name, State: stateFailed, Error: err.Error()}
+		s.log("service %q could not be started: %v", service.Name, err)
+		return err
+	}
+	service.status = status{Name: service.Name, State: stateRunning, PID: process.pid}
+	service.run = &run{started: process, ended: make(chan struct{})}
+	s.running[process.pid] = service
+	s.log("starting service %q as process %d", service.Name, process.pid)
+	return nil
+}
+
+// stop stops the service of that name, if it runs, waits until its process
+// has ended, and returns the state in which that left the service. For a
+// service that does not run, it returns the state the service is in.
+func (s *services) stop(name string) (status, error) {
+	s.mu.Lock()
+	service, err := s.find(name)
+	if err != nil {
+		s.mu.Unlock()
+		return status{}, err
+	}
+	stopping, unchanged := s.stopLocked(service), service.status
+	s.mu.Unlock()
+	if stopping == nil {
+		return unchanged, nil
+	}
+	<-stopping.ended
+	// Not the state of the service now: a request to start the service may
+	// have been waiting for the same end and have started it again.
+	return stopping.final, nil
+}
+
+// shutDown marks the helper as closing, logs the stop signal, then stops
+// every running service and waits for its process to end.
+func (s *services) shutDown(sig syscall.Signal) {
+	s.closing.Store(true)
+	s.log("received %s", signalName(int(sig)))
+	s.mu.Lock()
+	s.log("stopping the services")
+	var stopping []*run
+	for _, service := range s.declared {
+		if run := s.stopLocked(service); run != nil {
+			stopping = append(stopping, run)
+		}
+	}
+	s.mu.Unlock()
+	for _, run := range stopping {
+		<-run.ended
+	}
+}
+
+// stopLocked asks the process of a running service to end and returns its
+// run, or nil for a service that does not run. The process gets SIGTERM. If
+// it still runs when the stop timeout is over, the helper kills it together
+// with its process group. The caller holds the lock.
+func (s *services) stopLocked(service *service) *run {
+	stopping := service.run
+	if stopping == nil || stopping.stopRequested {
+		return stopping
+	}
+	// The process may have ended by itself a moment ago, without being
+	// cleaned up yet. The service then counts as stopped all the same: the
+	// request arrived while it ran, and the exit code tells the rest.
+	stopping.stopRequested = true
+	s.log("stopping service %q: sending SIGTERM to process %d", service.Name, stopping.pid)
+	s.signalLocked(service, syscall.SIGTERM)
+	stopping.kill = time.AfterFunc(s.stopTimeout, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		// Still the same run: the process has not been cleaned up, so its
+		// ID and its process group are still its own.
+		if service.run != stopping {
+			return
+		}
+		s.log("service %q did not end within %v after SIGTERM: sending SIGKILL", service.Name, s.stopTimeout)
+		// A negative ID makes Kill signal the service's process group.
+		if err := syscall.Kill(-stopping.pid, syscall.SIGKILL); err != nil {
+			s.log("service %q: SIGKILL: %v", service.Name, err)
+		}
+	})
+	return stopping
+}
+
+// passOn sends a signal that the helper received to the process of every
+// running service.
+func (s *services) passOn(sig syscall.Signal) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, service := range s.declared {
+		if service.run != nil {
+			s.signalLocked(service, sig)
+		}
+	}
+}
+
+// signalLocked sends a signal to the process of a running service. The
+// caller holds the lock.
+func (s *services) signalLocked(service *service, sig syscall.Signal) {
+	if err := syscall.Kill(service.run.pid, sig); err != nil {
+		s.log("service %q: %s: %v", service.Name, signalName(int(sig)), err)
+	}
+}
+
+// cleanUp cleans up every child process that has ended. A process that has
+// ended stays behind as an entry in the process table, a "zombie", until
+// its parent has asked for its result; nothing else can remove it. The
+// children of the helper are the processes of its services and, because
+// the helper is the first process, every process in the agent container
+// whose own parent has ended.
+func (s *services) cleanUp() {
+	for s.cleanUpOne() {
+	}
+}
+
+// cleanUpOne cleans up one child process that has ended, and reports
+// whether it found one.
+func (s *services) cleanUpOne() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pid := endedChild()
+	if pid == 0 {
+		return false
+	}
+	service, isService := s.running[pid]
+	if isService {
+		// Kill any processes left in the service's process group so they
+		// do not keep running alongside a later start. The ended leader
+		// holds its ID until Wait4 collects it, so the ID cannot refer to
+		// a different group here. The group may already be empty.
+		syscall.Kill(-pid, syscall.SIGKILL)
+	}
+	// Ask for the result of exactly this process. That removes its entry.
+	var result syscall.WaitStatus
+	_, err := syscall.Wait4(pid, &result, 0, nil)
+	for errors.Is(err, syscall.EINTR) { // interrupted: ask again
+		_, err = syscall.Wait4(pid, &result, 0, nil)
+	}
+	if !isService {
+		// A process that the helper did not start itself.
+		return true
+	}
+	delete(s.running, pid)
+	ended := service.run
+	service.run = nil
+	if ended.kill != nil {
+		ended.kill.Stop()
+	}
+	service.status = status{Name: service.Name, State: stateExited}
+	if ended.stopRequested {
+		service.status.State = stateStopped
+	}
+	problem := ended.launchProblem()
+	switch {
+	case problem != "":
+		// The process never became the service's program.
+		service.status = status{Name: service.Name, State: stateFailed, Error: problem}
+		s.log("service %q could not be started: %s", service.Name, problem)
+	case err != nil:
+		s.log("service %q ended; its result is lost: %v", service.Name, err)
+	case result.Signaled():
+		service.status.Signal = int(result.Signal())
+		s.log("service %q was ended by %s", service.Name, signalName(service.status.Signal))
+	default:
+		code := result.ExitStatus()
+		service.status.ExitCode = &code
+		s.log("service %q ended with exit code %d", service.Name, code)
+	}
+	ended.final = service.status
+	close(ended.ended)
+	return true
+}
+
+// endedChild returns the ID of a child process that has ended and is not
+// cleaned up yet, or 0 if there is none. It only looks: the process stays
+// as it is, so that its ID stays its own until cleanUpOne has dealt with
+// it.
+func endedChild() int {
+	for {
+		var info unix.Siginfo
+		// P_ALL: any child. WEXITED: one that has ended. WNOHANG: do not
+		// wait for one. WNOWAIT: leave it as it is.
+		err := unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil)
+		switch {
+		case errors.Is(err, unix.EINTR): // interrupted: ask again
+			continue
+		case err != nil: // the helper has no children
+			return 0
+		}
+		// Linux leaves the ID at 0 when no child has ended.
+		return int((*childInfo)(unsafe.Pointer(&info)).PID)
+	}
+}
+
+// childInfo is the beginning of what Linux fills in about a child process,
+// the C type siginfo_t as it is laid out for the signal SIGCHLD. The
+// package unix gives the memory but not these fields, so endedChild reads
+// them through this type; that is what it needs the package unsafe for.
+//
+// The empty array aligns the PID field on a pointer boundary. On Linux
+// amd64 and arm64, the targets selected by the build constraints, this
+// puts the PID at byte 16 as in siginfo_t. On Linux 386 and arm, both
+// layouts put the PID at byte 12. Verify the siginfo_t layout before
+// adding a target.
+type childInfo struct {
+	Signo int32
+	Errno int32
+	Code  int32
+	_     [0]uintptr
+	PID   int32
+}
+
+// list returns the state of every declared service, in the order of the
+// services file.
+func (s *services) list() []status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	listed := make([]status, 0, len(s.declared))
+	for _, service := range s.declared {
+		listed = append(listed, service.status)
+	}
+	return listed
+}

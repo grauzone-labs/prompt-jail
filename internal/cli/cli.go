@@ -1,9 +1,9 @@
 // Package cli is the prompt-jail command-line interface: the commands of the
 // prompt-jail program and the rules that every command follows.
 //
-// There is one program. pjail is an alias for it, a symbolic link to the
-// program, and the program behaves the same under both names: nothing in
-// this package looks at the name it was started by.
+// prompt-jail is one program. pjail is an alias for it, a symbolic link to
+// the program, and the program behaves the same under both names: nothing
+// in this package looks at the name it was started by.
 //
 // The package builds on the cobra library, which parses the command line and
 // lays out the help. Where cobra's behaviour is switched off or replaced, a
