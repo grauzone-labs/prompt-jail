@@ -2,7 +2,7 @@
 
 `prompt-jail-helper` is the first process in the agent container of a sandbox. The agent container is the part of a sandbox in which agents and their tools run; the [glossary](../CONTEXT.md) defines the words used here. [ADR 0006](adr/0006-helper-as-first-process-in-the-agent-container.md) records why prompt-jail brings a program of its own for this.
 
-> **Status: early development.** No command of `prompt-jail` creates a sandbox yet, so nothing starts the helper for you. You can build it and [try it by hand](#try-it-by-hand) on the planned Linux release targets, `amd64` (x86-64) and `arm64`. On other targets the build writes only the `prompt-jail` program (`prompt-jail.exe` on Windows).
+> **Status: early development.** No command of `prompt-jail` creates a sandbox yet, so nothing starts the helper for you. You can build it and [try it by hand](#try-it-by-hand) on the planned Linux release targets, `amd64` (x86-64) and `arm64`. On other targets the build writes `prompt-jail` and `prompt-jail-gateway`. On Windows their filenames end in `.exe`.
 
 ## What the helper does
 

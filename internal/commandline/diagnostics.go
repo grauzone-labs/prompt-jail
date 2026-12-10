@@ -1,5 +1,5 @@
-// Package commandline defines process status and diagnostics shared by the
-// prompt-jail programs.
+// Package commandline defines process status and diagnostics shared by
+// prompt-jail and prompt-jail-gateway.
 package commandline
 
 import (
