@@ -1,0 +1,54 @@
+name: CI
+
+# Runs the Go tests for every pull request and for every push to main.
+#
+# The trigger is pull_request, not pull_request_target: a pull request from a
+# fork runs with a read-only token and without access to secrets.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# The token of a run may read the repository and nothing else.
+permissions:
+  contents: read
+
+# A new push to a pull request stops the run of the push before it: the runs
+# of one pull request share a group. Every run on main is a group of its own,
+# so it neither waits for another run nor is stopped by one, and every push
+# there gets a result.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Go tests on Linux
+    # A runner hosted by GitHub. Self-hosted runners must never run pull
+    # requests from forks: they would execute whatever the pull request
+    # contains (ADR 0023).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Actions are pinned to a commit, so that a moved tag cannot change what runs.
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Do not leave the token on the runner for later steps to find.
+          persist-credentials: false
+
+      - name: Install the Go version named in go.mod
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Build everything fresh. A cache restored from an earlier run would
+          # be trusted input, and it holds test results that Go could reuse
+          # instead of running the tests.
+          cache: false
+
+      - name: Check the code with go vet
+        run: go vet ./...
+
+      # -count=1 makes Go run every test, never reuse an earlier result.
+      - name: Run the tests
+        run: go test -count=1 ./...

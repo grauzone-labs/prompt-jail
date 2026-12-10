@@ -1,0 +1,2 @@
+# The program built with "go build -o bin/ ./cmd/...", and its alias pjail
+/bin/
