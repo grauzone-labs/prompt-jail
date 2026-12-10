@@ -118,9 +118,8 @@ func TestCommandLineThatIsNotUnderstoodSaysWhatIsWrongAndWhereToLook(t *testing.
 }
 
 // Every command that has commands of its own must refuse a name that is not
-// one of them. Today these are prompt-jail itself and backend; a later
-// command with commands of its own is checked here without a change to this
-// test.
+// one of them. This covers the root and every group found through help,
+// including "backend" and "definition".
 func TestEveryCommandWithCommandsRefusesAnUnknownOne(t *testing.T) {
 	for _, command := range allCommands(t) {
 		if len(section(helpOf(t, command).stdout, "Commands:")) == 0 {

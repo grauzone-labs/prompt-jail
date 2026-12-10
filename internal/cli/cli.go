@@ -17,12 +17,16 @@
 //     the one exception is help, which cobra lays out.
 //   - When it shows a plan for changes it will apply, the plan goes to
 //     stderr. If it asks for confirmation, the prompt goes to stderr too.
-//   - If it has a report to show after failing, it prints it as text on stderr.
+//   - If a failed inspection or repair produced a report, the command uses
+//     printFailedReport to show its findings as text on stderr and return
+//     the error.
 //   - It reports a problem by returning an error. The message says what went
 //     wrong and, where a command fixes the problem, names that command. A
 //     usageError means the command line was not understood: it gives exit
 //     code 2, and printError names the help that applies. Any other error
-//     means the command failed and gives exit code 1.
+//     means the command failed and gives exit code 1. If the error itself
+//     has several details, such as problems with a definition, return a
+//     detailedError. printError writes the details below its summary.
 //   - Results and error messages are escaped through terminal.Text,
 //     terminal.Line and harmlessJSON so control characters cannot alter
 //     what the terminal displays. terminal.Text keeps line breaks.
