@@ -1,0 +1,320 @@
+# The helper
+
+`prompt-jail-helper` is the first process in the agent container of a sandbox. The agent container is the part of a sandbox in which agents and their tools run; the [glossary](../CONTEXT.md) defines the words used here. [ADR 0006](adr/0006-helper-as-first-process-in-the-agent-container.md) records why prompt-jail brings a program of its own for this.
+
+> **Status: early development.** No command of `prompt-jail` creates a sandbox yet, so nothing starts the helper for you. You can build it and [try it by hand](#try-it-by-hand) on the planned Linux release targets, `amd64` (x86-64) and `arm64`. On other targets the build writes only the `prompt-jail` program (`prompt-jail.exe` on Windows).
+
+## What the helper does
+
+| Duty | What it means |
+| --- | --- |
+| It supervises services | A service is a program that runs for as long as the sandbox runs, such as a tool's web interface or a database server. The helper starts every declared service when it starts, each as the user its declaration names. It stops and starts a service on request and reports the state of all of them. |
+| It acts as the first process | On Linux, the first process of a system has two duties that no other process has. When a process ends, an entry stays behind until its parent has cleaned it up; a process whose parent ended before it is handed to the first process, which must clean it up instead. And a signal, a short message that Linux delivers to a process, goes to the first process alone when it is meant to stop the container. The first process must act on it for the services it started. |
+| It serves the management endpoint | The management endpoint is an SSH server inside the helper. Through it, `prompt-jail` will manage a sandbox that runs on another machine. It accepts one key only: the sandbox's management key. |
+
+In a sandbox, the helper runs as root and agents run as ordinary users. The helper checks the ownership and write permissions of the services file and the management key file. An agent can connect to the management endpoint and must prove it holds the management key to use it. An agent can signal services that run as its own user. Run a service under another user to protect it from those signals.
+
+A service gets nothing of the helper's own, whoever controls the service: not the helper's environment, not a file the helper has open, and not the helper's output, which a process that holds it could bring to a halt.
+
+## Command line
+
+```sh
+prompt-jail-helper [options]
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--services <file>` | Read the services to supervise from the [services file](#the-services-file). Without the option, the helper supervises no service. |
+| `--management-listen <address>` | Serve the [management endpoint](#the-management-endpoint) on this address, such as `10.89.0.2:2222` or `[::1]:2222`. `0.0.0.0` and `[::]` are wildcard addresses. Use a specific IP to limit where the endpoint listens. Needs `--management-key`. |
+| `--management-key <file>` | Read the [management key](#the-management-key) from this file. Needs `--management-listen`. |
+| `--stop-timeout <time>` | How long a service may take to end after it was asked to. After that the helper kills it. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
+| `-h`, `--help` | Show the help. |
+| `--version` | Show the version. It is the version of `prompt-jail` from the same build. |
+
+The helper writes a line to stderr when a service starts, is asked to end, is killed after the stop timeout, ends or cannot be started; when no service is declared; when the management endpoint is ready; and when the helper itself is told to end. It does not log connections or requests. The helper passes the output of the services on to its own stdout and stderr, so the backend, the technology that runs the sandbox, such as Podman, finds all of it in one place.
+
+The helper queues output without waiting for a reader. If the queue fills, the helper reports how many pieces it dropped once output resumes. A piece is one helper log line or up to 16 KiB of service output.
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | The helper was told to end, stopped its services and ended. Or it showed the help or the version. |
+| `1` | The helper could not start, for example because a file is missing or the address is in use. No service was started. |
+| `2` | The command line was not understood. Nothing ran. |
+
+## The services file
+
+The services file tells the helper which services to supervise. A [definition](../CONTEXT.md) declares the services of its component. `prompt-jail` will write the services of the installed components into this file; that part does not exist yet. You write the file by hand only to try the helper.
+
+> **Open point.** ADR 0006 rejected a ready-made supervisor "with generated service files" because that would be "a second configuration format". This file is generated too. It differs in that nobody writes or reads it but `prompt-jail` and the helper, both from this repository; whether it stays, or the helper reads definitions itself, is to be settled with the definition schema.
+
+The file is JSON with one field, `services`, a list:
+
+```json
+{
+  "services": [
+    {
+      "name": "database",
+      "command": ["/usr/lib/postgresql/17/bin/postgres", "-D", "/var/lib/postgresql/data"],
+      "user": "postgres"
+    },
+    {
+      "name": "web-interface",
+      "command": ["/opt/tool/bin/server", "--port", "3000"],
+      "user": "tool"
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The name under which requests and reports refer to the service. At most 64 lower-case letters, digits and single hyphens between them. Each name occurs once. |
+| `command` | The program and its arguments, as a list. The program is an absolute path, one that starts with `/`: the helper does not search for a program by its name. The helper runs the program directly, not through a shell, so every argument is one entry of the list. |
+| `user` | The login name of the account the service runs as. The service runs as root if the account's user ID is 0. |
+
+All three fields are required. The helper refuses a file with a field it does not know, so that a mistyped field cannot go unnoticed.
+
+The file decides which programs run as which user. The helper therefore reads it only if it belongs to root, or to the user the helper runs as, and if no other user can change it. Otherwise it ends with exit code 1 and names the command that corrects the file, such as `chmod go-w services.json`. The check covers the file itself. The folder it lies in must be protected the same way by whoever places the file there.
+
+When a service runs as a user other than the agent, keep its executable and every directory on the resolved path writable only by trusted users. The sandbox image must also protect the account database that supplies service user and group IDs. The helper checks the services file and relies on whoever builds the image and installs the executable to protect those other paths.
+
+The helper reads the file once, when it starts. A service that is added to the file later is not known to a running helper.
+
+### How a service runs
+
+- **User.** The service runs as the user of its declaration, with that user's group and further groups. Only root can start a program as another user. A helper that does not run as root, as in the tests, can start services only as its own user.
+- **Environment.** The service gets four environment variables: `PATH` with the usual program folders of a Linux system, `HOME` with the home folder of its user, and `USER` and `LOGNAME` with the user's name. It gets nothing from the environment of the helper.
+- **Folder.** The service starts in the folder `/`.
+- **Input and output.** The service reads nothing from stdin. What it writes to stdout and stderr goes into two pipes, which all services share and from which the helper copies to its own stdout and stderr.
+- **The program is the service.** The helper watches the process it started, and the service lasts as long as that process. A program that starts its work in another process and ends at once counts as ended. The helper then ends the processes left in the service's process group. See [How a service ends](#how-a-service-ends). Name the program itself in `command`. When a shell script is needed, let its last line begin with `exec`, which turns the shell into the program.
+- **A session of its own.** Each service runs in a session and a process group of its own. A session is how Linux groups the processes of one login. A new one separates the service from the helper's terminal, if it has one. A process group is a set of processes Linux can signal together. The service's process leads its group. The processes it starts inherit that group and can later leave it.
+
+Before it starts a service, the helper checks that the user exists and that the program is a file that is marked as executable. A service that does not pass is in the state `failed` at once. Something that only shows when the program is run as the service's user, such as a folder that user may not enter, is found a moment after the start: the service is `running` first and `failed` then. In both cases the field `error` and a line of the helper's output say why.
+
+### The states of a service
+
+| State | Meaning |
+| --- | --- |
+| `running` | The service's process runs. |
+| `stopped` | The helper stopped the service on request. |
+| `exited` | The service's process ended although nobody asked for it. The helper does not start it again by itself. |
+| `failed` | The service could not be started, for example because the program or the user does not exist, or because the program could not be run. |
+
+### How a service ends
+
+To stop a service, the helper sends its process the signal SIGTERM, which asks a program to end. If the process still runs when the stop timeout is over, the helper sends SIGKILL, which ends a program at once, to the service's process group.
+
+When the process of a service has ended, whether on request or by itself, the service has ended. The helper then sends SIGKILL to whatever is left of the service's process group.
+
+A descendant that has left the service's process group, for example by starting a session of its own, can keep running after the service ends, including after a successful `service stop`. When the helper runs as the first process of the container, Linux ends any such processes that are still running when the helper exits.
+
+## Signals
+
+The helper acts on these signals:
+
+| Signal | What the helper does |
+| --- | --- |
+| `SIGTERM`, `SIGINT`, `SIGPWR` | The helper begins shutdown, stops every running service and ends with exit code 0. Podman sends SIGTERM to stop a container. LXC, the container technology of Proxmox VE, sends SIGPWR to shut one down and SIGINT to restart it. |
+| `SIGHUP`, `SIGQUIT`, `SIGUSR1`, `SIGUSR2` | It passes the signal on to the process of every running service, unchanged. |
+
+During startup, the helper checks its signal queue before deciding to start each service or begin serving the management endpoint. A stop signal already in that queue prevents the next step. If a stop signal is queued after the check, that step can still go ahead. Shutdown stops any service started at that step that is still running.
+
+Only the services get time to end. When the first process of a container ends, Linux kills every process left in the container, including the agent and any processes a service left behind.
+
+During shutdown, the helper asks all running services to stop before waiting for them to end. Their stop timeouts overlap. A backend that stops a container waits a while and then kills it. Podman waits 10 seconds by default. Leave time after the helper's stop timeout to clean up services, plus up to 3 seconds to drain pending output. The helper keeps the management address bound through shutdown and the output drain.
+
+## The management endpoint
+
+`prompt-jail` will reach a sandbox on the workstation through the backend itself. A sandbox on a Proxmox VE server has no such way in, so `prompt-jail` will connect to it over SSH, through the sandbox's gateway, to the management endpoint ([ADR 0012](adr/0012-proxmox-management-channel-over-ssh-through-the-gateway.md)). The helper serves the endpoint only when `--management-listen` and `--management-key` are given.
+
+The endpoint is not a general SSH server. This is all it does:
+
+- It accepts a connection that proves to hold the management key. It refuses a password, any other key, a certificate, and a connection without authentication. The user name of the connection does not matter.
+- It answers the [requests](#requests) below. For a connection it runs no command and no shell, gives no terminal, transfers no files and forwards no connections.
+- It agrees on keys and encrypts in a few current ways only, and offers none of the older ones that SSH servers keep for the sake of old clients. The OpenSSH of the last years knows them.
+
+Processes in the agent container can connect to the endpoint, because it listens on an address of the container. The root helper process handles the SSH handshake before authentication. Without the management key a connection cannot authenticate. A connection has 10 seconds to prove the key. At most 8 connections may try at the same time. The helper closes further connections at once.
+
+> **Known limit.** A process that keeps those 8 places taken can keep `prompt-jail` from connecting for as long as it does so. It gains nothing else by that, and the sandbox can still be stopped and deleted, which does not go through the endpoint.
+
+### The management key
+
+The management key is an SSH key pair that belongs to one sandbox. `prompt-jail` will keep the private half in its vault on the workstation. The helper gets only the public half, in the file that `--management-key` names. That file holds the key as one line in OpenSSH format, the way `ssh-keygen` writes a `.pub` file:
+
+```text
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHZXG85E+EdO11fH/mSNcIQThX5pjbwB1yHO7Q/OxB0o
+```
+
+A management key is an Ed25519 key: its line starts with `ssh-ed25519`. The helper refuses a key of another kind.
+
+The file holds exactly one key. Blank lines and lines that start with `#` are ignored. The helper refuses malformed lines and options in front of the key, such as `command="..."`. The file is public, so everyone may read it, but it is protected like the services file: it must belong to root, or to the user the helper runs as, and no other user may be able to change it.
+
+### The host key
+
+An SSH server proves who it is with a host key. The helper makes a new host key every time it starts and keeps it in memory only. It prints the key's fingerprint when the endpoint is ready:
+
+```text
+prompt-jail-helper: management endpoint listens on 10.89.0.2:2222 with host key SHA256:6qrLF9XYKzrwuq2Efa1eAZlLQ662osikNPjQf73761c
+```
+
+When you try the helper by hand, you can compare the fingerprint that `ssh` shows with this line. Do not rely on the line for more than that: the output of the services appears in the same place, and one of them could print a line that looks like it. How `prompt-jail` makes sure that it talks to the helper of its sandbox is part of the management channel, which is later work.
+
+### Requests
+
+A request is the command of an SSH connection, as in `ssh <address> service list`. The answer comes the way a command's output does: a result on stdout, or an error message on stderr, and an exit status. A connection without a request gets no answer; `ssh` then reports that the shell request failed.
+
+| Request | What the helper does | Result on stdout |
+| --- | --- | --- |
+| `service list` | Reports every declared service, in the order of the services file. | `{"services":[<service>,...]}` |
+| `service start <name>` | Starts the service, unless it runs already. | `<service>`, as it is after the start |
+| `service stop <name>` | Stops the service, if it runs, and answers when its process has ended. For a service that does not run, it changes nothing. | `<service>`, as the stop left it |
+
+A result is one JSON object on one line. `<service>` is an object with these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The name of the service. |
+| `state` | One of the [states](#the-states-of-a-service). |
+| `pid` | The ID of the service's process, as counted inside the agent container. Only in the state `running`. |
+| `exitCode` | The exit code of the process. In the states `stopped` and `exited`, when the process ended by exiting. |
+| `signal` | The number of the signal that ended the process, such as `15` for SIGTERM or `9` for SIGKILL. In the states `stopped` and `exited`, in place of `exitCode`, when a signal ended the process. |
+| `error` | Why the service could not be started. Only in the state `failed`. |
+
+For example:
+
+```json
+{"services":[{"name":"database","state":"running","pid":17},{"name":"web-interface","state":"exited","exitCode":1}]}
+```
+
+The exit status tells a program what happened, without reading the message:
+
+| Exit status | Meaning |
+| --- | --- |
+| `0` | The request was carried out. The result is on stdout. For `service start` this means that the process of the service exists, not that its program runs: a program that cannot be run leaves the service `failed` a moment later; see [How a service runs](#how-a-service-runs). |
+| `1` | The service could not be started. One line on stderr says why; the service is in the state `failed`. |
+| `2` | The request was not understood. Nothing changed. |
+| `3` | No service has the name in the request. |
+| `4` | The helper is shutting down and refuses `service start`, even if the service already runs. |
+
+OpenSSH returns the exit status from the helper when it receives one. The client itself returns `255` for SSH errors, including a failed login or the refused shell request when you give it no request to send.
+
+## Try it by hand
+
+You need Linux `amd64` or `arm64`, Go, and the OpenSSH programs `ssh` and `ssh-keygen`. You do not need root or a backend: started by hand, the helper runs as your user and can start services as your user only.
+
+Run every command below in the root of the repository, in both terminals. Build the programs as the [README](../README.md#build) describes:
+
+```sh
+go build -o bin/ ./cmd/...
+```
+
+Create a folder to try things in, with a services file and a key pair. The folder lies in `bin`, which Git ignores. The service here prints the time every five seconds:
+
+```sh
+mkdir bin/try
+cat > bin/try/services.json <<EOF
+{
+  "services": [
+    {
+      "name": "clock",
+      "command": ["/bin/sh", "-c", "while true; do date; sleep 5; done"],
+      "user": "$(id -un)"
+    }
+  ]
+}
+EOF
+chmod go-w bin/try/services.json
+ssh-keygen -q -t ed25519 -N "" -f bin/try/management-key
+```
+
+`chmod go-w` takes write access from everyone but you; the helper insists on that. `ssh-keygen` writes the private half of the key to `bin/try/management-key` and the public half to `bin/try/management-key.pub`.
+
+Start the helper. It keeps running and prints what happens:
+
+```console
+$ bin/prompt-jail-helper --services bin/try/services.json \
+      --management-listen 127.0.0.1:2222 --management-key bin/try/management-key.pub
+prompt-jail-helper: starting service "clock" as process 48211
+prompt-jail-helper: management endpoint listens on 127.0.0.1:2222 with host key SHA256:6qrL...
+Thu Dec 10 20:54:41 UTC 2026
+```
+
+If the helper ends with `address already in use`, another program has the port 2222; use another number in this command and in the next one.
+
+In a second terminal, send requests with `ssh`. The options make `ssh` use only the key from `bin/try`, and keep the helper's host key out of your own `known_hosts` file.
+
+The first connection asks whether you trust the host key. Compare the fingerprint with the line the helper printed, then answer `yes`; `ssh` then prints a warning that it added the key, which is expected. The helper makes a new host key at every start. When you start it again, `ssh` refuses to connect and says that the host key has changed; delete `bin/try/known_hosts` then.
+
+```console
+$ alias helper='ssh -p 2222 -i bin/try/management-key -o IdentitiesOnly=yes -o UserKnownHostsFile=bin/try/known_hosts prompt-jail@127.0.0.1'
+
+$ helper service list
+The authenticity of host '[127.0.0.1]:2222 ([127.0.0.1]:2222)' can't be established.
+ED25519 key fingerprint is SHA256:6qrL...
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Warning: Permanently added '[127.0.0.1]:2222' (ED25519) to the list of known hosts.
+{"services":[{"name":"clock","state":"running","pid":48211}]}
+
+$ helper service stop clock
+{"name":"clock","state":"stopped","signal":15}
+
+$ helper service start clock
+{"name":"clock","state":"running","pid":48302}
+
+$ helper id
+prompt-jail-helper: request "id" not understood: the requests are "service list", "service start <name>" and "service stop <name>"
+```
+
+The clock is a shell that was ended by SIGTERM, the signal with the number 15, so the answer to the stop says `"signal":15`. The helper logs these lines in the first terminal, alongside the clock's date output:
+
+```text
+prompt-jail-helper: stopping service "clock": sending SIGTERM to process 48211
+prompt-jail-helper: service "clock" was ended by SIGTERM
+prompt-jail-helper: starting service "clock" as process 48302
+```
+
+End the helper with Ctrl+C in the first terminal, which sends it the signal SIGINT. It stops the service and ends:
+
+```console
+^Cprompt-jail-helper: received SIGINT
+prompt-jail-helper: stopping the services
+prompt-jail-helper: stopping service "clock": sending SIGTERM to process 48302
+prompt-jail-helper: service "clock" was ended by SIGTERM
+```
+
+Remove the folder when you are done; it holds a private key. `unalias` takes the name `helper` out of the second terminal again:
+
+```sh
+rm -r bin/try
+unalias helper
+```
+
+## What the helper does not do yet
+
+- **No restart.** A service that ends by itself stays `exited` until it is started on request.
+- **No new services while it runs.** The helper learns its services when it starts.
+- **No commands over the management endpoint.** Running a command or a shell in a sandbox and copying files into it over the endpoint are later work.
+- **No requests without the management endpoint.** The requests arrive over SSH only. A sandbox on the workstation, which `prompt-jail` reaches through the backend, will need another way to send them.
+- **No check of the helper by `prompt-jail`.** The host key is new at every start; see [The host key](#the-host-key).
+
+## Tests
+
+Run the helper tests on Linux `amd64` or `arm64` as your ordinary user.
+
+```sh
+go test ./internal/helper
+```
+
+The tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
+
+The main reaping and signal tests run twice, once with the helper as an ordinary process and once as process 1 of its own process namespace, as it would run in an agent container. A process namespace gives its processes their own view of process IDs, starting at 1. Linux can allow ordinary users to create one. On a system that forbids it, `go test -v ./internal/helper` shows that the process-1 runs were skipped. Set this variable to make the suite fail if those runs cannot start.
+
+```sh
+PROMPT_JAIL_TEST_REQUIRE_PROCESS_1=1 go test -v ./internal/helper
+```
+
+The process-1 runs use a user namespace that forbids changing groups. If you run Go as root, starting services in those runs fails with `set the groups: operation not permitted`. When an ordinary user runs `unshare -r`, it maps the test runner to root and disables group changes for the entire suite. Service starts can then fail in both ordinary and process-1 runs. If you use an isolated network to restrict the suite to loopback, keep your original non-root user ID.
+
+Tests in `process_test.go` check which user and groups a root helper hands to the launcher. Running a service under a different user in a real agent container remains untested.
+
+One test waits the 10 seconds that the endpoint gives a connection; `go test -short ./internal/helper` skips it.
