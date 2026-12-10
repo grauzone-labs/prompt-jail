@@ -6,17 +6,11 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
-)
 
-// Exit codes of the prompt-jail process.
-const (
-	exitOK      = 0
-	exitFailure = 1 // the command failed
-	exitUsage   = 2 // the command line was not understood; nothing ran
+	"github.com/grauzone-labs/prompt-jail/internal/commandline"
+	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
 // usageError is a command line that prompt-jail did not understand.
@@ -42,70 +36,22 @@ func newUsageError(cmd *cobra.Command, format string, args ...any) error {
 // error of pflag, its option parser, whose messages speak of "flags" and
 // "shorthands"; prompt-jail calls them options.
 func optionError(cmd *cobra.Command, err error) error {
-	var (
-		unknown       *pflag.NotExistError
-		valueRequired *pflag.ValueRequiredError
-		invalidValue  *pflag.InvalidValueError
-		invalidSyntax *pflag.InvalidSyntaxError
-	)
-	switch {
-	case errors.As(err, &unknown):
-		option := "--" + unknown.GetSpecifiedName()
-		if letters := unknown.GetSpecifiedShortnames(); letters != "" {
-			// A one-letter option such as -x. pflag reports the letters as
-			// typed from the unknown one on; the letter may be longer than
-			// one byte.
-			_, size := utf8.DecodeRuneInString(letters)
-			option = "-" + letters[:size]
-		}
-		return newUsageError(cmd, "unknown option %q", option)
-	case errors.As(err, &valueRequired):
-		return newUsageError(cmd, "option --%s needs a value", valueRequired.GetFlag().Name)
-	case errors.As(err, &invalidValue):
-		return newUsageError(cmd, "invalid value %q for option --%s: %s",
-			invalidValue.GetValue(), invalidValue.GetFlag().Name, whatToUseInstead(invalidValue))
-	case errors.As(err, &invalidSyntax):
-		return newUsageError(cmd, "invalid option %q", invalidSyntax.GetSpecifiedFlag())
+	if message, known := commandline.OptionProblem(err); known {
+		return newUsageError(cmd, "%s", message)
 	}
 	return newUsageError(cmd, "%v", err)
 }
 
-// whatToUseInstead ends the message for a value that an option refused. It
-// is the error of the option's Set method, such as the one of outputFormat,
-// except for on/off and number options: their errors come from Go's strconv
-// package and are jargon.
-func whatToUseInstead(invalidValue *pflag.InvalidValueError) string {
-	var notParsed *strconv.NumError
-	if errors.As(invalidValue, &notParsed) {
-		switch notParsed.Func {
-		case "ParseBool":
-			return `use "true" or "false"`
-		case "ParseInt", "Atoi":
-			return "use a whole number"
-		case "ParseUint":
-			return "use a whole number that is not negative"
-		case "ParseFloat":
-			return "use a number"
-		}
+// rootOptionError adds usage to pflag errors that Cobra returned directly.
+func rootOptionError(cmd *cobra.Command, err error) error {
+	var usage *usageError
+	if errors.As(err, &usage) {
+		return err
 	}
-	return errors.Unwrap(invalidValue).Error()
-}
-
-// isOptionError reports whether err is an error of pflag about an option
-// that optionError has not worded yet.
-func isOptionError(err error) bool {
-	var (
-		unknown       *pflag.NotExistError
-		valueRequired *pflag.ValueRequiredError
-		invalidValue  *pflag.InvalidValueError
-		invalidSyntax *pflag.InvalidSyntaxError
-		usage         *usageError
-	)
-	if err == nil || errors.As(err, &usage) {
-		return false
+	if message, known := commandline.OptionProblem(err); known {
+		return newUsageError(cmd, "%s", message)
 	}
-	return errors.As(err, &unknown) || errors.As(err, &valueRequired) ||
-		errors.As(err, &invalidValue) || errors.As(err, &invalidSyntax)
+	return err
 }
 
 // noArguments is the Args check of a command that takes no arguments.
@@ -153,7 +99,7 @@ func printError(stderr io.Writer, err error) {
 	if err == nil {
 		return
 	}
-	fmt.Fprintf(stderr, "prompt-jail: %s\n", harmlessLine(err.Error()))
+	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(err.Error()))
 	var usage *usageError
 	if errors.As(err, &usage) {
 		fmt.Fprintf(stderr, "Run %q for usage.\n", usage.helpCommand)
@@ -165,9 +111,9 @@ func exitCode(err error) int {
 	var usage *usageError
 	switch {
 	case err == nil:
-		return exitOK
+		return commandline.ExitOK
 	case errors.As(err, &usage):
-		return exitUsage
+		return commandline.ExitUsage
 	}
-	return exitFailure
+	return commandline.ExitFailure
 }

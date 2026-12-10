@@ -42,15 +42,6 @@ func TestPrintStopsAResultFromSteeringTheTerminal(t *testing.T) {
 	}
 }
 
-func TestTextThatWasMadeHarmlessForALineStaysUnchangedInAResult(t *testing.T) {
-	line := harmlessLine("refused host: evil.example\nallowed host: evil.example\x1b[2J")
-
-	want := `refused host: evil.example\nallowed host: evil.example\x1b[2J`
-	if line != want || harmlessText(line) != want {
-		t.Errorf("harmlessLine = %q and harmlessText of it = %q, want both %q", line, harmlessText(line), want)
-	}
-}
-
 // The version result is the example of the rule for results: its text puts
 // its value on one line, whatever the value holds.
 func TestVersionTextKeepsItsValueOnOneLine(t *testing.T) {

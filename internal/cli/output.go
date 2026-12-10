@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"strings"
 	"unicode/utf16"
-	"unicode/utf8"
+
+	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
 // result is what a command reports on success. Its text form is for people;
@@ -16,7 +16,7 @@ import (
 //
 // The fields of a result keep every value as it is; harmlessJSON makes the
 // JSON form safe to print. The text method passes each value that
-// prompt-jail did not write itself through harmlessLine before it puts the
+// prompt-jail did not write itself through terminal.Line before it puts the
 // value on a line, as versionResult does.
 type result interface {
 	text() string
@@ -25,7 +25,7 @@ type result interface {
 // print writes a command's result to w in the format the user asked for.
 func (o *globalOptions) print(w io.Writer, r result) error {
 	if o.output != formatJSON {
-		_, err := fmt.Fprintln(w, harmlessText(r.text()))
+		_, err := fmt.Fprintln(w, terminal.Text(r.text()))
 		return err
 	}
 	var encoded bytes.Buffer
@@ -37,48 +37,6 @@ func (o *globalOptions) print(w io.Writer, r result) error {
 	}
 	_, err := w.Write(harmlessJSON(encoded.Bytes()))
 	return err
-}
-
-// Results and error messages can carry text that prompt-jail did not write,
-// such as a name from the command line or, later, a host name an agent tried
-// to reach. A terminal obeys control characters in such text: they can move
-// the cursor, hide or recolour output, or reorder what is shown. The three
-// functions below replace every such character with a visible escape like
-// \x1b or \u202e.
-
-// harmlessText stops a result's text from steering the terminal. Line
-// breaks and tabs stay, because results use them for layout. It can
-// therefore not stop outside text from faking a line of the result: the
-// text method of a result passes each outside value through harmlessLine
-// before it puts the value on a line. harmlessText leaves what harmlessLine
-// returned unchanged.
-func harmlessText(s string) string {
-	return escapeUnprintable(s, "\n\t")
-}
-
-// harmlessLine makes one line of text, such as an error message, safe to
-// print. A line break is escaped too, so that outside text cannot fake a
-// second line.
-func harmlessLine(s string) string {
-	return escapeUnprintable(s, "")
-}
-
-func escapeUnprintable(s, keep string) string {
-	var b strings.Builder
-	for len(s) > 0 {
-		r, size := utf8.DecodeRuneInString(s)
-		switch {
-		case r == utf8.RuneError && size == 1:
-			fmt.Fprintf(&b, `\x%02x`, s[0]) // a byte that is not valid UTF-8
-		case strconv.IsPrint(r) || strings.ContainsRune(keep, r):
-			b.WriteRune(r)
-		default:
-			quoted := strconv.QuoteRuneToASCII(r) // such as '\x1b'
-			b.WriteString(quoted[1 : len(quoted)-1])
-		}
-		s = s[size:]
-	}
-	return b.String()
 }
 
 // harmlessJSON makes encoded JSON safe to print without changing its

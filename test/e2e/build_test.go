@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestBuildFor32BitLinuxWritesOnlyPromptJail(t *testing.T) {
+func TestBuildFor32BitLinuxWritesPromptJailAndGateway(t *testing.T) {
 	if err := watchSources(); err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +25,7 @@ func TestBuildFor32BitLinuxWritesOnlyPromptJail(t *testing.T) {
 			for _, entry := range entries {
 				names = append(names, entry.Name())
 			}
-			if want := []string{"prompt-jail"}; !slices.Equal(names, want) {
+			if want := []string{"prompt-jail", "prompt-jail-gateway"}; !slices.Equal(names, want) {
 				t.Errorf("build wrote %v, want %v", names, want)
 			}
 		})

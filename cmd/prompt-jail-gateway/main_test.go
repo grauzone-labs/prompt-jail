@@ -1,0 +1,78 @@
+package main
+
+import (
+	"bytes"
+	"net/netip"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/grauzone-labs/prompt-jail/internal/gateway"
+)
+
+type panickingOutput struct{}
+
+func (panickingOutput) Write([]byte) (int, error) {
+	panic("broken\x1b[2Joutput")
+}
+
+func TestRunReportsAnEscapedPanicAndExitsWithFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		status string
+	}{
+		{name: "before startup", args: []string{"--version"}},
+		{
+			name:   "after startup",
+			args:   []string{"--listen", "127.0.0.1", "--dns-port", "0", "--tls-port", "0", "--http-port", "0"},
+			status: "The gateway has stopped and forwards nothing. ",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			if code := run(tc.args, panickingOutput{}, &stderr); code != 1 {
+				t.Errorf("exit code = %d, want 1", code)
+			}
+			want := `prompt-jail-gateway: internal error: broken\x1b[2Joutput` + "\n" + tc.status +
+				"This is a bug in prompt-jail. Please report it at https://github.com/grauzone-labs/prompt-jail/issues with the lines below.\n"
+			if got := stderr.String(); !strings.HasPrefix(got, want) || strings.ContainsRune(got, '\x1b') {
+				t.Errorf("stderr = %q, want prefix %q and escaped details", got, want)
+			}
+		})
+	}
+}
+
+func TestStartProblemExplainsHowToCorrectTheListenFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		addr string
+		err  error
+		hint string
+	}{
+		{
+			name: "permission denied",
+			addr: "127.0.0.1:53",
+			err:  syscall.EACCES,
+			hint: "Ports below 1024 need special rights on most systems. To try the gateway out, choose other ports with --dns-port, --tls-port and --http-port.",
+		},
+		{
+			name: "address unavailable",
+			addr: "192.0.2.77:0",
+			err:  syscall.EADDRNOTAVAIL,
+			hint: "This machine has no address 192.0.2.77. --listen takes an address that this machine or container has, such as 127.0.0.1.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := &gateway.ListenError{
+				Service: gateway.ServiceDNS,
+				Address: netip.MustParseAddrPort(tc.addr),
+				Err:     tc.err,
+			}
+			_, got, ok := strings.Cut(startProblem(err), "\n")
+			if !ok || got != tc.hint {
+				t.Errorf("hint = %q, want %q", got, tc.hint)
+			}
+		})
+	}
+}
