@@ -7,13 +7,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// The program has no command yet that changes something or that has
-// commands of its own, apart from prompt-jail itself, so the tests in
-// test/e2e cannot show what the rules of this package do to one. The tests
-// in this package add made-up commands to the real command tree, above all
-// "act", "box", "group", "make" and "drop". A real command of the same name
-// would be found first, and these tests would run it; execute refuses that.
-// Rename the made-up one then.
+// The program has no command yet that changes something, and "backend" is
+// its only command with commands of its own, apart from prompt-jail itself,
+// so the tests in test/e2e cannot show all that the rules of this package do
+// to such commands. The tests in this package add made-up commands to the
+// real command tree, above all "act", "box", "group", "make" and "drop". A
+// real command of the same name would be found first, and these tests would
+// run it; execute refuses that. Rename the made-up one then.
 
 // execution is what one run of a command line on a command tree produced.
 type execution struct {

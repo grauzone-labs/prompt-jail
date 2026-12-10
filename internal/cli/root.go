@@ -77,6 +77,7 @@ Exit codes:
 	root.Flags().BoolVar(&showVersion, "version", false, "Show the version of prompt-jail")
 
 	root.AddCommand(newVersionCommand(options))
+	root.AddCommand(newBackendCommand(options, knownBackends()))
 	root.SetHelpCommand(newHelpCommand())
 	return root
 }
