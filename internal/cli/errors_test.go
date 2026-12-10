@@ -1,0 +1,74 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+)
+
+// Through the program, every text from outside reaches an error message
+// already quoted, so the end-to-end tests cannot show that printError itself
+// escapes what a later error may forget to quote. \x1b starts an escape
+// sequence that a terminal obeys.
+func TestErrorMessageIsPrintedOnOneHarmlessLine(t *testing.T) {
+	var stderr bytes.Buffer
+
+	printError(&stderr, errors.New("host \x1b[2Jevil\nprompt-jail: done"))
+
+	want := `prompt-jail: host \x1b[2Jevil\nprompt-jail: done` + "\n"
+	if stderr.String() != want {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+// No command of the program has a number option yet. Go's own message for
+// a wrong number is "strconv.ParseInt: parsing ...: invalid syntax".
+func TestWrongValueForANumberOptionSaysWhatToUseInstead(t *testing.T) {
+	for _, tc := range []struct {
+		option string
+		want   string
+	}{
+		{"--times=many", `invalid value "many" for option --times: use a whole number`},
+		{"--copies=-1", `invalid value "-1" for option --copies: use a whole number that is not negative`},
+		{"--share=half", `invalid value "half" for option --share: use a number`},
+	} {
+		t.Run(tc.option, func(t *testing.T) {
+			var ran, dryRun bool
+			command := readOnly(recordingCommand(&ran, &dryRun))
+			command.Flags().Int("times", 1, "")
+			command.Flags().Uint("copies", 1, "")
+			command.Flags().Float64("share", 1, "")
+
+			got := execute([]string{"act", tc.option}, command)
+
+			want := execution{
+				stderr:   "prompt-jail: " + tc.want + "\n" + `Run "prompt-jail act --help" for usage.` + "\n",
+				exitCode: 2,
+			}
+			if ran || got != want {
+				t.Errorf("act %s: ran = %v, %+v; want %+v", tc.option, ran, got, want)
+			}
+		})
+	}
+}
+
+// Go itself ends a program that panics with exit code 2, which prompt-jail
+// uses for a command line that was not understood.
+func TestPanicOfACommandIsAFailureNotAWrongCommandLine(t *testing.T) {
+	panicking := readOnly(&cobra.Command{
+		Use:  "act [options]",
+		Args: noArguments,
+		RunE: func(cmd *cobra.Command, args []string) error { panic("no such \x1b[2Jthing") },
+	})
+
+	got := execute([]string{"act"}, panicking)
+
+	firstLines := `prompt-jail: internal error: no such \x1b[2Jthing` + "\n" +
+		"This is a bug in prompt-jail. Please report it at https://github.com/grauzone-labs/prompt-jail/issues with the lines below.\n"
+	if got.exitCode != 1 || got.stdout != "" || !strings.HasPrefix(got.stderr, firstLines) {
+		t.Errorf("%+v; want exit code 1, no stdout and stderr that starts with %q", got, firstLines)
+	}
+}
