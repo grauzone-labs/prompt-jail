@@ -9,8 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"net/netip"
+	"net/textproto"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -262,6 +265,11 @@ func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 	if err := server.Update(rejected); err == nil {
 		t.Fatal("gateway accepted changes to the fixed listener address")
 	}
+	rejected = testConfig()
+	rejected.UserFacingSSH = true
+	if err := server.Update(rejected); err == nil || !strings.Contains(err.Error(), "user_facing_ssh_port") || !strings.Contains(err.Error(), "restart") {
+		t.Errorf("reload without a user-facing SSH port = %v, want the missing field and restart instructions", err)
+	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	defer client.CloseIdleConnections()
 	response, err := client.Do(newToolRequest(t, server, "/"))
@@ -323,14 +331,21 @@ func TestAccessKeepsBrowserRestrictionsOnToolResponses(t *testing.T) {
 		!strings.Contains(policies[1], "connect-src 'self' ws://editor.sandbox.localhost:7000") ||
 		!strings.Contains(policies[1], "form-action 'self'") ||
 		!strings.Contains(policies[1], "frame-ancestors 'self'") ||
-		!strings.Contains(policies[1], "base-uri 'self'") {
+		!strings.Contains(policies[1], "base-uri 'self'") ||
+		!strings.Contains(policies[1], "webrtc 'block'") {
 		t.Errorf("the tool's CSP and the gateway's outbound restrictions did not both survive: %v", policies)
+	}
+	if value := response.Header.Get("X-DNS-Prefetch-Control"); value != "off" {
+		t.Errorf("X-DNS-Prefetch-Control = %q, want off", value)
 	}
 }
 
 func TestAccessToolResponseStaysUncacheableAfterEarlyHints(t *testing.T) {
 	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusProcessing)
+		w.Header().Set("Link", "</editor.css>; rel=preload; as=style")
 		w.WriteHeader(http.StatusEarlyHints)
+		w.Header().Del("Link")
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 		w.Header().Set("Last-Modified", "Wed, 01 Jan 2025 00:00:00 GMT")
 		io.WriteString(w, "editor")
@@ -338,11 +353,27 @@ func TestAccessToolResponseStaysUncacheableAfterEarlyHints(t *testing.T) {
 	server := proxyAccessTo(t, upstream)
 	client := &http.Client{Timeout: 5 * time.Second}
 	defer client.CloseIdleConnections()
-	response, err := client.Do(newToolRequest(t, server, "/"))
+	var processing, earlyHints atomic.Bool
+	request := newToolRequest(t, server, "/")
+	request = request.WithContext(httptrace.WithClientTrace(request.Context(), &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, _ textproto.MIMEHeader) error {
+			switch code {
+			case http.StatusProcessing:
+				processing.Store(true)
+			case http.StatusEarlyHints:
+				earlyHints.Store(true)
+			}
+			return nil
+		},
+	}))
+	response, err := client.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
+	if earlyHints.Load() || !processing.Load() {
+		t.Errorf("forwarded Early Hints = %v, Processing = %v, want only Processing", earlyHints.Load(), processing.Load())
+	}
 	if policy := response.Header.Values("Cache-Control"); response.StatusCode != http.StatusOK || len(policy) != 1 || policy[0] != "no-store" {
 		t.Errorf("final status and cache policy = %d, %v, want 200 and only no-store", response.StatusCode, policy)
 	}
