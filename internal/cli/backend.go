@@ -12,11 +12,25 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
-// knownBackends returns what the three backends of phase 1 declare, in the
-// order in which their adapters are built (ADR 0011). Sharing a folder from
-// the workstation is a capability of the two backends that run sandboxes on
-// the workstation; a Proxmox server is another machine. The names are the
-// ones the concept document gives the backends.
+// backendRegistration puts the adapter's checks alongside its declaration.
+// DefaultSetupOn is the operating system where setup selects it by default.
+type backendRegistration struct {
+	backend.Declaration
+	Prerequisites  []backend.PrerequisiteCheck
+	DefaultSetupOn setupDefault
+}
+
+type setupDefault struct {
+	goos  string
+	label string
+}
+
+// knownBackends registers the three phase 1 backends in the order in which
+// their adapters are built (ADR 0011). Each entry holds the declaration,
+// its prerequisite checks, and any operating system that selects it by
+// default in setup. The two backends that run sandboxes on the workstation
+// can share a folder from it. A Proxmox server is another machine. The
+// backend names come from the concept document.
 //
 // No adapter exists yet, so the declarations stand here. An adapter brings
 // its declaration with it: when one is built, this list takes the
@@ -24,23 +38,53 @@ import (
 // system. An adapter that is built for one operating system only therefore
 // keeps its declaration in a file of its package that is built for all of
 // them.
-func knownBackends() []backend.Declaration {
-	return []backend.Declaration{
+func knownBackends() []backendRegistration {
+	return []backendRegistration{
 		{
-			Name:         "podman",
-			Description:  "Podman on Linux",
-			Capabilities: []backend.Capability{backend.CanShareFolders},
+			Declaration: backend.Declaration{
+				Name:         "podman",
+				Description:  "Podman on Linux",
+				Capabilities: []backend.Capability{backend.CanShareFolders},
+			},
+			DefaultSetupOn: setupDefault{goos: "linux", label: "Linux"},
 		},
 		{
-			Name:         "wslc",
-			Description:  "WSL Containers on Windows 11",
-			Capabilities: []backend.Capability{backend.CanShareFolders},
+			Declaration: backend.Declaration{
+				Name:         "wslc",
+				Description:  "WSL Containers on Windows 11",
+				Capabilities: []backend.Capability{backend.CanShareFolders},
+			},
+			DefaultSetupOn: setupDefault{goos: "windows", label: "Windows"},
 		},
 		{
-			Name:        "proxmox",
-			Description: "LXC containers on a Proxmox VE server",
+			Declaration: backend.Declaration{
+				Name:        "proxmox",
+				Description: "LXC containers on a Proxmox VE server",
+			},
 		},
 	}
+}
+
+// sharedPrerequisites is where shared workstation checks are registered.
+func sharedPrerequisites() []backend.PrerequisiteCheck { return nil }
+
+const backendNamesHint = `Run "prompt-jail backend list" for available names`
+
+func namedBackend(cmd *cobra.Command, backends []backendRegistration, name string) (backendRegistration, error) {
+	for _, registered := range backends {
+		if registered.Name == name {
+			return registered, nil
+		}
+	}
+	return backendRegistration{}, newUsageError(cmd, "unknown backend %q. %s", name, backendNamesHint)
+}
+
+func backendNamesHelp(backends []backendRegistration) string {
+	names := make([]string, 0, len(backends))
+	for _, registered := range backends {
+		names = append(names, registered.Name)
+	}
+	return "\n\nBackend names: " + strings.Join(names, ", ") + "."
 }
 
 // capabilityMeaning says for a user, in one short sentence, what a backend

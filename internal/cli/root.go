@@ -1,8 +1,20 @@
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"io"
+
+	"github.com/spf13/cobra"
+
+	"github.com/grauzone-labs/prompt-jail/internal/backend"
+)
 
 func newRootCommand() *cobra.Command {
+	return newRootCommandWithPrerequisites(prerequisiteRegistry{backends: knownBackends(), shared: sharedPrerequisites()}, setupCanPrompt)
+}
+
+// newRootCommandWithPrerequisites wires backend and workstation checks into
+// the commands, with a way to tell whether setup can prompt on its streams.
+func newRootCommandWithPrerequisites(registry prerequisiteRegistry, canPrompt func(io.Reader, io.Writer) bool) *cobra.Command {
 	options := &globalOptions{output: formatText}
 	var showVersion bool
 	// Run without a command, prompt-jail shows the version or the help: it
@@ -77,7 +89,13 @@ Exit codes:
 	root.Flags().BoolVar(&showVersion, "version", false, "Show the version of prompt-jail")
 
 	root.AddCommand(newVersionCommand(options))
-	root.AddCommand(newBackendCommand(options, knownBackends()))
+	declarations := make([]backend.Declaration, 0, len(registry.backends))
+	for _, registered := range registry.backends {
+		declarations = append(declarations, registered.Declaration)
+	}
+	root.AddCommand(newBackendCommand(options, declarations))
+	root.AddCommand(newDoctorCommand(options, registry))
+	root.AddCommand(newSetupCommand(options, registry, canPrompt))
 	root.SetHelpCommand(newHelpCommand())
 	return root
 }

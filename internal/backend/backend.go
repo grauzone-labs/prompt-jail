@@ -104,6 +104,15 @@
 //     system only therefore keeps its declaration where the build for every
 //     operating system can read it: in a file of its package that is built
 //     for all of them.
+//  7. Supply the adapter's []PrerequisiteCheck in the Prerequisites field
+//     of its registration in internal/cli's knownBackends function. Build
+//     the checks with the configuration they need. Keep the declaration
+//     available to backend list and omit checks where the adapter cannot
+//     run. For an applicable check with a known missing setting, report it
+//     as missing and explain how to configure it.
+//     Register checks shared by backends in internal/cli's
+//     sharedPrerequisites function. See PrerequisiteCheck and
+//     PrerequisiteResult for the contract.
 //
 // Package fake holds a backend that lives in memory, for the tests of
 // everything that uses a backend. It shows steps 1 and 2 and passes the
