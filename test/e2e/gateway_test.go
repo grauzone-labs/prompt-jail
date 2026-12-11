@@ -82,10 +82,16 @@ func startGateway(t *testing.T, allowed []string, options ...string) *runningGat
 	return startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", allowed: allowed}, options...)
 }
 
+func startGatewayWithOptions(t *testing.T, allowed []string, listenCount int, extra ...string) *runningGateway {
+	t.Helper()
+	return startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", allowed: allowed, waitAccess: listenCount > 3}, extra...)
+}
+
 type gatewayLaunch struct {
-	address string
-	allowed []string
-	stderr  *os.File
+	waitAccess bool
+	address    string
+	allowed    []string
+	stderr     *os.File
 }
 
 func startGatewayWith(t *testing.T, launch gatewayLaunch, options ...string) *runningGateway {
@@ -133,7 +139,7 @@ func startGatewayWith(t *testing.T, launch gatewayLaunch, options ...string) *ru
 	go func() {
 		line, err := g.rest.ReadString('\n')
 		g.firstLine = line
-		for err == nil && (g.endpoints["DNS"] == "" || g.endpoints["TLS"] == "" || g.endpoints["HTTP"] == "") {
+		for err == nil && (g.endpoints["DNS"] == "" || g.endpoints["TLS"] == "" || g.endpoints["HTTP"] == "" || launch.waitAccess && g.endpoints["access"] == "") {
 			if line, err = g.rest.ReadString('\n'); err == nil {
 				description, announcement := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "Listening for ")
 				service, where, found := strings.Cut(description, " on ")

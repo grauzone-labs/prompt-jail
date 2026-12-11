@@ -23,6 +23,7 @@ import (
 
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
 	"github.com/grauzone-labs/prompt-jail/internal/gateway"
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/access"
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 	"github.com/grauzone-labs/prompt-jail/internal/version"
 )
@@ -53,6 +54,8 @@ What the gateway does:
     service. Each port forwards to one destination.
   - It never decrypts TLS: it has no key and no certificate, and passes the
     encrypted bytes on unchanged.
+  - With --access-config, it serves tool web interfaces on one HTTP port
+    and can relay user-facing SSH. Send SIGHUP to reload the access policy.
 
 Write the allow-list in a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:
@@ -168,6 +171,7 @@ type options struct {
 	auditEvents         string
 	forwards            []string
 	workstationServices []string
+	accessConfig        string
 }
 
 // run executes the command line in args, without the program name, and
@@ -208,6 +212,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	flags.StringArrayVar(&o.forwards, "forward", nil, "Add a TCP forward `entry` (repeatable)")
 	flags.StringArrayVar(&o.workstationServices, "workstation-service", nil, "Add a workstation service `entry` (repeatable)")
 	flags.StringVar(&o.auditEvents, "audit-events", "", "Append outbound audit events to `file`")
+	flags.StringVar(&o.accessConfig, "access-config", "", "Read inbound access policy from a private `file`")
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
 	flags.Var((*port)(&o.ports.TLS), "tls-port", "Accept TLS connections on `port`")
 	flags.Var((*port)(&o.ports.HTTP), "http-port", "Accept plain HTTP connections on `port`")
@@ -241,6 +246,8 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		return usage("option --network-mode has an empty value: use allowlist, none or full")
 	case flags.Changed("audit-events") && o.auditEvents == "":
 		return usage("option --audit-events has an empty value: give the path of a file")
+	case flags.Changed("access-config") && o.accessConfig == "":
+		return usage("option --access-config needs the path of a private configuration file")
 	}
 	if first, second, shared := samePort(o.ports); shared != 0 {
 		return usage("options %s and %s name the same port %d: each service needs a port of its own", first, second, shared)
@@ -292,6 +299,27 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	}
 	defer g.Close()
 	panicStatus = stoppedMessage
+	var inbound *access.Server
+	var inboundDone <-chan struct{}
+	var reload <-chan os.Signal
+	var inboundOptions access.Options
+	if o.accessConfig != "" {
+		reloadSignal := make(chan os.Signal, 1)
+		signal.Notify(reloadSignal, syscall.SIGHUP)
+		defer signal.Stop(reloadSignal)
+		reload = reloadSignal
+		config, err := readAccessFile(o.accessConfig, o.listen)
+		if err != nil {
+			return fail("%s", err)
+		}
+		inboundOptions = config.Options
+		inbound, err = access.Start(inboundOptions, config.Policy)
+		if err != nil {
+			return fail("%s", err)
+		}
+		defer inbound.Close()
+		inboundDone = inbound.Done()
+	}
 
 	switch cfg.Mode {
 	case gateway.ModeNone:
@@ -313,11 +341,24 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			return fail("%v", err)
 		}
 	}
-	select {
-	case <-stop:
-		return commandline.ExitOK
-	case <-g.Failed():
-		return reportGatewayFailure(stderr, g.Err())
+	if inbound != nil {
+		if err := writeOutput("Listening for access on %v\n", inbound.Address()); err != nil {
+			return fail("%v", err)
+		}
+	}
+	for {
+		select {
+		case <-stop:
+			return commandline.ExitOK
+		case <-reload:
+			if err := reloadAccess(o.accessConfig, o.listen, inboundOptions, inbound); err != nil {
+				fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s\n", terminal.Line(err.Error()))
+			}
+		case <-inboundDone:
+			return fail("inbound access stopped: %v", inbound.Err())
+		case <-g.Failed():
+			return reportGatewayFailure(stderr, g.Err())
+		}
 	}
 }
 

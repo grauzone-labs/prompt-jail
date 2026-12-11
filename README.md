@@ -258,6 +258,26 @@ On one machine, run `go test ./internal/gateway -run '^TestWorkstationServiceUse
 
 TCP forwards and workstation services send bytes to a destination fixed at startup. All dedicated ports share one connection limit, so a busy TCP forward can make a connection to a workstation service wait. These listeners pass TLS bytes through unchanged, so ECH does not affect the choice of destination.
 
+### Inbound access
+
+Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces. The configuration is a JSON object in a regular file readable and writable only by its owner. Keep it on a gateway-only memory mount in a sandbox. Use one concrete gateway address on the workstation-facing network and the agent container's address on the internal network. The backend must keep the inbound listener unreachable from the agent container and publish it on the workstation's loopback address.
+
+```json
+{
+  "listen": "10.89.1.2:7000",
+  "agent": "10.89.0.3",
+  "token": "<replace with a random per-sandbox token>",
+  "routes": {"editor.sandbox.localhost": 8080},
+  "ssh_listen_port": 2223,
+  "ssh_agent_port": 22,
+  "ssh_enabled": false
+}
+```
+
+Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. Pass it in the `Prompt-Jail-Access` request header. Every request needs the token, including on an existing HTTP connection. The gateway looks up the request's host name in `routes`, forwards to that port on `agent`, and removes its access header before forwarding. Each tool's service must listen on the agent container's internal address.
+
+To add or remove a route, rotate the token, or switch the SSH relay on or off, atomically replace the file and send the gateway `SIGHUP`. Rejected updates leave the last policy in effect and print a diagnostic. Addresses and SSH ports are fixed at startup. Route and token changes apply to new requests. The SSH ports may be omitted together when the relay is unused. When `ssh_enabled` is true, the gateway opens `ssh_listen_port` on the same address as the HTTP listener and relays TCP to `ssh_agent_port` on the agent container. Configure that port for the user-facing SSH server, which authenticates users. Switching off SSH closes the listener and existing relay connections. The helper's management endpoint uses its own port.
+
 ### What the gateway cannot do
 
 - **It sees the host name a connection begins with, and nothing after it.** A later request on the same connection, or the encrypted request inside a TLS connection, can ask the reached host for the content of another host. On a host that serves many names, such as a content-delivery network, that stays possible. Allow only hosts you trust.
