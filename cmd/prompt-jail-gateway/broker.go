@@ -89,9 +89,17 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err := json.NewEncoder(stdout).Encode(status); err != nil {
 			return commandline.ExitFailure, errors.New("cannot write credential broker status")
 		}
-		if status.Audit.RefusalsSuppressed {
-			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: individual Git refusal events are suppressed in one or more allowances. "+
-				"Run broker rotate-audit to resume individual logging.")
+		for _, allowance := range []struct {
+			name  string
+			usage credentialbroker.AuditAllowanceStatus
+		}{
+			{"credential use", status.Audit.CredentialUse},
+			{"destination refusals", status.Audit.DestinationRefusals},
+			{"other refusals", status.Audit.OtherRefusals},
+		} {
+			if allowance.usage.Exhausted {
+				fmt.Fprintf(stderr, "prompt-jail-gateway: warning: the audit allowance for %s is full. Run broker rotate-audit to resume.\n", allowance.name)
+			}
 		}
 	case len(args) == 2 && args[0] == "rotate-audit":
 		archive, err := client.RotateAudit(context.Background())

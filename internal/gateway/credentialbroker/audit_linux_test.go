@@ -1,16 +1,17 @@
 package credentialbroker
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func TestAuditFilePreservesRecordsAtItsLimitAfterReopen(t *testing.T) {
+func TestAuditFileKeepsExhaustionAfterAnInterruptedAppend(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	const line = "{\"event\":\"git-credential-use\"}\n"
-	history := strings.Repeat(line, AuditCredentialUseLimit/len(line))
+	const line = "{\"version\":1,\"event\":\"git-credential-use\"}\n"
+	history := strings.Repeat(line, (AuditCredentialUseLimit-auditMarkerReserve)/len(line))
 	if err := os.WriteFile(path, []byte(history), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -18,8 +19,9 @@ func TestAuditFilePreservesRecordsAtItsLimitAfterReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := audit.record(auditEvent{Event: auditCredentialUse}); err == nil {
-		t.Error("recorded credential use after its allowance was exhausted")
+	event := auditEvent{Event: auditCredentialUse, Destination: "https://github.com/team/project.git"}
+	if err := audit.record(event); !errors.Is(err, errAuditAllowanceFull) {
+		t.Fatalf("record at capacity: %v", err)
 	}
 	if err := audit.Close(); err != nil {
 		t.Fatal(err)
@@ -28,91 +30,32 @@ func TestAuditFilePreservesRecordsAtItsLimitAfterReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(saved) != history {
-		t.Error("audit history changed after the limit was reached")
+	marker, ok := strings.CutPrefix(string(saved), history)
+	if !ok || !strings.Contains(marker, `"event":"git-audit-allowance-full"`) ||
+		!strings.Contains(marker, `"allowance":"credential-use"`) {
+		t.Fatal("the recorded history or credential-use capacity marker is missing")
 	}
-}
-
-func TestAuditFileKeepsSuppressionAfterAnInterruptedAppend(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	const marker = "{\"event\":\"git-refusals-suppressed\"}\n"
-	if err := os.WriteFile(path, []byte(marker+"{"), 0o600); err != nil {
+	if err := os.WriteFile(path, append(saved, '{'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	audit, err := OpenAudit(path)
+	audit, err = OpenAudit(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { audit.Close() })
 	status := audit.status()
-	if !status.OtherRefusals.Suppressed || status.DestinationRefusals.Suppressed ||
-		status.RefusalBytes != int64(len(marker)) {
+	if !status.CredentialUse.Exhausted || status.CredentialUse.Bytes != int64(len(saved)) ||
+		status.DestinationRefusals.Exhausted || status.OtherRefusals.Exhausted {
 		t.Errorf("audit status did not recover the marker: %+v", status)
 	}
-	if err := audit.record(auditEvent{Event: "git-refused-invalid"}); err != nil {
-		t.Fatal(err)
+	if err := audit.record(event); !errors.Is(err, errAuditAllowanceFull) {
+		t.Fatalf("record after reopening at capacity: %v", err)
 	}
-	if saved, err := os.ReadFile(path); err != nil || string(saved) != marker {
-		t.Fatal("restart changed complete events or appended a suppressed refusal")
+	if reopened, err := os.ReadFile(path); err != nil || string(reopened) != string(saved) {
+		t.Fatal("reopening changed complete audit records")
 	}
-	if err := audit.record(auditEvent{Event: auditCredentialUse}); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	events, ok := strings.CutPrefix(string(saved), marker)
-	if !ok || !strings.Contains(events, `"event":"git-credential-use"`) {
-		t.Error("credential-use audit did not resume after recovery")
-	}
-}
-
-func TestAuditFileSummarizesSuppressedRefusalsOnClose(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	const marker = "{\"version\":1,\"event\":\"git-refusals-suppressed\",\"allowance\":\"destination-refusals\"}\n"
-	if err := os.WriteFile(path, []byte(marker), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	audit, err := OpenAudit(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { audit.Close() })
-	for _, scope := range []refusalScope{
-		{Host: "one.example", Organisation: "alpha"},
-		{Host: "one.example", Organisation: "beta"},
-		{Host: "two.example", Organisation: "alpha"},
-		{Host: "three.example", Organisation: "alpha"},
-		{Host: "one.example", Organisation: "beta"},
-	} {
-		if err := audit.record(auditEvent{Event: auditDestinationRefusal, sampleScope: scope}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := audit.Close(); err != nil {
-		t.Fatal(err)
-	}
-	lines, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, ok := strings.CutPrefix(string(lines), marker)
-	if !ok {
-		t.Fatal("the original suppression marker was changed")
-	}
-	for _, want := range []string{
-		`"event":"git-refusals-summary"`,
-		`"version":1`,
-		`"allowance":"destination-refusals"`,
-		`"count":5`,
-		`"first":`,
-		`"last":`,
-		`"scopes":[{"host":"two.example","organisation":"alpha"},{"host":"three.example","organisation":"alpha"},{"host":"one.example","organisation":"beta"}]`,
-	} {
-		if !strings.Contains(result, want) {
-			t.Errorf("suppression summary is missing %s", want)
-		}
+	if err := audit.record(auditEvent{Event: auditDestinationRefusal}); err != nil {
+		t.Fatalf("a different allowance could not append: %v", err)
 	}
 }
 

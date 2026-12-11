@@ -39,7 +39,7 @@ func brokerOptions(t *testing.T) (options []string, audit, socket string) {
 
 func TestCredentialBrokerRefusesRequestsWhenAuditFileIsFull(t *testing.T) {
 	options, audit, socket := brokerOptions(t)
-	const line = "{\"event\":\"git-credential-use\"}\n"
+	const line = "{\"version\":1,\"event\":\"git-credential-use\"}\n"
 	history := strings.Repeat(line, credentialbroker.AuditCredentialUseLimit/len(line))
 	if err := os.WriteFile(audit, []byte(history), 0o600); err != nil {
 		t.Fatal(err)
@@ -72,6 +72,14 @@ func TestCredentialBrokerRefusesRequestsWhenAuditFileIsFull(t *testing.T) {
 	}
 	if info.Size() != int64(len(history)) {
 		t.Errorf("full audit file changed size to %d bytes", info.Size())
+	}
+
+	statusOutput := gatewayProgram(t, "broker", "status", socket)
+	var status credentialbroker.BrokerStatus
+	if statusOutput.exitCode != 0 || json.Unmarshal([]byte(statusOutput.stdout), &status) != nil ||
+		!status.Audit.CredentialUse.Exhausted ||
+		!strings.Contains(statusOutput.stderr, "the audit allowance for credential use is full") {
+		t.Fatalf("status did not report exhausted credential-use space: %s", statusOutput)
 	}
 }
 
@@ -135,7 +143,7 @@ func TestCredentialBrokerReportsMissingTokenAfterRestart(t *testing.T) {
 		var status credentialbroker.BrokerStatus
 		output := manage("", "status", socket)
 		if err := json.Unmarshal(output, &status); err != nil || len(status.Providers) != 1 ||
-			status.Providers[0].ID != "work" || status.Providers[0].HasToken != want || status.Audit.RefusalsSuppressed {
+			status.Providers[0].ID != "work" || status.Providers[0].HasToken != want || status.Audit.OtherRefusals.Exhausted {
 			t.Fatalf("unexpected provider token status (want presence %v)", want)
 		}
 	}
@@ -161,27 +169,27 @@ func TestCredentialBrokerReportsMissingTokenAfterRestart(t *testing.T) {
 	}
 }
 
-func TestCredentialBrokerStatusWarnsAboutRefusalSuppression(t *testing.T) {
+func TestCredentialBrokerStatusWarnsAboutFullRefusalAllowance(t *testing.T) {
 	options, audit, socket := brokerOptions(t)
-	if err := os.WriteFile(audit, []byte("{\"event\":\"git-refusals-suppressed\"}\n"), 0o600); err != nil {
+	if err := os.WriteFile(audit, []byte("{\"version\":1,\"event\":\"git-audit-allowance-full\",\"allowance\":\"other-refusals\"}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	startGateway(t, nil, options...)
 
 	got := gatewayProgram(t, "broker", "status", socket)
 	var status credentialbroker.BrokerStatus
-	if err := json.Unmarshal([]byte(got.stdout), &status); err != nil || !status.Audit.RefusalsSuppressed ||
-		!status.Audit.OtherRefusals.Suppressed || status.Audit.DestinationRefusals.Suppressed {
-		t.Errorf("status did not report persisted suppression in JSON: %v", err)
+	if err := json.Unmarshal([]byte(got.stdout), &status); err != nil || !status.Audit.OtherRefusals.Exhausted ||
+		status.Audit.DestinationRefusals.Exhausted || status.Audit.CredentialUse.Exhausted {
+		t.Errorf("status did not report exhaustion marker in JSON: %v", err)
 	}
-	if got.exitCode != 0 || !strings.Contains(got.stderr, "individual Git refusal events are suppressed") {
-		t.Errorf("status did not warn about refusal suppression: %s", got)
+	if got.exitCode != 0 || !strings.Contains(got.stderr, "the audit allowance for other refusals is full") {
+		t.Errorf("status did not warn about the full refusal allowance: %s", got)
 	}
 }
 
 func TestCredentialBrokerRotatesAuditWithoutDroppingToken(t *testing.T) {
 	options, audit, socket := brokerOptions(t)
-	const history = "{\"event\":\"git-refusals-suppressed\"}\n"
+	const history = "{\"version\":1,\"event\":\"git-audit-allowance-full\",\"allowance\":\"other-refusals\"}\n"
 	if err := os.WriteFile(audit, []byte(history), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -194,18 +202,18 @@ func TestCredentialBrokerRotatesAuditWithoutDroppingToken(t *testing.T) {
 		t.Fatalf("put token: %v", err)
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
-	refuse := func() {
+	refuse := func(want int) {
 		t.Helper()
 		res, err := client.Get("http://" + g.endpoints["Git"] + "/git/github.com")
 		if err != nil {
 			t.Fatal(err)
 		}
 		res.Body.Close()
-		if res.StatusCode != http.StatusBadRequest {
-			t.Fatalf("malformed Git request returned %d, want 400", res.StatusCode)
+		if res.StatusCode != want {
+			t.Fatalf("malformed Git request returned %d, want %d", res.StatusCode, want)
 		}
 	}
-	refuse()
+	refuse(http.StatusServiceUnavailable)
 
 	rotated := gatewayProgram(t, "broker", "rotate-audit", socket)
 	if rotated.exitCode != 0 || strings.TrimSpace(rotated.stdout) != audit+".previous" {
@@ -214,7 +222,7 @@ func TestCredentialBrokerRotatesAuditWithoutDroppingToken(t *testing.T) {
 	status := gatewayProgram(t, "broker", "status", socket)
 	var got credentialbroker.BrokerStatus
 	if status.exitCode != 0 || status.stderr != "" || json.Unmarshal([]byte(status.stdout), &got) != nil ||
-		len(got.Providers) != 1 || !got.Providers[0].HasToken || got.Audit.RefusalsSuppressed || got.Audit.RefusalBytes != 0 {
+		len(got.Providers) != 1 || !got.Providers[0].HasToken || got.Audit.OtherRefusals.Exhausted || got.Audit.OtherRefusals.Bytes != 0 {
 		t.Fatal("rotation did not reset the audit allowance with the token still present")
 	}
 	blocked := gatewayProgram(t, "broker", "rotate-audit", socket)
@@ -222,12 +230,12 @@ func TestCredentialBrokerRotatesAuditWithoutDroppingToken(t *testing.T) {
 		t.Fatalf("rotation did not report the outstanding archive: %s", blocked)
 	}
 	archive, err := os.ReadFile(audit + ".previous")
-	if err != nil || !strings.HasPrefix(string(archive), history) || !strings.Contains(string(archive), "git-refusals-summary") {
-		t.Fatalf("previous audit file is missing history or a refusal summary: %v", err)
+	if err != nil || string(archive) != history {
+		t.Fatalf("previous audit file did not preserve history: %v", err)
 	}
-	refuse()
+	refuse(http.StatusBadRequest)
 	active, err := os.ReadFile(audit)
-	if err != nil || strings.Contains(string(active), "git-refusals-suppressed") || !strings.Contains(string(active), "git-refused-invalid") {
+	if err != nil || strings.Contains(string(active), "git-audit-allowance-full") || !strings.Contains(string(active), "git-refused-invalid") {
 		t.Fatalf("active audit file did not resume individual refusal logging: %v", err)
 	}
 }

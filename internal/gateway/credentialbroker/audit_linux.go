@@ -33,9 +33,9 @@ func OpenAudit(path string) (*AuditFile, error) {
 	audit := &AuditFile{
 		file:        file,
 		path:        path,
-		credential:  auditAllowance{limit: AuditCredentialUseLimit},
-		destination: auditAllowance{name: destinationRefusals, limit: AuditDestinationRefusalLimit},
-		other:       auditAllowance{name: otherRefusals, limit: AuditOtherRefusalLimit},
+		credential:  auditAllowance{name: credentialUse, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditCredentialUseLimit}},
+		destination: auditAllowance{name: destinationRefusals, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditDestinationRefusalLimit}},
+		other:       auditAllowance{name: otherRefusals, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditOtherRefusalLimit}},
 	}
 	if err := audit.readUsage(); err != nil {
 		file.Close()

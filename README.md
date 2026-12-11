@@ -195,7 +195,7 @@ The tests in and below `internal/backend` need none of the real backends. They r
 
 The tests in `internal/gateway` send DNS queries, TLS handshakes and HTTP requests to a gateway listening on loopback with ports chosen by the system. The DNS and forwarding tests use local fakes to record lookups and connection attempts. A loopback DNS server also exercises the gateway's default resolver.
 
-The credential broker tests run Git clone, fetch and push against local HTTPS fixtures with generated tokens. The broker tests in `test/e2e` check refusal events, token status after a restart, the warning when individual refusal events are suppressed, and refusal to forward when the credential-use audit allowance is exhausted. They also verify that rotating the audit file restores individual logging while the gateway keeps its tokens in memory.
+The credential broker tests run Git clone, fetch and push against local HTTPS fixtures with generated tokens. The broker tests in `test/e2e` check refusal events, token status after a restart, and warnings and refusal to forward when audit allowances are exhausted. They also verify that rotating the audit file restores logging while the gateway keeps its tokens in memory.
 
 The tests in `internal/helper` start the helper as a process of its own, with small test programs as its services, and a few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
 

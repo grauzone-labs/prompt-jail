@@ -84,6 +84,7 @@ In the same shell, wait until the gateway prints its Git endpoint. Check that th
 ```sh
 bin/prompt-jail-gateway broker status "$broker_dir/management/credentials.sock"
 curl -i 'http://127.0.0.1:8081/git/github.com/example-team/project.git/info/refs?service=git-upload-pack'
+cat "$broker_dir/git.jsonl"
 kill "$gateway_pid"
 wait "$gateway_pid"
 ```
@@ -106,10 +107,10 @@ podman exec example-gateway \
   prompt-jail-gateway broker delete /run/prompt-jail/credentials.sock github-work
 ```
 
-The first `put` hands the token over. A subsequent `put` replaces it, and `delete` withdraws it. A request that already acquired the previous token may finish with it. Status reports token presence in the `providers` array, sorted by ID. The `audit` object shows usage and allowances in bytes. Its `destinationRefusals` and `otherRefusals` fields show which refusals are being suppressed. When either allowance is suppressing events, `broker status` sets `refusalsSuppressed` and prints a warning to standard error. A fresh gateway with the example configuration and an empty audit file reports the following.
+The first `put` hands the token over. A subsequent `put` replaces it, and `delete` withdraws it. A request that already acquired the previous token may finish with it. Status reports token presence in the `providers` array, sorted by ID. The `audit` object shows usage and allowances in bytes. When an event cannot fit in its allowance, `broker status` reports `exhausted: true` for that allowance and prints a warning to standard error. A fresh gateway with the example configuration and an empty audit file reports the following.
 
 ```json
-{"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"refusalBytes":0,"refusalLimit":4194304,"credentialUseBytes":0,"credentialUseLimit":12582912,"refusalsSuppressed":false,"destinationRefusals":{"bytes":0,"limit":3145728,"suppressed":false},"otherRefusals":{"bytes":0,"limit":1048576,"suppressed":false}}}
+{"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"credentialUse":{"bytes":0,"limit":12582912,"exhausted":false},"destinationRefusals":{"bytes":0,"limit":3145728,"exhausted":false},"otherRefusals":{"bytes":0,"limit":1048576,"exhausted":false}}}
 ```
 
 Git receives 400 for an unsupported request and 403 for a host or organisation outside the configured scope. A 503 means the gateway holds no token or could not write a required event to its audit file. A 404 means the provider could not find the repository or the token cannot see it. A 502 means the provider refused the request, could not be reached, or did not return a Git response. [Audit file](#audit-file) · [GitHub clone errors](https://docs.github.com/en/repositories/creating-and-managing-repositories/troubleshooting-cloning-errors) · [Azure Repos checkout errors](https://learn.microsoft.com/en-us/azure/devops/pipelines/repos/azure-repos-git#failing-checkout)
@@ -126,12 +127,11 @@ The gateway appends Git events as JSON lines. Each event has a schema `version` 
 | `git-refused-destination` | Host or organisation is outside the configured scope | `destination`, `operation` |
 | `git-refused-missing-token` | Connected provider has no token | `provider`, `destination`, `operation` |
 | `git-refused-invalid` | Request does not match the Git endpoint | `host`, if the host name could be validated |
-| `git-refusals-suppressed` | The refusal allowance no longer has space for individual events | `allowance`, plus `host` and `organisation` when validated |
-| `git-refusals-summary` | The gateway rotates the audit file or shuts down after withholding refusal events, with space left in the allowance | `allowance`, `count`, `first` and `last` UTC timestamps, and up to three recently refused `scopes` with `host` and, when available, `organisation` |
+| `git-audit-allowance-full` | The broker must return 503 because an event will not fit in its allowance | `allowance` |
 
-The audit file contains no authorization headers or request bodies. Out-of-scope destinations have a 3 MiB allowance (`destination-refusals`). Other refusals, such as malformed requests and requests made before token handover, have a separate 1 MiB allowance (`other-refusals`). Each allowance includes space for a suppression marker and a summary. When an allowance runs out of space for individual events, the gateway writes its marker and counts subsequent refusals in memory. An out-of-scope request still gets 403, and the gateway never contacts its provider. Each summary retains the most recent three distinct scopes when available. Credential-use events have a separate 12 MiB allowance. Restarting the gateway preserves usage and existing suppression markers. An abrupt stop may lose the in-memory counts.
+The audit file contains no authorization headers or request bodies. Out-of-scope destinations have a 3 MiB allowance (`destination-refusals`). Malformed requests and requests made before token handover have a separate 1 MiB allowance (`other-refusals`). Credential use has a 12 MiB allowance (`credential-use`). When an event cannot fit, the gateway uses reserved space to record the full allowance and returns 503 for affected requests until rotation. Other allowances can continue to record events. Restarting the gateway preserves usage and recorded exhaustion.
 
-Each file holds up to 16 MiB in total. If the gateway cannot record a required event, it returns 503 before contacting the provider. Use `broker status` to see how much of each allowance remains. To start a fresh audit file while keeping the tokens in memory, run `broker rotate-audit` through the management channel.
+Each file holds up to 16 MiB in total. If Git reports a 503 for an audit write failure, the gateway has stopped that request before contacting the provider. Check `broker status` for an exhausted allowance. To start a fresh audit file while keeping the tokens in memory, run `broker rotate-audit` through the management channel.
 
 ```sh
 podman exec example-gateway \
