@@ -200,4 +200,10 @@ func TestAuditFileDetectsMovedActiveFile(t *testing.T) {
 	if err := audit.record(event); err != nil || audit.status().Moved {
 		t.Fatalf("restoring the audit file did not recover it: %v", err)
 	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := audit.rotate(); err == nil || !strings.Contains(err.Error(), "restart the gateway if the file is gone") {
+		t.Fatalf("rotation did not explain recovery after deletion: %v", err)
+	}
 }

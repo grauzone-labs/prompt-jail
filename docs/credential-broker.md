@@ -150,7 +150,11 @@ The gateway appends Git events as JSON lines. Each event has a schema `version` 
 
 The audit file contains no authorization headers or request bodies. Out-of-scope destinations have a 3 MiB allowance (`destination-refusals`). Malformed requests and requests made before token handover have a separate 1 MiB allowance (`other-refusals`). Credential use has a 12 MiB allowance (`credential-use`). When an event cannot fit, the gateway uses reserved space to record the full allowance and returns 503 for affected requests until rotation. Other allowances can continue to record events. Restarting the gateway preserves usage and recorded exhaustion.
 
-Each file holds up to 16 MiB in total. The gateway syncs audit records to disk before contacting a provider. If a sync fails, the gateway tries to undo the append and refuses the request. If Git reports a 503 for an audit write failure, check `broker status` for an exhausted allowance, `moved: true`, or an audit `problem` message. If the file was moved, restore the original file to its configured path. An audit problem blocks Git while DNS and forwarding continue. To preserve the file and start a fresh one with the tokens still in memory, run `broker rotate-audit` through the management channel.
+Each file holds up to 16 MiB in total. The gateway syncs audit records to disk before contacting a provider. If a sync fails, the gateway tries to undo the append and refuses the request. If Git reports a 503 for an audit write failure, check `broker status` for an exhausted allowance, `moved: true`, or an audit `problem` message. An audit problem blocks Git while DNS and forwarding continue.
+
+`moved: true` means the active file was moved, replaced, or deleted. Restore the original file to its configured path if it still exists. If it was deleted, its history is gone unless you saved a copy. Restart the gateway to open a new audit file and hand over each token again with `broker put`.
+
+For an exhausted allowance or an audit `problem`, use `broker rotate-audit` through the management channel to preserve the file and start a fresh one with the tokens still in memory.
 
 If status reports none of these conditions, check that the audit volume has free space and is writable by the gateway user. Once writes succeed again, the next request can proceed without rotation.
 

@@ -44,7 +44,7 @@ var (
 	errAuditUnreadable        = errors.New("the credential broker audit file cannot be read")
 	errAuditSyncFailed        = errors.New("the credential broker could not sync the audit file to disk")
 	errAuditRepairFailed      = errors.New("the credential broker could not roll back an incomplete audit write")
-	errAuditMoved             = errors.New("the credential broker audit file has moved. Restore it to the configured path before rotating")
+	errAuditMoved             = errors.New("the credential broker audit file was moved or deleted. Restore the original file before rotating, or restart the gateway if the file is gone")
 )
 
 type auditEvent struct {

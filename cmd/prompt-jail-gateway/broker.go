@@ -102,7 +102,7 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			fmt.Fprintf(stderr, "prompt-jail-gateway: warning: %s. Run broker rotate-audit to preserve the file and resume.\n", status.Audit.Problem)
 		}
 		if status.Audit.Moved {
-			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the Git audit file has moved. Restore it to the configured path before rotating.")
+			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the Git audit file was moved or deleted. Restore the original file to its configured path. If it is gone, restart the gateway and hand the tokens over again.")
 		}
 		for _, allowance := range []struct {
 			name  string
