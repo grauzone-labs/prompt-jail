@@ -114,9 +114,12 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 		{"unlisted.example", http.StatusBadGateway},
 		{"granted.example", http.StatusOK},
 	} {
-		status, _ := request(t, g, "GET / HTTP/1.1\r\nHost: "+tc.host+"\r\n\r\n")
+		status, body := request(t, g, "GET / HTTP/1.1\r\nHost: "+tc.host+"\r\n\r\n")
 		if status != tc.want {
 			t.Errorf("HTTP to %s = %d, want %d", tc.host, status, tc.want)
+		}
+		if tc.want == http.StatusBadGateway && !strings.Contains(body, "--allow-list") {
+			t.Errorf("HTTP refusal for %s = %q, want the private address grant option", tc.host, body)
 		}
 	}
 	world.expectReached(t, "lookup unlisted.example.", "lookup granted.example.", "connect 10.0.2.2:80")
@@ -137,7 +140,7 @@ func TestNetworkModeNoneLeavesDedicatedPortsClosed(t *testing.T) {
 	workstationPort := second.Addr().(*net.TCPAddr).AddrPort().Port()
 	world := &outside{}
 	g := startConfiguredGateway(t, world, Config{Mode: ModeNone,
-		PortForwards: []PortForward{{ListenPort: port, Host: "db.example", Port: 5432}},
+		TCPForwards: []TCPForward{{ListenPort: port, Host: "db.example", Port: 5432}},
 		WorkstationServices: []WorkstationService{{
 			Name: "model", Destination: netip.AddrPortFrom(netip.MustParseAddr("192.0.2.7"), workstationPort),
 		}},

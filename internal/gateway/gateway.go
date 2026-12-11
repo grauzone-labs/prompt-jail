@@ -24,8 +24,8 @@ type Config struct {
 	// It is required in ModeFull and must return promptly on each Write.
 	// The caller owns the writer and may close it after Gateway.Close.
 	EgressAudit io.Writer
-	// PortForwards open dedicated TCP listeners for explicit host:port entries.
-	PortForwards []PortForward
+	// TCPForwards open dedicated TCP listeners for explicit host:port entries.
+	TCPForwards []TCPForward
 	// WorkstationServices open one TCP port per named workstation service.
 	WorkstationServices []WorkstationService
 	// AllowList grants access to specific host names. Nil grants no names.
@@ -54,9 +54,11 @@ type Config struct {
 	//
 	// Resolve and Connect are the only two ways by which the gateway looks
 	// anything up or opens a connection. It calls them only for permitted
-	// destinations and never hands Connect a loopback, link-local,
+	// destinations and never hands Connect a loopback,
 	// unspecified or multicast address, nor an address found on the gateway's
-	// machine when it checks before connecting. Both must return when their
+	// machine when it checks before connecting. Link-local addresses are
+	// accepted only for an explicitly configured IPv4 workstation address.
+	// Both functions must return when their
 	// context ends. The gateway ends it when the time for reaching a host
 	// is up or when it stops, and Close waits for them.
 	Connect func(ctx context.Context, to netip.AddrPort) (net.Conn, error)
@@ -157,8 +159,8 @@ type Gateway struct {
 	allowList            *AllowList
 	egressAudit          io.Writer
 	auditMu              sync.Mutex
-	portForwards         []tcpForward
-	portForwardNames     map[string]struct{}
+	dedicatedPorts       []dedicatedPort
+	dedicatedNames       map[string]struct{}
 	workstationAddresses map[netip.Addr]struct{}
 	// addresses are those the gateway listens on and answers DNS queries
 	// with.
@@ -238,7 +240,7 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 		cfg.Mode = ModeAllowList
 	}
 	if cfg.Mode == ModeFull && cfg.EgressAudit == nil {
-		return nil, errors.New("network mode full requires an egress audit log")
+		return nil, errors.New("network mode full requires a writer for audit events")
 	}
 	if len(cfg.Addresses) == 0 {
 		return nil, errors.New("the gateway needs an address to listen on")
@@ -285,7 +287,7 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	if g.connect == nil {
 		g.connect = systemConnect
 	}
-	if err := g.configurePortForwards(cfg, own); err != nil {
+	if err := g.configureDedicatedPorts(cfg, own); err != nil {
 		cancel()
 		return nil, err
 	}
@@ -318,7 +320,7 @@ func (g *Gateway) bindAndServe(ports Ports, bind func(netip.Addr, Ports) ([]func
 func (g *Gateway) bind(address netip.Addr, ports Ports) ([]func(), error) {
 	// Reserve the dedicated ports before any call that asks the system
 	// to choose a port.
-	serve, err := g.bindPortForwards(address)
+	serve, err := g.bindDedicatedPorts(address)
 	if err != nil {
 		return nil, err
 	}

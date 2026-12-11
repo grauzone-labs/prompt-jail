@@ -6,37 +6,41 @@ import (
 	"net/netip"
 )
 
-// PortForward opens one dedicated gateway port for a named TCP destination.
-type PortForward struct {
+// TCPForward opens one dedicated gateway port for a named TCP destination.
+type TCPForward struct {
 	ListenPort uint16
 	Host       string
 	Port       uint16
 }
 
 // A TCP forward has one fixed target and knows how to reach it.
-type tcpForward struct {
+type dedicatedPort struct {
 	host       string
 	listenPort uint16
 	service    Service
 	reach      func() (net.Conn, error)
 }
 
-func (g *Gateway) configurePortForwards(cfg Config, own []netip.Addr) error {
-	g.portForwardNames = make(map[string]struct{})
+func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
+	g.dedicatedNames = make(map[string]struct{})
 	g.workstationAddresses = make(map[netip.Addr]struct{})
 	used := map[uint16]Service{
 		cfg.Ports.DNS: ServiceDNS, cfg.Ports.TLS: ServiceTLS, cfg.Ports.HTTP: ServiceHTTP,
 	}
-	add := func(entry tcpForward) error {
+	add := func(entry dedicatedPort) error {
 		if service, exists := used[entry.listenPort]; exists {
-			return fmt.Errorf("TCP forwarding for %q cannot use gateway port %d, which is already used by %s", entry.host, entry.listenPort, service)
+			kind := "TCP forward"
+			if entry.service == ServiceWorkstation {
+				kind = "workstation service"
+			}
+			return fmt.Errorf("%s %q cannot use gateway port %d, which is already used by %s", kind, entry.host, entry.listenPort, service)
 		}
-		g.portForwards = append(g.portForwards, entry)
-		g.portForwardNames[entry.host] = struct{}{}
+		g.dedicatedPorts = append(g.dedicatedPorts, entry)
+		g.dedicatedNames[entry.host] = struct{}{}
 		used[entry.listenPort] = entry.service
 		return nil
 	}
-	for _, entry := range cfg.PortForwards {
+	for _, entry := range cfg.TCPForwards {
 		host, err := hostName(entry.Host)
 		if err != nil {
 			return fmt.Errorf("TCP forwarding host %q %w", entry.Host, err)
@@ -47,9 +51,9 @@ func (g *Gateway) configurePortForwards(cfg Config, own []netip.Addr) error {
 		if entry.ListenPort == 0 || entry.Port == 0 {
 			return fmt.Errorf("TCP forwarding for %q needs a nonzero gateway port and destination port", host)
 		}
-		if err := add(tcpForward{
+		if err := add(dedicatedPort{
 			host: host, listenPort: entry.ListenPort, service: ServiceTCPForward,
-			reach: func() (net.Conn, error) { return g.reach(host, entry.Port) },
+			reach: func() (net.Conn, error) { return g.reach(host, entry.Port, hostExplicitlyAllowed) },
 		}); err != nil {
 			return err
 		}
@@ -59,7 +63,7 @@ func (g *Gateway) configurePortForwards(cfg Config, own []netip.Addr) error {
 		if err != nil {
 			return err
 		}
-		if _, exists := g.portForwardNames[entry.host]; exists {
+		if _, exists := g.dedicatedNames[entry.host]; exists {
 			return fmt.Errorf("workstation service %q is configured more than once", entry.host)
 		}
 		if err := add(entry); err != nil {
@@ -70,12 +74,12 @@ func (g *Gateway) configurePortForwards(cfg Config, own []netip.Addr) error {
 	return nil
 }
 
-func (g *Gateway) bindPortForwards(address netip.Addr) ([]func(), error) {
+func (g *Gateway) bindDedicatedPorts(address netip.Addr) ([]func(), error) {
 	if g.mode == ModeNone {
 		return nil, nil
 	}
 	var serve []func()
-	for _, entry := range g.portForwards {
+	for _, entry := range g.dedicatedPorts {
 		at := netip.AddrPortFrom(address, entry.listenPort)
 		listener, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(at))
 		if err != nil {
@@ -90,7 +94,7 @@ func (g *Gateway) bindPortForwards(address netip.Addr) ([]func(), error) {
 	return serve, nil
 }
 
-func (g *Gateway) forwardTCP(conn net.Conn, entry tcpForward) {
+func (g *Gateway) forwardTCP(conn net.Conn, entry dedicatedPort) {
 	if !g.auditEgress(entry.host) {
 		return
 	}

@@ -40,6 +40,7 @@ func (u unreached) Error() string { return string(u) }
 const (
 	noAddress        unreached = "no address was found for its name"
 	noAddressOutside unreached = "its name leads to no address outside the sandbox"
+	noPublicAddress  unreached = "its name has no public destination in network mode full. Use --allow-list to grant access to a private destination"
 	noConnection     unreached = "every connection attempt failed"
 	connectionTimeUp unreached = "the time for connecting ran out"
 	noAddressCheck   unreached = "the addresses of this machine could not be checked"
@@ -49,11 +50,7 @@ const (
 // that limits.dial gives for the lookup and the connection together.
 // A dial can return after its share of the time and still be usable while
 // time remains on the overall budget and the context is active.
-func (g *Gateway) reach(host string, port uint16) (net.Conn, error) {
-	return g.reachHost(host, port, false)
-}
-
-func (g *Gateway) reachHost(host string, port uint16, publicOnly bool) (net.Conn, error) {
+func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(g.ctx, g.limits.dial)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
@@ -67,27 +64,40 @@ func (g *Gateway) reachHost(host string, port uint16, publicOnly bool) (net.Conn
 		return nil, noAddress
 	}
 	var outside []netip.Addr
+	refusedNonPublic := false
 	for _, address := range found {
 		to := outsideAddress(address, g.addresses)
-		if !to.IsValid() || publicOnly && !publicAddress(to) {
+		if !to.IsValid() {
 			continue
 		}
 		if _, workstation := g.workstationAddresses[to]; workstation {
 			continue
 		}
+		if access == hostPublicOnly && !publicAddress(to) {
+			refusedNonPublic = true
+			continue
+		}
 		outside = append(outside, to)
+	}
+	if len(outside) == 0 && refusedNonPublic {
+		return nil, noPublicAddress
 	}
 	return g.dialOutside(ctx, outside, port)
 }
 
-// These ranges are also used on local or provider networks, but are
-// classified as global unicast and non-private by netip.
+// In addition to local and provider ranges, exclude well-known IPv6
+// transition ranges that can translate to private IPv4 addresses.
 var nonPublicNetworks = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2002::/16"),
 	netip.MustParsePrefix("fec0::/10"),
 }
 

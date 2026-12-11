@@ -17,47 +17,59 @@ func (mode NetworkMode) Validate() error {
 	case "", ModeAllowList, ModeNone, ModeFull:
 		return nil
 	default:
-		return fmt.Errorf("unknown network mode %q; use allowlist, none or full", mode)
+		return fmt.Errorf("unknown network mode %q. Use allowlist, none or full", mode)
 	}
 }
 
-func (g *Gateway) namedHost(named string) (string, bool) {
-	var name string
-	var allowed bool
-	switch g.mode {
-	case ModeNone:
-		return "", false
-	case ModeFull:
-		var err error
-		name, err = hostName(named)
-		allowed = err == nil
-	default:
-		name, allowed = g.allowList.allowed(named)
+type hostAccess uint8
+
+const (
+	hostUnlisted hostAccess = iota
+	hostExplicitlyAllowed
+	hostPublicOnly
+	hostBlockedByMode
+	hostReservedForWorkstation
+	hostInvalid
+)
+
+func (g *Gateway) accessForName(named string) (string, hostAccess) {
+	if g.mode == ModeNone {
+		return "", hostBlockedByMode
 	}
-	return name, allowed && !isWorkstationName(name)
+	name, listed := g.allowList.allowed(named)
+	switch {
+	case isWorkstationName(name):
+		return name, hostReservedForWorkstation
+	case listed:
+		return name, hostExplicitlyAllowed
+	case g.mode == ModeFull && name != "":
+		return name, hostPublicOnly
+	case g.mode == ModeFull:
+		return "", hostInvalid
+	default:
+		return name, hostUnlisted
+	}
+}
+
+func (access hostAccess) permitsForwarding() bool {
+	return access == hostExplicitlyAllowed || access == hostPublicOnly
+}
+
+func (access hostAccess) denial(named string) string {
+	switch access {
+	case hostBlockedByMode:
+		return "the network mode of this sandbox is none"
+	case hostReservedForWorkstation:
+		return fmt.Sprintf("the name %q is reserved for dedicated workstation service ports", named)
+	case hostInvalid:
+		return fmt.Sprintf("the request does not name a valid host: %q", named)
+	default:
+		return fmt.Sprintf("the host %q is not on the allow-list of this sandbox", named)
+	}
 }
 
 func (g *Gateway) answersName(named string) bool {
-	if _, allowed := g.namedHost(named); allowed {
-		return true
-	}
-	if g.mode == ModeNone || len(g.portForwardNames) == 0 {
-		return false
-	}
-	name, err := hostName(named)
-	if err != nil {
-		return false
-	}
-	_, allowed := g.portForwardNames[name]
-	return allowed
-}
-
-// needsPublicAddress treats names explicitly granted to the sandbox like
-// allow-list entries, even in full mode.
-func (g *Gateway) needsPublicAddress(host string) bool {
-	if g.mode != ModeFull {
-		return false
-	}
-	_, listed := g.allowList.allowed(host)
-	return !listed
+	name, access := g.accessForName(named)
+	_, dedicated := g.dedicatedNames[name]
+	return access.permitsForwarding() || dedicated
 }

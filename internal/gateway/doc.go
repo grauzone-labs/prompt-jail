@@ -81,7 +81,7 @@
 // ADR 0002's guarantee that DNS cannot carry data out depends on that
 // network blocking forged senders.
 //
-// When configured with an audit log, the gateway records the permitted
+// When given a writer for audit events, the gateway records the permitted
 // name before attempting the connection. Audit write errors stop it.
 // Collection on the workstation and auditing refused names are separate
 // work in issue #14.

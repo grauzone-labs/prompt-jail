@@ -8,7 +8,7 @@ type EgressAuditError struct {
 }
 
 func (e *EgressAuditError) Error() string {
-	return "cannot write the egress audit log: " + e.Err.Error()
+	return "cannot write the egress audit event: " + e.Err.Error()
 }
 
 func (e *EgressAuditError) Unwrap() error { return e.Err }

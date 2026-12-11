@@ -64,9 +64,10 @@ Network modes:
              (default).
   none       Block all egress, including explicit TCP forwards.
   full       Allow HTTP and TLS to public destinations by host name and
-             audit outbound attempts. Private destinations need an
-             explicit grant. The TLS listener still refuses ECH and GREASE
-             ECH. Chrome and Chromium need ECH disabled in their policy.
+             audit outbound attempts. To reach a private destination, add
+             its name with --allow-list or use --forward. The TLS listener
+             still refuses ECH and GREASE ECH. Chrome and Chromium need
+             ECH disabled in their policy.
 
 Use --forward once per gateway-port=host:port entry. Connect from the agent
 container to host:gateway-port. Use --workstation-service once per
@@ -75,7 +76,7 @@ port. Both dedicated listeners pass bytes to a fixed target, without
 reading a client's TLS handshake.
 
 At startup the gateway prints the active mode or allow-list size and where
-it listens. With --audit-log, it appends host-only JSON records for outbound
+it listens. With --audit-events, it appends host-only JSON records for outbound
 attempts to the given file. In full mode without that option, it writes those
 records to stderr. Stop it with Ctrl+C or SIGTERM.
 
@@ -102,9 +103,10 @@ Examples:
       --allow-list bin/allow-list.txt --dns-port 1053 --tls-port 8443 \
       --http-port 8080
 
-  # Allow public host names and append audit records to a file.
+  # Allow public destinations and those granted by name in the file.
   prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
-      --audit-log bin/egress.jsonl \
+      --allow-list bin/allow-list.txt \
+      --audit-events bin/egress.jsonl \
       --dns-port 1053 --tls-port 8443 --http-port 8080
 
   # Send TCP traffic on gateway port 18080 to example.com port 80.
@@ -141,7 +143,7 @@ type options struct {
 	allowList           string
 	ports               gateway.Ports
 	mode                string
-	auditLog            string
+	auditEvents         string
 	forwards            []string
 	workstationServices []string
 }
@@ -179,11 +181,11 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	flags.SortFlags = false
 	// A name in backquotes is the word the help shows for the option's value.
 	flags.Var(&o.listen, "listen", "Listen on `address`, one this machine has (required)")
-	flags.StringVar(&o.allowList, "allow-list", "", "Allow the host names in `file`; without it, nothing")
+	flags.StringVar(&o.allowList, "allow-list", "", "Grant access to the host names in `file`")
 	flags.StringVar(&o.mode, "network-mode", string(gateway.ModeAllowList), "Use network `mode`: allowlist, none or full")
 	flags.StringArrayVar(&o.forwards, "forward", nil, "Forward one dedicated TCP port with `gateway-port=host:port` (repeatable)")
 	flags.StringArrayVar(&o.workstationServices, "workstation-service", nil, "Forward a workstation service with `name=address:port` (repeatable)")
-	flags.StringVar(&o.auditLog, "audit-log", "", "Append outbound audit events to `file`")
+	flags.StringVar(&o.auditEvents, "audit-events", "", "Append outbound audit events to `file`")
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
 	flags.Var((*port)(&o.ports.TLS), "tls-port", "Accept TLS connections on `port`")
 	flags.Var((*port)(&o.ports.HTTP), "http-port", "Accept plain HTTP connections on `port`")
@@ -215,8 +217,8 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		return usage("option --allow-list has an empty value: give the path of the file, or leave the option out to allow nothing")
 	case o.mode == "":
 		return usage("option --network-mode has an empty value: use allowlist, none or full")
-	case flags.Changed("audit-log") && o.auditLog == "":
-		return usage("option --audit-log has an empty value: give the path of a file")
+	case flags.Changed("audit-events") && o.auditEvents == "":
+		return usage("option --audit-events has an empty value: give the path of a file")
 	}
 	if first, second, shared := samePort(o.ports); shared != 0 {
 		return usage("options %s and %s name the same port %d: each service needs a port of its own", first, second, shared)
@@ -227,11 +229,11 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		return usage("%v", err)
 	}
 	for _, value := range o.forwards {
-		entry, err := parsePortForward(value)
+		entry, err := parseTCPForward(value)
 		if err != nil {
 			return usage("%v", err)
 		}
-		cfg.PortForwards = append(cfg.PortForwards, entry)
+		cfg.TCPForwards = append(cfg.TCPForwards, entry)
 	}
 	for _, value := range o.workstationServices {
 		service, err := parseWorkstationService(value)
@@ -245,8 +247,8 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		return fail("%v", err)
 	}
 	cfg.AllowList = allowList
-	if o.auditLog != "" {
-		audit, err := openEgressAudit(o.auditLog)
+	if o.auditEvents != "" {
+		audit, err := openAuditEvents(o.auditEvents)
 		if err != nil {
 			return fail("%v", err)
 		}
@@ -270,7 +272,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	case gateway.ModeNone:
 		err = writeOutput("Network mode none blocks outbound connections.\n")
 	case gateway.ModeFull:
-		err = writeOutput("Network mode full allows outbound connections by host name.\n")
+		err = writeOutput("Network mode full allows public destinations by host name, with %s explicitly granted.\n", count(allowList.Len()))
 	default:
 		err = writeOutput("Allowing %s.\n", count(allowList.Len()))
 	}

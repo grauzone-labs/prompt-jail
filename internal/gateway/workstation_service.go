@@ -22,10 +22,10 @@ func isWorkstationName(host string) bool {
 	return host == workstationDomain || strings.HasSuffix(host, "."+workstationDomain)
 }
 
-func (g *Gateway) workstationForward(service WorkstationService, own []netip.Addr) (tcpForward, netip.Addr, error) {
+func (g *Gateway) workstationForward(service WorkstationService, own []netip.Addr) (dedicatedPort, netip.Addr, error) {
 	name, err := hostName(service.Name)
 	if err != nil || strings.Contains(name, ".") {
-		return tcpForward{}, netip.Addr{}, fmt.Errorf("workstation service name %q must be one DNS label, such as model", service.Name)
+		return dedicatedPort{}, netip.Addr{}, fmt.Errorf("workstation service name %q must be one DNS label, such as model", service.Name)
 	}
 	to := service.Destination
 	address := to.Addr().Unmap()
@@ -39,13 +39,18 @@ func (g *Gateway) workstationForward(service WorkstationService, own []netip.Add
 		problem = fmt.Sprintf("%v is a loopback address in the gateway's own network", address)
 	case slices.Contains(g.addresses, address), slices.Contains(own, address):
 		problem = fmt.Sprintf("%v is an address of the machine running the gateway", address)
+	case address == netip.AddrFrom4([4]byte{169, 254, 169, 254}):
+		problem = "the link-local instance metadata address is reserved"
+	case address.Is4() && address.IsLinkLocalUnicast():
+		// A fixed address supplied by the backend can be an IPv4 link-local
+		// workstation mapping. Name-based forwarding still excludes it.
 	case !outsideAddress(address, nil).IsValid():
-		problem = "use a unicast workstation address that is neither unspecified nor link-local"
+		problem = "use a unicast workstation address that can be used without an IPv6 zone"
 	}
 	if problem != "" {
-		return tcpForward{}, netip.Addr{}, fmt.Errorf("workstation service %q: %s", name, problem)
+		return dedicatedPort{}, netip.Addr{}, fmt.Errorf("workstation service %q: %s", name, problem)
 	}
-	return tcpForward{
+	return dedicatedPort{
 		host: name + "." + workstationDomain, listenPort: to.Port(), service: ServiceWorkstation,
 		reach: func() (net.Conn, error) { return g.reachWorkstation(address, to.Port()) },
 	}, address, nil

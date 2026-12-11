@@ -97,7 +97,7 @@ func TestAuditWriteFailureReportsTheCauseAndShutdown(t *testing.T) {
 	if code := reportGatewayFailure(&stderr, err); code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
-	want := `prompt-jail-gateway: cannot write the egress audit log: no space on volume\x1b[2J` + "\n" +
+	want := `prompt-jail-gateway: cannot write the egress audit event: no space on volume\x1b[2J` + "\n" +
 		"The gateway has stopped and forwards nothing.\n"
 	if got := stderr.String(); got != want {
 		t.Errorf("stderr = %q, want %q", got, want)

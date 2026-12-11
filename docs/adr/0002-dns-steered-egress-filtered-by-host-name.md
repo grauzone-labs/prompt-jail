@@ -19,6 +19,6 @@ Traffic from the agent container has to reach the gateway, and the gateway has t
 - The gateway refuses TLS connections whose first message carries the Encrypted Client Hello (ECH) extension, including the look-alike GREASE ECH some clients send. Its DNS answers contain no ECH configuration.
 - Allow-lists are per host name, not per path. A request to an allowed host on a shared content-delivery network can carry a different inner host; that stays possible.
 - The audit log has host names for general traffic and full addresses only for brokered Git.
-- The three network modes `allowlist`, `none` and `full` all stay behind the gateway. `none` overrides declared hosts; `full` allows every host name but keeps logging, the protocol limit and the isolation from the workstation and other sandboxes.
-- In `full`, reaching a private destination by host name still requires an allow-list entry or a dedicated TCP forward. The backend supplies network isolation for the workstation and other sandboxes.
-- A workstation service is allowed by name and one port; the gateway presents it under a fixed internal name and forwards that port only.
+- The three network modes `allowlist`, `none` and `full` all stay behind the gateway. `none` blocks outbound access, including declared hosts, user-added entries, TCP forwards and workstation services. `full` keeps logging and continues to enforce protocol and destination limits.
+- In `full`, unlisted names can reach public addresses. Private addresses and well-known IPv6 transition ranges require an allow-list entry or a dedicated TCP forward. The backend supplies network isolation for the workstation and other sandboxes.
+- A workstation service is allowed by name and one port. The gateway presents it under a fixed internal name and forwards that port only. An explicit service may use a fixed IPv4 link-local workstation mapping supplied by the backend. Name-based forwarding continues to refuse link-local addresses.

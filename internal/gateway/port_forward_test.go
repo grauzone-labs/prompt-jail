@@ -21,13 +21,13 @@ func unusedGatewayPort(t *testing.T) uint16 {
 	return port
 }
 
-func TestPortForwardUsesOnlyItsDedicatedTCPListener(t *testing.T) {
+func TestTCPForwardUsesOnlyItsDedicatedTCPListener(t *testing.T) {
 	const name = "database.example"
 	world := &outside{}
 	host := startRawHost(t)
 	world.host(name, 5432, host.address)
 	port := unusedGatewayPort(t)
-	g := startConfiguredGateway(t, world, Config{PortForwards: []PortForward{
+	g := startConfiguredGateway(t, world, Config{TCPForwards: []TCPForward{
 		{ListenPort: port, Host: "DATABASE.EXAMPLE.", Port: 5432},
 	}})
 	answer := ask(t, g, "udp", query{name: name + ".", qtype: dnsmessage.TypeA})

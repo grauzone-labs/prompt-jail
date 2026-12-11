@@ -91,27 +91,16 @@ func (g *Gateway) forwardConnection(conn net.Conn, p *protocol) {
 		// Any other error is a client that hung up or took too long.
 		return
 	}
-	host, allowed := g.namedHost(beginning.host)
-	if !allowed {
-		r := refusal{reason: notAllowed}
-		switch {
-		case g.mode == ModeNone:
-			r.detail = "the network mode of this sandbox is none"
-		case isWorkstationName(host):
-			r.detail = fmt.Sprintf("the name %q is reserved for dedicated workstation service ports", host)
-		case g.mode == ModeFull:
-			r.detail = fmt.Sprintf("the request does not name a valid host: %q", beginning.host)
-		default:
-			r.detail = fmt.Sprintf("the host %q is not on the allow-list of this sandbox", beginning.host)
-		}
-		g.refuse(conn, beginning.refuse, r)
+	host, access := g.accessForName(beginning.host)
+	if !access.permitsForwarding() {
+		g.refuse(conn, beginning.refuse, refusal{reason: notAllowed, detail: access.denial(beginning.host)})
 		return
 	}
 
 	if !g.auditEgress(host) {
 		return
 	}
-	there, err := g.reachHost(host, p.port, g.needsPublicAddress(host))
+	there, err := g.reach(host, p.port, access)
 	if err != nil {
 		detail := fmt.Sprintf("the gateway could not reach the host %q: %s", host, err)
 		if g.mode != ModeFull {

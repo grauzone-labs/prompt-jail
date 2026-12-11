@@ -124,8 +124,11 @@ func (l *AllowList) Len() int {
 // it. Text that is not a host name is never allowed.
 func (l *AllowList) allowed(named string) (string, bool) {
 	name, err := hostName(named)
-	if err != nil || l == nil {
+	if err != nil {
 		return "", false
+	}
+	if l == nil {
+		return name, false
 	}
 	_, ok := l.names[name]
 	return name, ok

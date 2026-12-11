@@ -11,17 +11,25 @@ import (
 
 func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 	const alias = "model.workstation.internal"
-	for _, mode := range []NetworkMode{ModeAllowList, ModeFull} {
-		t.Run(string(mode), func(t *testing.T) {
+	for _, tc := range []struct {
+		mode    NetworkMode
+		address string
+	}{
+		{ModeAllowList, "192.0.2.7"},
+		{ModeFull, "192.0.2.7"},
+		{ModeAllowList, "169.254.1.2"},
+		{ModeFull, "169.254.1.2"},
+	} {
+		t.Run(string(tc.mode)+"/"+tc.address, func(t *testing.T) {
 			world := &outside{}
 			host := startRawHost(t)
 			port := unusedGatewayPort(t)
-			destination := netip.AddrPortFrom(netip.MustParseAddr("192.0.2.7"), port)
+			destination := netip.AddrPortFrom(netip.MustParseAddr(tc.address), port)
 			world.serve(destination.String(), host.address)
-			world.resolvesTo("other.example", "192.0.2.7")
-			world.serve("192.0.2.7:80", startHTTPHost(t))
+			world.resolvesTo("other.example", destination.Addr().String())
+			world.serve(netip.AddrPortFrom(destination.Addr(), 80).String(), startHTTPHost(t))
 			g := startConfiguredGateway(t, world, Config{
-				Mode: mode, AllowList: allowList(t, alias, "unknown.workstation.internal", "other.example"),
+				Mode: tc.mode, AllowList: allowList(t, alias, "unknown.workstation.internal", "other.example"),
 				EgressAudit:         io.Discard,
 				WorkstationServices: []WorkstationService{{Name: "Model", Destination: destination}},
 			})

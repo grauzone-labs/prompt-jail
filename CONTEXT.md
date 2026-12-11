@@ -106,6 +106,7 @@ _Avoid_: Network policy, profile
 
 **TCP forward**:
 An explicit `host:port` entry that opens one dedicated gateway port. The gateway passes the byte stream to that host and port.
+_Avoid_: Port forward (unqualified)
 
 **Workstation service**:
 A service on the workstation that a sandbox may reach because the user allowed it by name and one port; the gateway forwards that port only.

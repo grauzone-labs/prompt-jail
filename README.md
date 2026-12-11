@@ -195,7 +195,7 @@ Set `--network-mode` at startup.
 | --- | --- |
 | `allowlist` (default) | HTTP and TLS to listed host names, plus configured TCP forwards and workstation services. |
 | `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
-| `full` | HTTP and TLS by host name, with audited connection attempts. Private destinations still require an allow-list entry or a dedicated TCP forward. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
+| `full` | HTTP and TLS by host name, with audited connection attempts. To reach a private destination or a well-known IPv6 transition address, add its name with `--allow-list` or configure a TCP forward. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
 
 For example, run the gateway in `full` mode and send an HTTPS request from a second terminal. The gateway prints an event such as `{"event":"egress","host":"example.com"}` on stderr.
 
@@ -205,7 +205,7 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
 curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.com/
 ```
 
-The gateway records one host-only JSON event before each authorized outbound connection attempt. Use `--audit-log /path/to/egress.jsonl` to append these events to a file. If a write fails, the gateway reports the log error and stops forwarding. Refused names and collection into the workstation's audit log are tracked separately in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
+In `full` mode, the gateway writes one host-only JSON event to stderr before each authorized outbound attempt. Use `--audit-events /path/to/egress.jsonl` in any mode to append these events to a file instead. If a write fails, the gateway reports the error, closes its listeners and exits with code 1. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
 #### TCP forward
 
@@ -220,11 +220,11 @@ dig @127.0.0.1 -p 1053 example.com
 curl --noproxy '*' -i --connect-to example.com:80:127.0.0.1:18080 http://example.com/
 ```
 
-The DNS answer is `127.0.0.1`, and the HTTP status line comes from the destination. If the gateway closes or resets the TCP connection without a reply, check that the gateway can resolve the destination and reach its port.
+The DNS answer is `127.0.0.1`, and the HTTP status line comes from the destination. If `dig` is unavailable, you can still run the `curl` command, which connects directly to the gateway. If the gateway closes or resets the TCP connection without a reply, check that it can resolve the destination and reach its port.
 
 #### Workstation service
 
-`--workstation-service model=192.0.2.7:11434` gives the agent access to `model.workstation.internal:11434`. Replace `192.0.2.7` with the workstation's address as seen from the gateway. This needs a gateway running on another machine or in a separate network namespace, such as a gateway container. In the direct workstation example, the gateway refuses loopback and its own interface addresses. It also refuses link-local addresses, including the default workstation mapping in rootless Podman with pasta. [Podman network options](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
+`--workstation-service model=192.0.2.7:11434` gives the agent access to `model.workstation.internal:11434`. Replace `192.0.2.7` with the workstation's address as seen from the gateway. This needs a gateway running on another machine or in a separate network namespace, such as a gateway container. In the direct workstation example, the gateway refuses loopback and its own interface addresses. In a rootless Podman container using pasta's default workstation mapping, use `--workstation-service model=169.254.1.2:11434`. This explicit grant can use the IPv4 link-local mapping because the gateway dials the pinned address and port without resolving a name. [Podman network options](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
 
 The gateway listens on the service's own port. That port must be free on every `--listen` address and different from the DNS, TLS and HTTP ports. Ask the gateway for `model.workstation.internal`, then use the service's normal client to connect on port 11434. If the connection closes without a response, check that the service is listening on the configured workstation address and that the gateway can reach it. Standard HTTP and TLS forwarding cannot reach configured workstation addresses, and names under `workstation.internal` are reserved for configured services.
 
@@ -238,7 +238,7 @@ TCP forwards and workstation services send bytes to a destination fixed at start
   An ECH refusal closes TLS without an alert. If HTTPS fails in the browser while plain HTTP or another TLS client works for the same host, check the browser's ECH setting.
 
   For Google Chrome on Linux, including the full browser running headless, put `{"EncryptedClientHelloEnabled": false}` in a JSON file in `/etc/opt/chrome/policies/managed/` inside the agent container and restart Chrome. For Chromium use `/etc/chromium/policies/managed/`, and for Chrome for Testing use `/etc/opt/chrome_for_testing/policies/managed/`. If your browser cannot use the policy, use a client that sends neither ECH nor GREASE ECH. [Chrome policy](https://chromeenterprise.google/policies/encrypted-client-hello-enabled/) · [Linux policy directories](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/enterprise/policies.md#policy-sources)
-- **It does not choose the address of an allowed host.** The name server of the host does: the DNS server that its owner runs, and that says which address belongs to the name. The gateway refuses a few kinds of address that never belong to a host outside: the addresses of its own machine, loopback addresses such as `127.0.0.1`, with which a machine reaches itself, link-local addresses such as `169.254.1.1`, which reach only neighbours on the same network, and the like. The gateway reads the addresses its machine currently has before each connection attempt and again before forwarding any bytes. It tries other candidates if an address has become local. If it cannot read the addresses, it refuses to forward. It does not refuse private addresses such as `10.0.0.1`, because a host in a company network is one you may want to allow. So whoever controls the name server of an allowed host can point its name at a machine in your network. Keeping your workstation and other sandboxes out of an agent's reach is the task of the network around the gateway, which later versions of prompt-jail build.
+- **The host's DNS server chooses its addresses.** When dialing by host name, the gateway skips its own addresses, loopback, link-local, multicast and unspecified addresses. It checks its current interface addresses before dialing and again before forwarding. In `full` mode an unlisted name must lead to a permitted public address. An explicit allow-list entry or TCP forward can reach a private address, such as a company service. The network that the backend builds around the gateway provides isolation from the workstation and other sandboxes, including on networks that translate addresses.
 - **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
 - **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation in [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md) relies on the surrounding network stopping that traffic.
 
@@ -282,7 +282,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `internal/cli` | The command-line interface: commands, options, help, output and errors. Its package comment in `cli.go` lists the rules and the steps to add a command. |
 | `internal/commandline` | Exit codes and command-line diagnostics shared by `prompt-jail` and `prompt-jail-gateway`. |
 | `internal/definition` | Definitions: reads one from YAML, checks it against the schema and derives the hosts it needs. |
-| `internal/gateway` | Gateway DNS, network modes, HTTP and TLS forwarding, dedicated TCP ports and outbound audit events. |
+| `internal/gateway` | Gateway DNS, network modes, HTTP and TLS forwarding, dedicated TCP ports and outbound audit events. See its package comment in `doc.go`. |
 | `internal/helper` | The helper: it supervises services, acts as the first process of the agent container and serves the management endpoint. |
 | `internal/terminal` | Escaping for text shown in a terminal. |
 | `internal/version` | The version of the running build. |

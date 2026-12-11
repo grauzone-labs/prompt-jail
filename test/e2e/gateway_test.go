@@ -184,7 +184,7 @@ func TestGatewayProgramUsesTheConfiguredNetworkMode(t *testing.T) {
 		}
 	})
 	t.Run("full", func(t *testing.T) {
-		g := startGateway(t, nil, "--network-mode", "full", "--audit-log", filepath.Join(t.TempDir(), "egress.jsonl"))
+		g := startGateway(t, nil, "--network-mode", "full", "--audit-events", filepath.Join(t.TempDir(), "egress.jsonl"))
 		ctx, cancel := context.WithTimeout(t.Context(), patience)
 		defer cancel()
 		addresses, err := g.resolver().LookupHost(ctx, host+".")
@@ -342,7 +342,7 @@ func TestGatewayProgramShowsHelpWithExamples(t *testing.T) {
 		"--network-mode mode ",
 		"--forward gateway-port=host:port ",
 		"--workstation-service name=address:port ",
-		"--audit-log file ",
+		"--audit-events file ",
 		"SIGTERM",
 		"--allow-list bin/allow-list.txt",
 		"  prompt-jail-gateway --listen 127.0.0.1 --dns-port 0 --tls-port 0 --http-port 0\n",
@@ -405,7 +405,7 @@ func TestGatewayProgramRefusesACommandLineItDoesNotUnderstand(t *testing.T) {
 		{"an address given twice", []string{"--listen", "127.0.0.1", "--listen", "127.0.0.1"}, `invalid value "127.0.0.1" for option --listen: the option names this address twice`},
 		{"an address given twice in different forms", []string{"--listen", "::ffff:127.0.0.1", "--listen", "127.0.0.1", "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}, `invalid value "127.0.0.1" for option --listen: the option names this address twice`},
 		{"an allow-list without a path", []string{"--listen", "127.0.0.1", "--allow-list", ""}, `option --allow-list has an empty value: give the path of the file, or leave the option out to allow nothing`},
-		{"an unknown network mode", []string{"--listen", "127.0.0.1", "--network-mode", "open"}, `unknown network mode "open"; use allowlist, none or full`},
+		{"an unknown network mode", []string{"--listen", "127.0.0.1", "--network-mode", "open"}, `unknown network mode "open". Use allowlist, none or full`},
 		{"forwarding without a dedicated port", []string{"--listen", "127.0.0.1", "--forward", "db.example:5432"}, `invalid --forward value "db.example:5432": use gateway-port=host:port, such as 15432=db.example:5432`},
 		{"a workstation service without a port", []string{"--listen", "127.0.0.1", "--workstation-service", "model=192.0.2.7"}, `invalid --workstation-service value "model=192.0.2.7": use name=address:port, such as model=192.0.2.7:11434`},
 		{"a port that is none", []string{"--listen", "127.0.0.1", "--dns-port", "70000"}, `invalid value "70000" for option --dns-port: use a port number from 0 to 65535`},

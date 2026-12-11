@@ -170,7 +170,7 @@ func TestGatewayRefusesAnAddressAddedAfterStartup(t *testing.T) {
 			t.Cleanup(func() { g.Close() })
 			started = true
 
-			conn, err := g.reach("allowed.example", httpPort)
+			conn, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed)
 			if conn != nil {
 				conn.Close()
 			}
@@ -206,7 +206,7 @@ func TestMixedLocalAndFailedDestinations(t *testing.T) {
 			}
 			t.Cleanup(func() { g.Close() })
 
-			conn, err := g.reach("allowed.example", httpPort)
+			conn, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed)
 			if conn != nil {
 				conn.Close()
 			}
@@ -246,7 +246,7 @@ func TestExpiredLookupReportsATimeout(t *testing.T) {
 				return nil, ctx.Err()
 			},
 		}
-		if conn, err := g.reach("allowed.example", httpPort); conn != nil || err != connectionTimeUp {
+		if conn, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed); conn != nil || err != connectionTimeUp {
 			t.Fatalf("reach = %v, %v, want a timeout without a connection", conn, err)
 		}
 	})
@@ -291,7 +291,7 @@ func TestGatewayChecksTheDeadlineBeforeDialing(t *testing.T) {
 					},
 				}
 
-				conn, err := g.reach("allowed.example", httpPort)
+				conn, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed)
 				if conn != nil {
 					conn.Close()
 					t.Fatal("reach returned a connection after the budget expired")
@@ -348,7 +348,7 @@ func TestGatewayClosesADialThatOutlastsItsBudget(t *testing.T) {
 					interfaceAddresses: func() ([]netip.Addr, error) { return nil, nil },
 				}
 
-				got, err := g.reach("allowed.example", httpPort)
+				got, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed)
 				if got != nil {
 					got.Close()
 					t.Fatal("reach returned a connection after the budget expired")
@@ -416,7 +416,7 @@ func TestGatewayClosesADialIfItCannotConfirmTheAddressIsOutside(t *testing.T) {
 			}
 			defer g.Close()
 
-			conn, err := g.reach("allowed.example", httpPort)
+			conn, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed)
 			if !dialed || conn != nil || err != tt.want {
 				t.Fatalf("dialed = %v, reach = %v, %v, want one dial followed by %v", dialed, conn, err, tt.want)
 			}
@@ -547,6 +547,19 @@ func TestPromptConnectionRefusalIsNotATimeout(t *testing.T) {
 		t.Errorf("response = %d %q, want 502 with a connection failure", status, body)
 	}
 	world.expectReached(t, "lookup allowed.example.", "connect 203.0.113.8:80")
+}
+
+func TestFullModeExcludesKnownIPv6TransitionRangesFromPublicDestinations(t *testing.T) {
+	for _, address := range []string{
+		"64:ff9b::c000:201",
+		"64:ff9b:1::1",
+		"2001:0:1::1",
+		"2002:c000:201::1",
+	} {
+		if publicAddress(netip.MustParseAddr(address)) {
+			t.Errorf("%s is an IPv6 transition address, want an explicit grant in full mode", address)
+		}
+	}
 }
 
 func TestGatewayForwardsOnlyToAddressesOutsideTheSandbox(t *testing.T) {
