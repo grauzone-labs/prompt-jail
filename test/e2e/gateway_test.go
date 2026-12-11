@@ -71,7 +71,8 @@ type runningGateway struct {
 	targets   map[string]string
 	stderr    *strings.Builder
 	// rest reads what the program prints after that.
-	rest *bufio.Reader
+	rest       *bufio.Reader
+	stderrPath string
 }
 
 // startGateway starts prompt-jail-gateway on the loopback address, on ports
@@ -84,7 +85,14 @@ func startGateway(t *testing.T, allowed []string, options ...string) *runningGat
 
 func startGatewayWithOptions(t *testing.T, allowed []string, listenCount int, extra ...string) *runningGateway {
 	t.Helper()
-	return startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", allowed: allowed, waitAccess: listenCount > 3}, extra...)
+	stderr, err := os.Create(filepath.Join(t.TempDir(), "gateway.stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stderr.Close() })
+	g := startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", allowed: allowed, waitAccess: listenCount > 3, stderr: stderr}, extra...)
+	g.stderrPath = stderr.Name()
+	return g
 }
 
 type gatewayLaunch struct {
@@ -231,6 +239,16 @@ func TestGatewayProgramRefusesLoopbackForwardTargets(t *testing.T) {
 			t.Errorf("prompt-jail-gateway %q = %v, want exit 1 and %q", args, got, want)
 		}
 	}
+}
+
+// diagnostics reads a snapshot of stderr while the gateway runs.
+func (g *runningGateway) diagnostics(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(g.stderrPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 // resolver returns a resolver that asks the gateway, as the resolver of a

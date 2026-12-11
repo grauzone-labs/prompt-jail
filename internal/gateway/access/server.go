@@ -205,7 +205,7 @@ var (
 // an active request closes that connection.
 func (s *Server) Update(config Config) error {
 	if config.EndpointConfig.normalized() != s.endpoints {
-		return errors.New("the listener address, agent container address and user-facing SSH port are set when the access listener opens")
+		return errors.New("the listener address, agent container address and user-facing SSH port are set when the access listener opens. Restart the gateway to change them")
 	}
 	return s.applyPolicy(config.Policy)
 }
@@ -214,8 +214,11 @@ func (s *Server) Update(config Config) error {
 // policy and its active connections stay intact if validation fails. A
 // successful replacement revokes connections whose access has changed.
 func (s *Server) applyPolicy(settings Policy) error {
+	if settings.Token == "" {
+		return errors.New("the token field is required in the access configuration")
+	}
 	if !tokenPattern.MatchString(settings.Token) {
-		return errors.New("the access token must have 32 to 256 URL-safe letters, digits, hyphens or underscores")
+		return errors.New("the token field must have 32 to 256 URL-safe letters, digits, hyphens or underscores")
 	}
 	next := compiledPolicy{
 		token:  sha256.Sum256([]byte(settings.Token)),

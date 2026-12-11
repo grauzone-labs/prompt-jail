@@ -159,10 +159,10 @@ func routeHost(r *http.Request) (string, error) {
 			r.ContentLength == 0 && len(r.TransferEncoding) == 0 {
 			return userFacingSSHAuthority, nil
 		}
-		return "", errors.New("CONNECT is reserved for user-facing SSH")
+		return "", errors.New("Use HTTP CONNECT to prompt-jail-ssh:22 without a request body for user-facing SSH.")
 	}
 	if !strings.HasPrefix(r.RequestURI, "/") || r.URL.Host != "" {
-		return "", errors.New("use an HTTP request to a configured host name")
+		return "", errors.New("Send an HTTP request directly to the configured tool host name.")
 	}
 	host := r.Host
 	if strings.Contains(host, ":") {
@@ -170,15 +170,15 @@ func routeHost(r *http.Request) (string, error) {
 		var err error
 		host, port, err = net.SplitHostPort(host)
 		if err != nil || strings.HasPrefix(r.Host, "[") {
-			return "", errors.New("the Host header needs a host name and an optional port")
+			return "", errors.New("Use the configured tool's .localhost host name in the Host header, with the published access port if needed.")
 		}
 		if value, err := strconv.ParseUint(port, 10, 16); err != nil || value == 0 {
-			return "", errors.New("the Host header has an invalid port")
+			return "", errors.New("The Host header has an invalid port. Use the published access port.")
 		}
 	}
 	name, err := hostname.Normalize(host)
 	if err != nil {
-		return "", errors.New("the Host header needs a host name")
+		return "", errors.New("Open the tool using its configured .localhost host name and the published access port.")
 	}
 	return name, nil
 }
