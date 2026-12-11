@@ -104,7 +104,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !sameBrowserOrigin(r) {
-		accessError(w, "Cross-origin tool requests are refused.", http.StatusForbidden)
+		accessError(w, "Cross-origin tool requests are refused. Open the tool's address directly in your browser.", http.StatusForbidden)
 		return
 	}
 	credentialHeader, challengeHeader, unauthorized := "Authorization", "WWW-Authenticate", http.StatusUnauthorized

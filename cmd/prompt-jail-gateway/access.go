@@ -74,6 +74,10 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 		var syntax *json.SyntaxError
 		var wrongType *json.UnmarshalTypeError
 		switch {
+		case errors.Is(err, io.EOF):
+			return config, errors.New("the access configuration is empty")
+		case errors.Is(err, io.ErrUnexpectedEOF):
+			return config, errors.New("the access configuration ends before the JSON object is complete")
 		case errors.As(err, &syntax):
 			return config, fmt.Errorf("invalid JSON at byte %d in the access configuration", syntax.Offset)
 		case errors.As(err, &wrongType):

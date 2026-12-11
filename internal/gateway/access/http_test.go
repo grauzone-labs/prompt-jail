@@ -290,9 +290,17 @@ func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 	server := proxyAccessTo(t, upstream)
 	rejected := testConfig()
 	rejected.Token = "replacement-token-that-would-close-old-access"
+	rejected.Routes = map[string]uint16{"-editor.sandbox.localhost": 8080}
+	if err := server.Update(rejected); err == nil || !strings.Contains(err.Error(), `access route "-editor.sandbox.localhost" has an invalid host name`) {
+		t.Errorf("reload with an invalid route = %v, want the route name in the diagnostic", err)
+	}
+	rejected.Routes = map[string]uint16{"_" + rejected.Token + ".localhost": 8080}
+	if err := server.Update(rejected); err == nil || strings.Contains(err.Error(), rejected.Token) {
+		t.Error("an invalid route containing the replacement token should be rejected without logging the token")
+	}
 	for _, host := range []string{"localhost.", "editor.sandbox.lan"} {
 		rejected.Routes = map[string]uint16{host: 8080}
-		want := fmt.Sprintf("access route %q needs a host name under .localhost", strings.TrimSuffix(host, "."))
+		want := fmt.Sprintf("access route %q needs a host name under .localhost", host)
 		if err := server.Update(rejected); err == nil || err.Error() != want {
 			t.Errorf("reload with route %q = %v, want %q", host, err, want)
 		}
