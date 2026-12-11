@@ -187,7 +187,7 @@ func (g *Gateway) answer(query []byte, transport dnsTransport) []byte {
 	if question.Class != dnsmessage.ClassINET {
 		return transport.pack(header, dnsmessage.RCodeRefused, &question, nil, hasEDNS, size)
 	}
-	if _, allowed := g.allowList.allowed(question.Name.String()); !allowed {
+	if !g.answersName(question.Name.String()) {
 		return transport.pack(header, dnsmessage.RCodeNameError, &question, nil, hasEDNS, size)
 	}
 	var records []dnsmessage.Resource

@@ -19,21 +19,27 @@
 // gateway is its only network peer: the only resolver it has, and the only
 // machine it can connect to.
 //
-//   - DNS. The gateway answers every query from the allow-list alone. A host
-//     name on the list resolves to the gateway's own addresses, so that the
-//     client's connection arrives at the gateway. Every other name does not
-//     exist. The gateway asks no other server in either case: it passes no
-//     query on to the outside. It has no HTTPS or SVCB records, so it
-//     advertises no Encrypted Client Hello (ECH) configuration.
+//   - DNS. Permitted names resolve to the gateway's own addresses, so that
+//     the client's connection arrives at the gateway. For other names the
+//     gateway answers NXDOMAIN. It answers client queries locally and has
+//     no HTTPS or SVCB records advertising Encrypted Client Hello (ECH).
 //   - TLS. The gateway reads the first message of a handshake, which the
 //     client sends in the clear, takes the host name from it (SNI) and, if
-//     the allow-list holds that host, connects to port 443 of it and passes
+//     the network mode permits that host, connects to its port 443 and passes
 //     every byte on unchanged, the first message included. It refuses a
 //     handshake that names another host, names none, or includes the
 //     encrypted_client_hello extension.
 //   - Plain HTTP. The gateway reads the head of the first request, takes the
-//     host from its Host header and, if the allow-list holds that host,
+//     host from its Host header and, if the network mode permits that host,
 //     connects to port 80 of it and passes every byte on unchanged.
+//   - Dedicated TCP ports. Each port forwards to the configured host and
+//     port. Workstation services use a fixed numeric destination and are
+//     available under <name>.workstation.internal on their configured port.
+//
+// The allowlist mode permits HTTP and TLS to listed names. The full mode
+// allows any valid external host name on those listeners, and requires an
+// audit log. Both modes also allow dedicated TCP forwards. The none mode
+// refuses all outbound access.
 //
 // The gateway never terminates TLS. It holds no key and no certificate, and
 // takes no part in a handshake: all it ever sends in TLS is the unencrypted
@@ -64,6 +70,8 @@
 // machine's interface addresses. It reads those addresses before each dial
 // and again before relaying bytes. It skips destinations it finds on an
 // interface and stops trying if it cannot read the interface addresses.
+// Configured workstation addresses are accessible through their dedicated
+// listeners only.
 // It does not keep an allowed name from resolving to a private
 // address. Keeping the workstation and other sandboxes out of reach, and
 // keeping an answer to a DNS query with a forged sender inside the sandbox,
@@ -71,11 +79,8 @@
 // ADR 0002's guarantee that DNS cannot carry data out depends on that
 // network blocking forged senders.
 //
-// Anything that is neither TLS with a host name nor plain HTTP does not
-// pass: the gateway listens on three ports and understands nothing else.
-//
-// The gateway will emit runtime events for the audit log on the workstation
-// in a later version.
+// When configured with an audit log, the gateway records the permitted
+// name before attempting the connection. Audit write errors stop it.
 //
 // # Limits
 //
@@ -97,12 +102,11 @@
 // # Use
 //
 // Start runs a gateway from a Config and returns it; Close stops it. The
-// gateway keeps no state: what it allows is the AllowList it was started
-// with.
+// gateway reads its network mode and allowed names and ports at startup.
 //
 // # Changing this package
 //
-//   - Each kind of connection the gateway forwards has a protocol value.
+//   - HTTP and TLS forwarding each use a protocol value.
 //     Its readBeginning function reads the named host and supplies a
 //     refusal writer, including for a malformed beginning. tls.go and
 //     http.go each hold one protocol value.

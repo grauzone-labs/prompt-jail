@@ -115,14 +115,14 @@ Run "prompt-jail --help" for usage.
 
 A sandbox runs two containers. The agent runs in the agent container, and its network traffic goes through the gateway beside it. The gateway container runs `prompt-jail-gateway`. For now, running that program directly is the only way to start it. Startup through the `prompt-jail` CLI is planned.
 
-The gateway decides by host name what an agent may reach. It holds an allow-list: a list of host names such as `api.example.com`.
+The gateway decides by host name what an agent may reach. In the default `allowlist` mode, it uses an allow-list such as `api.example.com` and any explicit TCP forwards.
 
 | The agent container | What the gateway does |
 | --- | --- |
-| Asks for the address of a host name (a DNS query) | For a name on the allow-list, it answers with its own address, so that the connection comes to the gateway. For every other name, it answers that the name does not exist. It asks no other server for either, so the gateway passes no query on to the outside. |
+| Asks for the address of a host name (a DNS query) | For a permitted name, it answers with its own address, so that the connection comes to the gateway. For every other name, it answers that the name does not exist. The gateway answers DNS queries locally. |
 | Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name that the connection states at its beginning, before the encryption starts. If the allow-list holds that host, it connects to port 443 of the host and passes every byte on unchanged. Otherwise it refuses the connection. |
 | Sends a plain HTTP request | It reads the host name in the request's `Host` header. If the allow-list holds that host, it connects to port 80 of the host and passes every byte on unchanged. Otherwise it answers with an error that says why. |
-| Tries anything else | Nothing else passes. The gateway offers these three services only. |
+| Connects to a dedicated TCP port | The gateway forwards the byte stream to that port's configured destination. |
 
 The gateway never decrypts TLS. It holds no key or certificate. Traffic encrypted between the agent container and an allowed host stays unreadable to the gateway.
 
@@ -136,7 +136,7 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --allow-list bin/allow-list.txt \
     --dns-port 1053 --tls-port 8443 --http-port 8080
 ```
 
-The gateway prints what it allows and where it listens, and runs until you stop it with Ctrl+C. After these lines it prints nothing more, whatever it forwards or refuses:
+The gateway prints what it allows and where it listens, and runs until you stop it with Ctrl+C. In this example the allow-list is active and traffic produces no output.
 
 ```text
 Allowing 1 host name.
@@ -182,10 +182,28 @@ When the gateway cannot reach an allowed host, it gives a reason in the HTTP res
 
 - **Whole host names.** `example.com` allows that host alone, not `www.example.com`. There are no wildcards.
 - **Names, not addresses.** An address such as `192.0.2.1` cannot be on the list.
-- **No ports and no paths.** The gateway forwards TLS to port 443 and plain HTTP to port 80 of an allowed host. It cannot allow one page of a host and refuse another.
+- **Host names alone.** The file enables TLS on port 443 and plain HTTP on port 80 of each listed host. Configure other TCP protocols with `--forward`.
 - **One name per line.** Upper and lower case make no difference. Empty lines and lines that start with `#` are skipped, so a comment goes on a line of its own.
 
 The gateway reads the allow-list once, when it starts. If a line holds no host name, the gateway does not start, and names the line and what is wrong with it.
+
+### Network modes and dedicated TCP ports
+
+Set `--network-mode` at startup.
+
+| Mode | Outbound access |
+| --- | --- |
+| `allowlist` (default) | HTTP and TLS to listed host names, plus configured TCP forwards and workstation services. |
+| `none` | DNS returns NXDOMAIN for host names. HTTP and TLS are refused. Dedicated TCP ports stay closed. |
+| `full` | HTTP and TLS to any valid host name outside the reserved workstation namespace, subject to the gateway's usual destination checks. Other TCP protocols still need a dedicated port. The gateway audits outbound attempts. |
+
+`--forward 15432=db.example:5432` lets the agent connect to `db.example:15432` through the gateway. The gateway answers DNS for `db.example` and forwards its port 15432 to port 5432 on that host. Add the bare host to the allow-list separately if the agent also needs HTTP or TLS access through the standard listeners in `allowlist` mode.
+
+`--workstation-service model=192.0.2.7:11434` gives the agent access to `model.workstation.internal:11434`. Use a workstation address reachable from the gateway and a port reserved on its sandbox-facing addresses. The gateway dials that numeric address on port 11434 directly. General forwarding excludes configured workstation addresses, and DNS answers under `workstation.internal` are reserved for configured services.
+
+Repeat either option to add another dedicated port. Use distinct gateway ports for DNS, HTTP, TLS and every TCP forward. Dedicated TCP forwards pass bytes as-is to their configured targets.
+
+The audit log records one JSON line per authorized outbound connection attempt with the host name and event type. Use `--audit-log /path/to/egress.jsonl` to append to a file. In `full` mode the gateway writes these records to stderr if you omit the file. A write failure stops the gateway.
 
 ### What the gateway cannot do
 
@@ -198,7 +216,6 @@ The gateway reads the allow-list once, when it starts. If a line holds no host n
 - **It does not choose the address of an allowed host.** The name server of the host does: the DNS server that its owner runs, and that says which address belongs to the name. The gateway refuses a few kinds of address that never belong to a host outside: the addresses of its own machine, loopback addresses such as `127.0.0.1`, with which a machine reaches itself, link-local addresses such as `169.254.1.1`, which reach only neighbours on the same network, and the like. The gateway reads the addresses its machine currently has before each connection attempt and again before forwarding any bytes. It tries other candidates if an address has become local. If it cannot read the addresses, it refuses to forward. It does not refuse private addresses such as `10.0.0.1`, because a host in a company network is one you may want to allow. So whoever controls the name server of an allowed host can point its name at a machine in your network. Keeping your workstation and other sandboxes out of an agent's reach is the task of the network around the gateway, which later versions of prompt-jail build.
 - **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
 - **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation in [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md) relies on the surrounding network stopping that traffic.
-- **It keeps no record yet.** The audit log of refused names is a later part of the project.
 
 ## Test
 

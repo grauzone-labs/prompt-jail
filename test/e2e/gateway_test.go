@@ -75,12 +75,13 @@ type runningGateway struct {
 // startGateway starts prompt-jail-gateway on the loopback address, on ports
 // the system chooses, with the given host names on its allow-list. A nil
 // allow-list starts it without the option. The test stops it.
-func startGateway(t *testing.T, allowed []string) *runningGateway {
+func startGateway(t *testing.T, allowed []string, options ...string) *runningGateway {
 	t.Helper()
 	if err := watchSources(); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"--listen", "127.0.0.1", "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}
+	args = append(args, options...)
 	if allowed != nil {
 		file := filepath.Join(t.TempDir(), "allow-list")
 		if err := os.WriteFile(file, []byte(strings.Join(allowed, "\n")+"\n"), 0o644); err != nil {
@@ -168,6 +169,29 @@ func TestGatewayProgramSaysWhatItAllowsAndWhereItListens(t *testing.T) {
 			t.Errorf("the gateway listens for %s on %q, want a port on 127.0.0.1", service, address)
 		}
 	}
+}
+
+func TestGatewayProgramUsesTheConfiguredNetworkMode(t *testing.T) {
+	const host = "allowed.example"
+	t.Run("none", func(t *testing.T) {
+		g := startGateway(t, []string{host}, "--network-mode", "none")
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		defer cancel()
+		if _, err := g.resolver().LookupHost(ctx, host+"."); err == nil {
+			t.Fatal("none mode resolved a name on the allow-list")
+		} else if dns, ok := errors.AsType[*net.DNSError](err); !ok || !dns.IsNotFound {
+			t.Fatalf("lookup = %v, want NXDOMAIN", err)
+		}
+	})
+	t.Run("full", func(t *testing.T) {
+		g := startGateway(t, nil, "--network-mode", "full", "--audit-log", filepath.Join(t.TempDir(), "egress.jsonl"))
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		defer cancel()
+		addresses, err := g.resolver().LookupHost(ctx, host+".")
+		if err != nil || !slices.Equal(addresses, []string{"127.0.0.1"}) {
+			t.Fatalf("full mode resolved an unlisted name to %v, %v, want the gateway address", addresses, err)
+		}
+	})
 }
 
 // The first acceptance criterion of issue #9, on the program: a name that is
@@ -315,7 +339,10 @@ func TestGatewayProgramShowsHelpWithExamples(t *testing.T) {
 		"Examples:\n",
 		"  prompt-jail-gateway --listen 10.89.0.2 --allow-list /etc/allow-list\n",
 		"No command of prompt-jail starts the gateway yet",
-		"After startup it prints no messages about traffic.",
+		"--network-mode mode ",
+		"--forward gateway-port=host:port ",
+		"--workstation-service name=address:port ",
+		"--audit-log file ",
 		"SIGTERM",
 		"--allow-list bin/allow-list.txt",
 		"  prompt-jail-gateway --listen 127.0.0.1 --dns-port 0 --tls-port 0 --http-port 0\n",
@@ -378,6 +405,9 @@ func TestGatewayProgramRefusesACommandLineItDoesNotUnderstand(t *testing.T) {
 		{"an address given twice", []string{"--listen", "127.0.0.1", "--listen", "127.0.0.1"}, `invalid value "127.0.0.1" for option --listen: the option names this address twice`},
 		{"an address given twice in different forms", []string{"--listen", "::ffff:127.0.0.1", "--listen", "127.0.0.1", "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}, `invalid value "127.0.0.1" for option --listen: the option names this address twice`},
 		{"an allow-list without a path", []string{"--listen", "127.0.0.1", "--allow-list", ""}, `option --allow-list has an empty value: give the path of the file, or leave the option out to allow nothing`},
+		{"an unknown network mode", []string{"--listen", "127.0.0.1", "--network-mode", "open"}, `unknown network mode "open"; use allowlist, none or full`},
+		{"forwarding without a dedicated port", []string{"--listen", "127.0.0.1", "--forward", "db.example:5432"}, `invalid --forward value "db.example:5432": use gateway-port=host:port, such as 15432=db.example:5432`},
+		{"a workstation service without a port", []string{"--listen", "127.0.0.1", "--workstation-service", "model=192.0.2.7"}, `invalid --workstation-service value "model=192.0.2.7": use name=address:port, such as model=192.0.2.7:11434`},
 		{"a port that is none", []string{"--listen", "127.0.0.1", "--dns-port", "70000"}, `invalid value "70000" for option --dns-port: use a port number from 0 to 65535`},
 		{"an argument", []string{"--listen", "127.0.0.1", "start"}, `unexpected argument "start": prompt-jail-gateway takes options only`},
 		{"an escape sequence", []string{"--\x1b[31m"}, `unknown option "--\x1b[31m"`},

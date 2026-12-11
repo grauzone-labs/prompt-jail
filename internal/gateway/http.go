@@ -219,10 +219,17 @@ func writeRequestRefusal(w io.Writer, r refusal, headersOnly bool) (wrote bool) 
 	switch r.reason {
 	case notAllowed:
 		status = "403 Forbidden"
-		why = fmt.Sprintf("the host %q is not on the allow-list of this sandbox", r.host)
+		why = r.detail
+		if why == "" {
+			why = fmt.Sprintf("the host %q is not on the allow-list of this sandbox", r.host)
+		}
 	case notReached:
 		status = "502 Bad Gateway"
-		why = fmt.Sprintf("the host %q is on the allow-list of this sandbox, but the gateway could not reach it: %s", r.host, r.detail)
+		if r.mode == ModeFull {
+			why = fmt.Sprintf("the gateway could not reach the host %q: %s", r.host, r.detail)
+		} else {
+			why = fmt.Sprintf("the host %q is on the allow-list of this sandbox, but the gateway could not reach it: %s", r.host, r.detail)
+		}
 	default:
 		status = "400 Bad Request"
 		why = "the request " + r.detail

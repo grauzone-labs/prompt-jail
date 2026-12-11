@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"time"
@@ -35,6 +36,7 @@ type refusalWriter func(w io.Writer, r refusal) (wrote bool)
 // A refusal says why the gateway does not forward a connection.
 type refusal struct {
 	reason reason
+	mode   NetworkMode
 	// host is the name the client gave, for notAllowed and notReached.
 	host string
 	// detail says more, in words for the client: what is wrong with the
@@ -50,7 +52,7 @@ const (
 	// notUnderstood: the beginning is malformed, names no host or uses a
 	// protocol feature the gateway refuses.
 	notUnderstood reason = iota
-	// notAllowed: the named host is not on the allow-list.
+	// notAllowed: the network mode does not permit the host on this listener.
 	notAllowed
 	// notReached: the named host is allowed, and the gateway could not open
 	// a connection to it.
@@ -68,7 +70,7 @@ type malformed struct{ problem string }
 func (m *malformed) Error() string { return m.problem }
 
 // forward accepts the connections of one protocol and forwards each to the
-// host it names, if the allow-list holds that host.
+// host it names, if the network mode permits it.
 func (g *Gateway) forward(listener *net.TCPListener, p *protocol) {
 	g.accept(listener, p.service, func(conn net.Conn) { g.forwardConnection(conn, p) })
 }
@@ -94,15 +96,27 @@ func (g *Gateway) forwardConnection(conn net.Conn, p *protocol) {
 		// Any other error is a client that hung up or took too long.
 		return
 	}
-	host, allowed := g.allowList.allowed(beginning.host)
+	host, allowed := g.namedHost(beginning.host)
 	if !allowed {
-		g.refuse(conn, beginning.refuse, refusal{reason: notAllowed, host: beginning.host})
+		r := refusal{reason: notAllowed, mode: g.mode, host: beginning.host}
+		switch {
+		case g.mode == ModeNone:
+			r.detail = "the network mode of this sandbox is none"
+		case isWorkstationName(host):
+			r.detail = fmt.Sprintf("the name %q is reserved for dedicated workstation service ports", host)
+		case g.mode == ModeFull:
+			r.detail = fmt.Sprintf("the request does not name a valid host: %q", beginning.host)
+		}
+		g.refuse(conn, beginning.refuse, r)
 		return
 	}
 
+	if !g.auditEgress(host) {
+		return
+	}
 	there, err := g.reach(host, p.port)
 	if err != nil {
-		g.refuse(conn, beginning.refuse, refusal{reason: notReached, host: host, detail: err.Error()})
+		g.refuse(conn, beginning.refuse, refusal{reason: notReached, mode: g.mode, host: host, detail: err.Error()})
 		return
 	}
 	tracked := g.track(there)

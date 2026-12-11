@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -17,6 +18,16 @@ import (
 
 // Config says what a gateway allows and where it listens.
 type Config struct {
+	// Mode defaults to ModeAllowList when empty.
+	Mode NetworkMode
+	// EgressAudit receives a JSON line for each authorized outbound attempt.
+	// It is required in ModeFull and must return promptly on each Write.
+	// The caller owns the writer and may close it after Gateway.Close.
+	EgressAudit io.Writer
+	// PortForwards open dedicated TCP listeners for explicit host:port entries.
+	PortForwards []PortForward
+	// WorkstationServices open one TCP port per named workstation service.
+	WorkstationServices []WorkstationService
 	// AllowList holds the host names the sandbox may reach. Nil allows none.
 	AllowList *AllowList
 	// Addresses are the gateway's addresses on the sandbox's internal
@@ -108,6 +119,7 @@ const (
 	ServiceDNS  Service = "DNS"
 	ServiceTLS  Service = "TLS"
 	ServiceHTTP Service = "HTTP"
+	ServiceTCP  Service = "TCP"
 )
 
 // An Endpoint is an address on which the gateway offers a service.
@@ -140,7 +152,13 @@ func (e *ListenError) Unwrap() error { return e.Err }
 
 // Gateway is a running gateway.
 type Gateway struct {
-	allowList *AllowList
+	mode                 NetworkMode
+	allowList            *AllowList
+	egressAudit          io.Writer
+	auditMu              sync.Mutex
+	portForwards         []tcpForward
+	portForwardNames     map[string]struct{}
+	workstationAddresses map[netip.Addr]struct{}
 	// addresses are those the gateway listens on and answers DNS queries
 	// with.
 	addresses []netip.Addr
@@ -211,6 +229,12 @@ func start(cfg Config, limits limits) (*Gateway, error) {
 // startWithInterfaceAddresses lets tests control which addresses are local
 // without changing the machine's network interfaces.
 func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses func() ([]netip.Addr, error)) (*Gateway, error) {
+	if err := cfg.Mode.Validate(); err != nil {
+		return nil, err
+	}
+	if cfg.Mode == ModeFull && cfg.EgressAudit == nil {
+		return nil, errors.New("network mode full requires an egress audit log")
+	}
 	if len(cfg.Addresses) == 0 {
 		return nil, errors.New("the gateway needs an address to listen on")
 	}
@@ -225,11 +249,14 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 		}
 		addresses = append(addresses, address)
 	}
-	if _, err := interfaceAddresses(); err != nil {
+	own, err := interfaceAddresses()
+	if err != nil {
 		return nil, fmt.Errorf("the gateway cannot read the addresses of its own machine, to which it must not forward: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Gateway{
+		mode:               cfg.Mode,
+		egressAudit:        cfg.EgressAudit,
 		allowList:          cfg.AllowList,
 		addresses:          addresses,
 		interfaceAddresses: interfaceAddresses,
@@ -240,6 +267,7 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 			ServiceDNS:  make(chan struct{}, limits.dnsConnections),
 			ServiceTLS:  make(chan struct{}, limits.connections),
 			ServiceHTTP: make(chan struct{}, limits.connections),
+			ServiceTCP:  make(chan struct{}, limits.connections),
 		},
 		ctx:    ctx,
 		cancel: cancel,
@@ -251,6 +279,10 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	}
 	if g.connect == nil {
 		g.connect = systemConnect
+	}
+	if err := g.configurePortForwards(cfg, own); err != nil {
+		cancel()
+		return nil, err
 	}
 	if err := g.bindAndServe(cfg.Ports, g.bind); err != nil {
 		g.Close()
@@ -279,6 +311,12 @@ func (g *Gateway) bindAndServe(ports Ports, bind func(netip.Addr, Ports) ([]func
 // bind opens the listeners on address and returns their serve loops.
 // The caller starts the loops after every listener has been bound.
 func (g *Gateway) bind(address netip.Addr, ports Ports) ([]func(), error) {
+	// Reserve the dedicated ports before any call that asks the system
+	// to choose a port.
+	serve, err := g.bindPortForwards(address)
+	if err != nil {
+		return nil, err
+	}
 	queries, dnsConnections, err := listenDNS(address, ports.DNS)
 	if err != nil {
 		return nil, &ListenError{ServiceDNS, netip.AddrPortFrom(address, ports.DNS), err}
@@ -286,10 +324,10 @@ func (g *Gateway) bind(address netip.Addr, ports Ports) ([]func(), error) {
 	g.track(queries)
 	g.track(dnsConnections)
 	g.announce(ServiceDNS, dnsConnections)
-	serve := []func(){
+	serve = append(serve,
 		func() { g.answerQueries(queries) },
 		func() { g.acceptQueries(dnsConnections) },
-	}
+	)
 
 	for _, forwarded := range []struct {
 		protocol *protocol

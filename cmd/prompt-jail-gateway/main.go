@@ -42,14 +42,13 @@ start it in a container beside the agent container.
 What the gateway does:
 
   - It answers the DNS queries of the agent container, with which programs
-    ask for the address of a host name. For a host name on the allow-list it
-    answers with its own address, so that the connection comes to the
-    gateway. For every other name it answers that the name does not exist.
-    It answers DNS queries from the allow-list alone.
+    ask for the address of a host name. For a permitted host name it answers
+    with its own address. For other names it answers that the name does not
+    exist. It sends no DNS queries outside the sandbox on the client's behalf.
   - It forwards a TLS connection (HTTPS, for example) to port 443 of the host
     that the connection names when it begins, and a plain HTTP connection to
-    port 80 of the host in its Host header, if the allow-list holds that
-    host. It refuses every other connection.
+    port 80 of the host in its Host header, when the network mode permits it.
+    Explicit TCP forwards each use a dedicated port.
   - It never decrypts TLS: it has no key and no certificate, and passes the
     encrypted bytes on unchanged.
 
@@ -59,10 +58,20 @@ example.com does not allow www.example.com. Upper and lower case make no
 difference. Empty lines and lines that start with # are skipped. The gateway
 reads the file once, when it starts.
 
+Network modes:
+  allowlist  Use the allow-list and explicit TCP forwards (default).
+  none       Block all egress, including explicit TCP forwards.
+  full       Allow any valid host name for HTTP and TLS and audit outbound
+             attempts. Explicit TCP forwards still use dedicated ports.
+
+Use --forward once per gateway-port=host:port TCP forward. Use
+--workstation-service once per name=address:port grant. In the agent
+container, connect to name.workstation.internal on that same port.
+
 When it starts, the gateway prints how many host names it allows and where
-it listens. After startup it prints no messages about traffic. It runs until
-it is stopped with Ctrl+C or receives SIGTERM, the signal used to stop a
-container.
+it listens. With --audit-log, it appends host-only JSON records for outbound
+attempts to the given file. In full mode without that option, it writes those
+records to stderr. Stop it with Ctrl+C or SIGTERM.
 
 Exit codes:
   0  the gateway was stopped
@@ -104,9 +113,13 @@ func main() {
 
 // options are what the command line says.
 type options struct {
-	listen    addresses
-	allowList string
-	ports     gateway.Ports
+	listen              addresses
+	allowList           string
+	ports               gateway.Ports
+	mode                string
+	auditLog            string
+	forwards            []string
+	workstationServices []string
 }
 
 // run executes the command line in args, without the program name, and
@@ -143,6 +156,10 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	// A name in backquotes is the word the help shows for the option's value.
 	flags.Var(&o.listen, "listen", "Listen on `address`, one this machine has (required)")
 	flags.StringVar(&o.allowList, "allow-list", "", "Allow the host names in `file`; without it, nothing")
+	flags.StringVar(&o.mode, "network-mode", string(gateway.ModeAllowList), "Use network `mode`: allowlist, none or full")
+	flags.StringArrayVar(&o.forwards, "forward", nil, "Forward one dedicated TCP port with `gateway-port=host:port` (repeatable)")
+	flags.StringArrayVar(&o.workstationServices, "workstation-service", nil, "Forward a workstation service with `name=address:port` (repeatable)")
+	flags.StringVar(&o.auditLog, "audit-log", "", "Append outbound audit events to `file`")
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
 	flags.Var((*port)(&o.ports.TLS), "tls-port", "Accept TLS connections on `port`")
 	flags.Var((*port)(&o.ports.HTTP), "http-port", "Accept plain HTTP connections on `port`")
@@ -157,7 +174,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	}
 	switch {
 	case *showHelp:
-		if err := writeOutput(help, flags.FlagUsages()); err != nil {
+		if err := writeOutput(help, flags.FlagUsagesWrapped(80)); err != nil {
 			return fail("%v", err)
 		}
 		return commandline.ExitOK
@@ -172,27 +189,68 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		return usage("option --listen is missing: give the address on which the gateway listens, such as 127.0.0.1 on your workstation")
 	case flags.Changed("allow-list") && o.allowList == "":
 		return usage("option --allow-list has an empty value: give the path of the file, or leave the option out to allow nothing")
+	case o.mode == "":
+		return usage("option --network-mode has an empty value: use allowlist, none or full")
+	case flags.Changed("audit-log") && o.auditLog == "":
+		return usage("option --audit-log has an empty value: give the path of a file")
 	}
 	if first, second, shared := samePort(o.ports); shared != 0 {
 		return usage("options %s and %s name the same port %d: each service needs a port of its own", first, second, shared)
 	}
 
+	cfg := gateway.Config{Mode: gateway.NetworkMode(o.mode), Addresses: o.listen, Ports: o.ports}
+	if err := cfg.Mode.Validate(); err != nil {
+		return usage("%v", err)
+	}
+	for _, value := range o.forwards {
+		entry, err := parsePortForward(value)
+		if err != nil {
+			return usage("%v", err)
+		}
+		cfg.PortForwards = append(cfg.PortForwards, entry)
+	}
+	for _, value := range o.workstationServices {
+		service, err := parseWorkstationService(value)
+		if err != nil {
+			return usage("%v", err)
+		}
+		cfg.WorkstationServices = append(cfg.WorkstationServices, service)
+	}
 	allowList, err := readAllowList(o.allowList)
 	if err != nil {
 		return fail("%v", err)
+	}
+	cfg.AllowList = allowList
+	if o.auditLog != "" {
+		audit, err := openEgressAudit(o.auditLog)
+		if err != nil {
+			return fail("%v", err)
+		}
+		defer audit.Close()
+		cfg.EgressAudit = audit
+	} else if cfg.Mode == gateway.ModeFull {
+		cfg.EgressAudit = stderr
 	}
 	// Ask for the signals before the ports open, so that none is missed.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(stop)
-	g, err := gateway.Start(gateway.Config{AllowList: allowList, Addresses: o.listen, Ports: o.ports})
+	g, err := gateway.Start(cfg)
 	if err != nil {
 		return fail("%s", startProblem(err))
 	}
 	defer g.Close()
 	panicStatus = stoppedMessage
 
-	if err := writeOutput("Allowing %s.\n", count(allowList.Len())); err != nil {
+	switch cfg.Mode {
+	case gateway.ModeNone:
+		err = writeOutput("Network mode none blocks outbound connections.\n")
+	case gateway.ModeFull:
+		err = writeOutput("Network mode full allows outbound connections by host name.\n")
+	default:
+		err = writeOutput("Allowing %s.\n", count(allowList.Len()))
+	}
+	if err != nil {
 		return fail("%v", err)
 	}
 	for _, endpoint := range g.Endpoints() {
@@ -237,6 +295,9 @@ func startProblem(err error) string {
 	var listen *gateway.ListenError
 	if !errors.As(err, &listen) {
 		return err.Error()
+	}
+	if listen.Service == gateway.ServiceTCP && errors.Is(err, syscall.EADDRINUSE) {
+		return err.Error() + "\nAnother program uses this port. Stop it or change the dedicated port."
 	}
 	switch {
 	case errors.Is(err, syscall.EACCES):

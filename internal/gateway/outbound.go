@@ -64,11 +64,22 @@ func (g *Gateway) reach(host string, port uint16) (net.Conn, error) {
 	}
 	var outside []netip.Addr
 	for _, address := range found {
-		if to := outsideAddress(address, g.addresses); to.IsValid() {
+		to := outsideAddress(address, g.addresses)
+		if _, workstation := g.workstationAddresses[to]; to.IsValid() && !workstation {
 			outside = append(outside, to)
 		}
 	}
+	return g.dialOutside(ctx, outside, port)
+}
 
+func (g *Gateway) reachWorkstation(address netip.Addr, port uint16) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(g.ctx, g.limits.dial)
+	defer cancel()
+	return g.dialOutside(ctx, []netip.Addr{address}, port)
+}
+
+func (g *Gateway) dialOutside(ctx context.Context, outside []netip.Addr, port uint16) (net.Conn, error) {
+	deadline, _ := ctx.Deadline()
 	// Try the addresses in the order of the resolver. Each gets its share of
 	// the time that is left, so that one address that does not answer does
 	// not use up the time of the others.

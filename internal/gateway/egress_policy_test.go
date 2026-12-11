@@ -1,0 +1,172 @@
+package gateway
+
+import (
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+func startConfiguredGateway(t *testing.T, world *outside, config Config) *Gateway {
+	t.Helper()
+	config.Addresses = []netip.Addr{loopback}
+	config.Resolve = world.resolve
+	config.Connect = world.connect
+	g, err := Start(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+	return g
+}
+
+func TestNetworkModeNoneBlocksAllowedNames(t *testing.T) {
+	world := &outside{}
+	world.host("allowed.example", 80, startHTTPHost(t))
+	world.host("allowed.example", 443, startRawHost(t).address)
+	g := startConfiguredGateway(t, world, Config{Mode: ModeNone, AllowList: allowList(t, "allowed.example")})
+
+	for _, transport := range transports {
+		answer := ask(t, g, transport, query{name: "allowed.example.", qtype: dnsmessage.TypeA})
+		if answer.RCode != dnsmessage.RCodeNameError {
+			t.Errorf("%s DNS code = %v, want NXDOMAIN", transport, answer.RCode)
+		}
+	}
+	status, _ := request(t, g, "GET / HTTP/1.1\r\nHost: allowed.example\r\n\r\n")
+	if status != http.StatusForbidden {
+		t.Errorf("HTTP status = %d, want 403", status)
+	}
+	conn := connect(t, g, ServiceTLS)
+	if _, err := conn.Write(clientHello("allowed.example")); err != nil {
+		t.Fatal(err)
+	}
+	untilClosed(t, conn, promptly)
+	world.expectUntouched(t)
+}
+
+func TestNetworkModeFullForwardsNamesAndAuditsThem(t *testing.T) {
+	const name = "unlisted.example"
+	world := &outside{}
+	world.host(name, 80, startHTTPHost(t))
+	tlsHost := startTLSHost(t, name)
+	world.host(name, 443, tlsHost.address)
+	audit, err := os.CreateTemp(t.TempDir(), "egress-audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { audit.Close() })
+	g := startConfiguredGateway(t, world, Config{Mode: ModeFull, EgressAudit: audit})
+
+	for _, transport := range transports {
+		answer := ask(t, g, transport, query{name: name + ".", qtype: dnsmessage.TypeA})
+		if answer.RCode != dnsmessage.RCodeSuccess || len(answer.Answers) != 1 {
+			t.Errorf("%s DNS reply = %v, want the gateway's address", transport, answer)
+		}
+	}
+	world.expectUntouched(t)
+	status, _ := request(t, g, "GET /private-path HTTP/1.1\r\nHost: UNLISTED.EXAMPLE.\r\n\r\n")
+	if status != http.StatusOK {
+		t.Errorf("HTTP status = %d, want 200", status)
+	}
+	if t.Failed() {
+		return
+	}
+	session := tls.Client(connect(t, g, ServiceTLS), &tls.Config{ServerName: name, RootCAs: tlsHost.trust()})
+	if reply := say(t, session, "hello"); reply != name+" heard: hello\n" {
+		t.Errorf("TLS reply = %q", reply)
+	}
+	world.expectReached(t,
+		"lookup unlisted.example.", "connect 203.0.113.1:80",
+		"lookup unlisted.example.", "connect 203.0.113.1:443")
+	content, err := os.ReadFile(audit.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const event = "{\"event\":\"egress\",\"host\":\"unlisted.example\"}\n"
+	if got := string(content); got != strings.Repeat(event, 2) {
+		t.Errorf("audit log = %q, want two host-only egress records", got)
+	}
+}
+
+func TestNetworkModeNoneLeavesDedicatedPortsClosed(t *testing.T) {
+	first, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	port := first.Addr().(*net.TCPAddr).AddrPort().Port()
+	workstationPort := second.Addr().(*net.TCPAddr).AddrPort().Port()
+	world := &outside{}
+	g := startConfiguredGateway(t, world, Config{Mode: ModeNone,
+		PortForwards: []PortForward{{ListenPort: port, Host: "db.example", Port: 5432}},
+		WorkstationServices: []WorkstationService{{
+			Name: "model", Destination: netip.AddrPortFrom(netip.MustParseAddr("192.0.2.7"), workstationPort),
+		}},
+	})
+	for _, endpoint := range g.Endpoints() {
+		if endpoint.Service == ServiceTCP {
+			t.Errorf("none mode opened a dedicated endpoint: %v", endpoint)
+		}
+	}
+	for _, name := range []string{"db.example.", "model.workstation.internal."} {
+		answer := ask(t, g, "udp", query{name: name, qtype: dnsmessage.TypeA})
+		if answer.RCode != dnsmessage.RCodeNameError {
+			t.Errorf("DNS reply for %s = %v, want NXDOMAIN", name, answer.RCode)
+		}
+	}
+	world.expectUntouched(t)
+}
+
+func TestNetworkModeFullStillRefusesEncryptedClientHello(t *testing.T) {
+	world := &outside{}
+	world.host("unlisted.example", 443, startRawHost(t).address)
+	g := startConfiguredGateway(t, world, Config{Mode: ModeFull, EgressAudit: io.Discard})
+	conn := connect(t, g, ServiceTLS)
+	sent := clientHelloWithExtensions(
+		serverNames(hostNameEntry("unlisted.example")),
+		greaseECHExtension(),
+	)
+	if _, err := conn.Write(sent); err != nil {
+		t.Fatal(err)
+	}
+	if got := untilClosed(t, conn, promptly); len(got) != 0 {
+		t.Errorf("the gateway answered %x, want it to close without sending bytes", got)
+	}
+	world.expectUntouched(t)
+}
+
+type unavailableAudit struct{}
+
+func (unavailableAudit) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestAuditFailureStopsGatewayBeforeForwarding(t *testing.T) {
+	world := &outside{}
+	world.host("unlisted.example", 80, startHTTPHost(t))
+	g := startConfiguredGateway(t, world, Config{Mode: ModeFull, EgressAudit: unavailableAudit{}})
+	conn := connect(t, g, ServiceHTTP)
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: unlisted.example\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-g.Failed():
+		if !errors.Is(g.Err(), io.ErrClosedPipe) {
+			t.Errorf("gateway failure = %v, want the audit write error", g.Err())
+		}
+	case <-time.After(patience):
+		t.Fatal("the gateway did not stop after the audit log failed")
+	}
+	world.expectUntouched(t)
+}
