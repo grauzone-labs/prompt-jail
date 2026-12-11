@@ -39,11 +39,19 @@ type auditEventFile struct {
 }
 
 func openAuditEvents(path string) (*auditEventFile, error) {
+	// A write-only open of a named pipe can wait indefinitely for a reader.
+	info, err := os.Stat(path)
+	switch {
+	case err == nil && !info.Mode().IsRegular():
+		return nil, fmt.Errorf("use a regular file for egress audit events instead of %q", path)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return nil, fmt.Errorf("cannot check the egress audit event file %q: %w", path, withoutPath(err))
+	}
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("cannot open the egress audit event file %q: %w", path, withoutPath(err))
 	}
-	info, err := file.Stat()
+	info, err = file.Stat()
 	if err != nil {
 		file.Close()
 		return nil, fmt.Errorf("cannot check the egress audit event file %q: %w", path, withoutPath(err))

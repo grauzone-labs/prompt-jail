@@ -38,12 +38,13 @@ type unreached string
 func (u unreached) Error() string { return string(u) }
 
 const (
-	noAddress        unreached = "no address was found for its name"
-	noAddressOutside unreached = "its name leads to no address outside the sandbox"
-	noPublicAddress  unreached = "its name has no public destination in network mode full. Add an allow-list entry or use a TCP forward"
-	noConnection     unreached = "every connection attempt failed"
-	connectionTimeUp unreached = "the time for connecting ran out"
-	noAddressCheck   unreached = "the addresses of this machine could not be checked"
+	noAddress                  unreached = "no address was found for its name"
+	noAddressOutside           unreached = "its name leads to no address outside the sandbox"
+	noPublicAddress            unreached = "its name has no public destination in network mode full. Add an allow-list entry or use a TCP forward"
+	workstationAddressReserved unreached = "its name resolves to a reserved workstation address. Use the workstation service's internal name and configured port"
+	noConnection               unreached = "every connection attempt failed"
+	connectionTimeUp           unreached = "the time for connecting ran out"
+	noAddressCheck             unreached = "the addresses of this machine could not be checked"
 )
 
 // reach opens a connection to a port of an allowed host, within the time
@@ -65,12 +66,14 @@ func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, 
 	}
 	var outside []netip.Addr
 	refusedNonPublic := false
+	refusedWorkstation := false
 	for _, address := range found {
-		to := outsideAddress(address, g.addresses)
-		if !to.IsValid() {
+		if g.isWorkstationAddress(address) {
+			refusedWorkstation = true
 			continue
 		}
-		if g.isWorkstationAddress(to) {
+		to := outsideAddress(address, g.addresses)
+		if !to.IsValid() {
 			continue
 		}
 		if access == hostPublicOnly && !publicAddress(to) {
@@ -79,8 +82,13 @@ func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, 
 		}
 		outside = append(outside, to)
 	}
-	if len(outside) == 0 && refusedNonPublic {
-		return nil, noPublicAddress
+	if len(outside) == 0 {
+		switch {
+		case refusedWorkstation:
+			return nil, workstationAddressReserved
+		case refusedNonPublic:
+			return nil, noPublicAddress
+		}
 	}
 	return g.dialOutside(ctx, outside, port)
 }

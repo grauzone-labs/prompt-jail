@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -24,16 +25,21 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 		t.Run(string(tc.mode)+"/"+tc.address, func(t *testing.T) {
 			world := &outside{}
 			host := startRawHost(t)
-			port := unusedGatewayPort(t)
-			destination := netip.AddrPortFrom(netip.MustParseAddr(tc.address), port)
-			world.serve(destination.String(), host.address)
-			world.resolvesTo("other.example", destination.Addr().String())
-			world.serve(netip.AddrPortFrom(destination.Addr(), 80).String(), startHTTPHost(t))
-			g := startConfiguredGateway(t, world, Config{
-				Mode: tc.mode, AllowList: allowList(t, alias, "unknown.workstation.internal", "other.example"),
-				EgressAudit:         io.Discard,
-				WorkstationServices: []WorkstationService{{Name: "Model", Destination: destination}},
+			address := netip.MustParseAddr(tc.address)
+			world.resolvesTo("other.example", address.String())
+			world.serve(netip.AddrPortFrom(address, 80).String(), startHTTPHost(t))
+			var destination netip.AddrPort
+			g := startDedicatedTestGateway(t, 2, func(ports []uint16) (*Gateway, error) {
+				destination = netip.AddrPortFrom(address, ports[0])
+				world.serve(destination.String(), host.address)
+				return Start(Config{
+					Mode: tc.mode, AllowList: allowList(t, alias, "unknown.workstation.internal", "other.example"),
+					EgressAudit: io.Discard, Addresses: []netip.Addr{loopback}, Resolve: world.resolve, Connect: world.connect,
+					TCPForwards:         []TCPForward{{ListenPort: ports[1], Host: "other.example", Port: 80}},
+					WorkstationServices: []WorkstationService{{Name: "Model", Destination: destination}},
+				})
 			})
+			port := destination.Port()
 
 			allowed := ask(t, g, "udp", query{name: alias + ".", qtype: dnsmessage.TypeA})
 			if allowed.RCode != dnsmessage.RCodeSuccess || len(allowed.Answers) != 1 {
@@ -61,11 +67,18 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 				}
 			}
 			sendThroughPort(t, g, ServiceWorkstation, port, host)
-			status, _ = request(t, g, "GET / HTTP/1.1\r\nHost: other.example\r\n\r\n")
+			status, body := request(t, g, "GET / HTTP/1.1\r\nHost: other.example\r\n\r\n")
 			if status != http.StatusBadGateway {
 				t.Errorf("HTTP request for an alternate name resolving to the workstation = %d, want 502", status)
 			}
-			world.expectReached(t, "connect "+destination.String(), "lookup other.example.")
+			if !strings.Contains(body, "reserved workstation address") {
+				t.Errorf("HTTP refusal for an alternate workstation name = %q, want the address reservation", body)
+			}
+			conn := connect(t, g, ServiceTCPForward)
+			if got := untilClosed(t, conn, promptly); len(got) != 0 {
+				t.Errorf("TCP forward to the workstation received %q, want a closed connection", got)
+			}
+			world.expectReached(t, "connect "+destination.String(), "lookup other.example.", "lookup other.example.")
 		})
 	}
 }

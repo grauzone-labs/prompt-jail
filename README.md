@@ -115,7 +115,7 @@ Run "prompt-jail --help" for usage.
 
 A sandbox runs two containers. The agent runs in the agent container, and its network traffic goes through the gateway beside it. The gateway container runs `prompt-jail-gateway`. For now, running that program directly is the only way to start it. Startup through the `prompt-jail` CLI is planned.
 
-The gateway decides by host name what an agent may reach. In the default `allowlist` mode, it uses an allow-list such as `api.example.com` and any configured TCP forwards or workstation services.
+The gateway decides by host name what an agent may reach. In the default `allowlist` mode, it uses an allow-list, a file with host names such as `api.example.com`. It also allows configured TCP forwards and workstation services.
 
 | The agent container | What the gateway does |
 | --- | --- |
@@ -195,7 +195,7 @@ Set `--network-mode` at startup.
 | --- | --- |
 | `allowlist` (default) | HTTP and TLS to listed host names, plus configured TCP forwards and workstation services. |
 | `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
-| `full` | HTTP and TLS by host name, plus configured TCP forwards and workstation services. Outbound attempts are audited. To reach a private destination or a well-known IPv6 transition address, add its name with `--allow-list` or configure a TCP forward. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
+| `full` | HTTP and TLS by host name, plus configured TCP forwards and workstation services. Outbound attempts are audited. To reach a private destination or a well-known IPv6 transition address, add its name to the file passed to `--allow-list` or configure a TCP forward. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
 
 For example, stop any earlier gateway using these ports, then start this one in `full` mode and send an HTTPS request from a second terminal. The gateway prints an event such as `{"event":"egress","host":"example.com","at":"2026-12-11T12:00:00.123Z"}` on stderr.
 
@@ -205,7 +205,7 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
 curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.com/
 ```
 
-In `full` mode, the gateway writes a JSON event with the host name and UTC timestamp to stderr when it accepts a name, before resolving or dialing it. Use `--audit-events /path/to/egress.jsonl` in any mode to append events to a regular file instead. If a write fails or would take the file above 16 MiB, the gateway reports the error, closes its listeners and exits with code 1. Move a full file aside before restarting. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
+In `full` mode, the gateway writes a JSON event with the host name and UTC timestamp to stderr when it accepts a name, before resolving or dialing it. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway reports the error, closes its listeners and exits with code 1. Move a full file aside before restarting. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
 #### TCP forward
 
@@ -224,9 +224,9 @@ Startup shows `Listening for TCP forward on 127.0.0.1:18080 -> example.com:80`. 
 
 #### Workstation service
 
-`--workstation-service model=192.0.2.7:11434` gives the agent access to `model.workstation.internal:11434`. Replace `192.0.2.7` with the workstation's address as seen from the gateway. This needs a gateway running on another machine or in a separate network namespace, such as a gateway container. In the direct workstation example, the gateway refuses loopback and its own interface addresses. In a rootless Podman container using pasta's default workstation mapping, use `--workstation-service model=169.254.1.2:11434`. This explicit grant can use the IPv4 link-local mapping because the gateway dials the pinned address and port without resolving a name. [Podman network options](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
+`--workstation-service model=192.0.2.7:11434` gives the agent access to `model.workstation.internal:11434`. Replace `192.0.2.7` with the workstation's address as seen from the gateway. This needs a gateway running on another machine or in a separate network namespace, such as a gateway container. When the gateway runs directly on the workstation, as in the examples above, it refuses loopback and its own interface addresses. In a rootless Podman container using pasta's default workstation mapping, use `--workstation-service model=169.254.1.2:11434`. This explicit grant can use the IPv4 link-local mapping because the gateway dials the pinned address and port without resolving a name. [Podman network options](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
 
-The gateway listens on the service's own port. That port must be free on every `--listen` address and different from the DNS, TLS and HTTP ports. If they clash in a manual setup, move the workstation service or choose a separate port with the gateway's `--dns-port`, `--tls-port` or `--http-port` option. Ask the gateway for `model.workstation.internal`, then use the service's normal client to connect on port 11434. If the connection closes without a response, check that the service is listening on the configured workstation address and that the gateway can reach it. Standard HTTP and TLS forwarding cannot reach configured workstation addresses, and names under `workstation.internal` are reserved for configured services.
+The gateway listens on the service's own port. That port must be free on every `--listen` address and different from the DNS, TLS and HTTP ports, which default to 53, 443 and 80. If they clash in a manual setup, move the workstation service or choose a separate port with the gateway's `--dns-port`, `--tls-port` or `--http-port` option. Ask the gateway for `model.workstation.internal`, then use the service's normal client to connect on port 11434. If the connection closes without a response, check that the service is listening on the configured workstation address and that the gateway can reach it. Standard HTTP and TLS forwarding cannot reach configured workstation addresses, and names under `workstation.internal` are reserved for configured services.
 
 On one machine, run `go test ./internal/gateway -run '^TestWorkstationServiceUsesOnlyItsNamedPort$' -v` to verify the gateway with a local fake workstation service. The test checks the DNS alias, the dedicated byte stream and the refusal to forward to the workstation through the HTTP listener.
 

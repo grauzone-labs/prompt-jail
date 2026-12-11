@@ -19,6 +19,12 @@ Traffic from the agent container has to reach the gateway, and the gateway has t
 - The gateway refuses TLS connections whose first message carries the Encrypted Client Hello (ECH) extension, including the look-alike GREASE ECH some clients send. Its DNS answers contain no ECH configuration.
 - Allow-lists are per host name, not per path. A request to an allowed host on a shared content-delivery network can carry a different inner host; that stays possible.
 - The audit log has host names for general traffic and full addresses only for brokered Git.
-- The three network modes `allowlist`, `none` and `full` all stay behind the gateway. `none` blocks outbound access, including declared hosts, user-added entries, TCP forwards and workstation services. `full` keeps logging and continues to enforce protocol and destination limits.
-- In `full`, DNS for an unlisted name could point to a workstation or another sandbox. Unlisted names can reach public addresses, while private addresses and well-known IPv6 transition ranges require an allow-list entry or a dedicated TCP forward. The backend supplies network isolation for the workstation and other sandboxes.
-- A workstation service is allowed by name and one port. The gateway presents it under a fixed internal name and forwards that port only. An explicit service may use a fixed IPv4 link-local workstation mapping supplied by the backend. Name-based forwarding continues to refuse link-local addresses.
+- The three network modes `allowlist`, `none` and `full` all stay behind the gateway. `none` overrides declared hosts; `full` allows every host name but keeps logging, the protocol limit and the isolation from the workstation and other sandboxes.
+- A workstation service is allowed by name and one port; the gateway presents it under a fixed internal name and forwards that port only.
+
+## Gateway implementation clarification for issue #10
+
+- `none` blocks outbound access through declared hosts, user-added entries, TCP forwards and workstation services.
+- In `full`, DNS for an unlisted name could point to a workstation or another sandbox. The gateway limits unlisted names to public addresses and requires an allow-list entry or TCP forward for private destinations and known IPv6 transition ranges. This destination filter and the network isolation the backend supplies together protect the workstation and other sandboxes.
+- A workstation service may use a fixed IPv4 link-local address supplied by the backend. Name-based forwarding continues to refuse link-local addresses.
+- A workstation service uses its service port on the gateway, distinct from DNS, TLS and HTTP. When the gateway uses standard ports, it reserves 53 for DNS, 443 for TLS and 80 for HTTP.

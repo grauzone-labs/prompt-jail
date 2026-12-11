@@ -92,9 +92,14 @@ func TestNetworkModeFullForwardsNamesAndAuditsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	expectEgressEvents(t, content, name, name)
+}
+
+func expectEgressEvents(t *testing.T, content []byte, hosts ...string) {
+	t.Helper()
 	decoder := json.NewDecoder(bytes.NewReader(content))
 	decoder.DisallowUnknownFields()
-	for range 2 {
+	for _, name := range hosts {
 		var event struct {
 			Event string
 			Host  string

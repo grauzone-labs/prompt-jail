@@ -26,6 +26,7 @@ func isWorkstationName(host string) bool {
 // a known embedded IPv4 destination. Backend-defined translation is
 // isolated by the surrounding network.
 func (g *Gateway) isWorkstationAddress(address netip.Addr) bool {
+	address = address.Unmap().WithZone("")
 	if _, configured := g.workstationAddresses[address]; configured {
 		return true
 	}

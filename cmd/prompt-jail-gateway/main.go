@@ -66,15 +66,16 @@ Network modes:
              services.
   full       Allow HTTP and TLS to public destinations by host name and
              audit outbound attempts. To reach a private destination, add
-             its name with --allow-list or use --forward. The TLS listener
-             still refuses ECH and GREASE ECH. Chrome and Chromium need
+             its name to the --allow-list file or use --forward. TLS still
+             refuses ECH and GREASE ECH. Chrome and Chromium need
              ECH disabled in their policy.
 
 Use --forward once per gateway-port=host:port entry. Connect from the agent
 container to host:gateway-port. Use --workstation-service once per
 name=address:port grant. Connect to name.workstation.internal on that same
-port. Both dedicated listeners pass bytes to a fixed target, without
-reading a client's TLS handshake.
+port. The port must differ from the gateway's DNS, TLS and HTTP ports
+(53, 443 and 80 by default). Both dedicated listeners pass bytes to a fixed
+target without reading a client's TLS handshake.
 
 At startup the gateway prints the active mode or allow-list size and where
 it listens. With --audit-events, it appends timestamped host-name records to
@@ -215,7 +216,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	case len(o.listen) == 0:
 		return usage("option --listen is missing: give the address on which the gateway listens, such as 127.0.0.1 on your workstation")
 	case flags.Changed("allow-list") && o.allowList == "":
-		return usage("option --allow-list has an empty value: give the path of the file, or leave the option out to allow nothing")
+		return usage("option --allow-list has an empty value: give the path of the file, or leave the option out to grant no host names")
 	case o.mode == "":
 		return usage("option --network-mode has an empty value: use allowlist, none or full")
 	case flags.Changed("audit-events") && o.auditEvents == "":
@@ -368,7 +369,7 @@ func startProblem(err error) string {
 }
 
 // readAllowList reads the allow-list in the file at path. Without a path
-// there is no list, and the gateway allows nothing.
+// the list grants no host names.
 func readAllowList(path string) (*gateway.AllowList, error) {
 	if path == "" {
 		return nil, nil

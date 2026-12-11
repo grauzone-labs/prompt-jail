@@ -34,7 +34,7 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 	g.dedicatedNames = make(map[string]struct{})
 	g.workstationAddresses = make(map[netip.Addr]struct{})
 	used := map[uint16]string{
-		cfg.Ports.DNS: "DNS", cfg.Ports.TLS: "TLS", cfg.Ports.HTTP: "HTTP",
+		cfg.Ports.DNS: string(ServiceDNS), cfg.Ports.TLS: string(ServiceTLS), cfg.Ports.HTTP: string(ServiceHTTP),
 	}
 	add := func(entry dedicatedPort) error {
 		if service, exists := used[entry.listenPort]; exists {
@@ -48,16 +48,16 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 	for _, entry := range cfg.TCPForwards {
 		host, err := hostName(entry.Host)
 		if err != nil {
-			return fmt.Errorf("TCP forwarding host %q %w", entry.Host, err)
+			return fmt.Errorf("TCP forward host %q %w", entry.Host, err)
 		}
 		if isWorkstationName(host) {
-			return fmt.Errorf("TCP forwarding host %q is reserved for workstation services", host)
+			return fmt.Errorf("TCP forward host %q is reserved for workstation services", host)
 		}
 		if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 			return fmt.Errorf("TCP forward for %q points to loopback. Use a host name outside the gateway", host)
 		}
 		if entry.ListenPort == 0 || entry.Port == 0 {
-			return fmt.Errorf("TCP forwarding for %q needs a nonzero gateway port and destination port", host)
+			return fmt.Errorf("TCP forward for %q needs a nonzero gateway port and destination port", host)
 		}
 		if err := add(dedicatedPort{
 			host: host, listenPort: entry.ListenPort, service: ServiceTCPForward,
