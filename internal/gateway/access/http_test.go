@@ -47,7 +47,7 @@ func TestAccessTokenLengthBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		length int
 		accept bool
-	}{{31, false}, {32, true}, {256, true}, {257, false}} {
+	}{{0, false}, {31, false}, {32, true}, {256, true}, {257, false}} {
 		t.Run(fmt.Sprint(tc.length), func(t *testing.T) {
 			config := testConfig()
 			config.Token = strings.Repeat("a", tc.length)
@@ -57,6 +57,9 @@ func TestAccessTokenLengthBoundaries(t *testing.T) {
 			}
 			if (err == nil) != tc.accept {
 				t.Fatalf("Start accepted a token of %d characters = %v, want %v", tc.length, err == nil, tc.accept)
+			}
+			if tc.length == 0 && !strings.Contains(err.Error(), "token field is required") {
+				t.Errorf("empty token error = %v, want the missing field diagnostic", err)
 			}
 		})
 	}

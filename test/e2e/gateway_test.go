@@ -69,7 +69,8 @@ type runningGateway struct {
 	// listens on for it.
 	endpoints map[string]string
 	// rest reads what the program prints after that.
-	rest *bufio.Reader
+	rest       *bufio.Reader
+	stderrPath string
 }
 
 // startGateway starts prompt-jail-gateway on the loopback address, on ports
@@ -97,8 +98,12 @@ func startGatewayWithOptions(t *testing.T, allowed []string, listenCount int, ex
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stderr strings.Builder
-	process.Stderr = &stderr
+	stderr, err := os.Create(filepath.Join(t.TempDir(), "gateway.stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stderr.Close() })
+	process.Stderr = stderr
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +112,10 @@ func startGatewayWithOptions(t *testing.T, allowed []string, listenCount int, ex
 		process.Wait()
 	})
 
-	g := &runningGateway{process: process, endpoints: make(map[string]string), rest: bufio.NewReader(stdout)}
+	g := &runningGateway{
+		process: process, endpoints: make(map[string]string),
+		rest: bufio.NewReader(stdout), stderrPath: stderr.Name(),
+	}
 	started := make(chan error, 1)
 	go func() {
 		line, err := g.rest.ReadString('\n')
@@ -127,12 +135,22 @@ func startGatewayWithOptions(t *testing.T, allowed []string, listenCount int, ex
 	select {
 	case err := <-started:
 		if err != nil {
-			t.Fatalf("the gateway did not start: %v\nstderr: %s", err, stderr.String())
+			t.Fatalf("the gateway did not start: %v\nstderr: %s", err, g.diagnostics(t))
 		}
 	case <-time.After(patience):
-		t.Fatalf("the gateway did not say where it listens\nstderr: %s", stderr.String())
+		t.Fatalf("the gateway did not say where it listens\nstderr: %s", g.diagnostics(t))
 	}
 	return g
+}
+
+// diagnostics reads a snapshot of stderr while the gateway runs.
+func (g *runningGateway) diagnostics(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(g.stderrPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 // resolver returns a resolver that asks the gateway, as the resolver of a

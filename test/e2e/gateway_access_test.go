@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -151,12 +152,29 @@ func TestGatewayAccessRoutesChangeWhileRunning(t *testing.T) {
 	if status, body := requestGatewayAccess(t, client, g, "first.sandbox.localhost", testAccessToken); status != http.StatusOK || body != "first service" {
 		t.Fatalf("initial route = (%d, %q), want (200, first service)", status, body)
 	}
-	config.Routes = map[string]uint16{"Second.Sandbox.Localhost": second.Port()}
-	writeGatewayAccess(t, path, config)
+	if err := os.WriteFile(path, []byte(`{"listen":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := g.process.Process.Signal(syscall.SIGHUP); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(patience)
+	for {
+		stderr := g.diagnostics(t)
+		if strings.Contains(stderr, "cannot reload inbound access: the access configuration ends before the JSON object is complete\n") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the gateway did not report the rejected access reload; stderr: %s", stderr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if status, body := requestGatewayAccess(t, client, g, "first.sandbox.localhost", testAccessToken); status != http.StatusOK || body != "first service" {
+		t.Fatalf("previous route after rejected reload = (%d, %q), want (200, first service)", status, body)
+	}
+	config.Routes = map[string]uint16{"Second.Sandbox.Localhost": second.Port()}
+	reloadGatewayAccess(t, g, path, config)
+	deadline = time.Now().Add(patience)
 	for {
 		status, body := requestGatewayAccess(t, client, g, "second.sandbox.localhost.:7000", testAccessToken)
 		if status == http.StatusOK && body == "second service" {
