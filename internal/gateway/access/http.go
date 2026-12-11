@@ -152,6 +152,8 @@ func sameBrowserOrigin(r *http.Request) bool {
 	}
 	for _, value := range r.Header.Values("Origin") {
 		origin, err := url.Parse(value)
+		// This listener serves plain HTTP. A TLS listener must validate
+		// the origin against its own public scheme and address (#13).
 		if err != nil || origin.Scheme != "http" || origin.User != nil ||
 			!strings.EqualFold(origin.Host, r.Host) || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
 			return false

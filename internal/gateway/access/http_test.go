@@ -22,9 +22,11 @@ const requestHostName = "editor.sandbox.localhost"
 
 func testConfig() Config {
 	return Config{
-		Listen:         netip.MustParseAddrPort("127.0.0.2:0"),
-		AgentContainer: netip.MustParseAddr("127.0.0.3"),
-		Token:          testToken,
+		EndpointConfig: EndpointConfig{
+			Listen:         netip.MustParseAddrPort("127.0.0.2:0"),
+			AgentContainer: netip.MustParseAddr("127.0.0.3"),
+		},
+		AccessPolicy: AccessPolicy{Token: testToken},
 	}
 }
 
@@ -252,6 +254,11 @@ func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 	rejected.Routes = map[string]uint16{"localhost.": 8080}
 	if err := server.Update(rejected); err == nil {
 		t.Fatal("gateway accepted a local single-label route")
+	}
+	rejected.Routes = nil
+	rejected.Listen = netip.MustParseAddrPort("127.0.0.4:0")
+	if err := server.Update(rejected); err == nil {
+		t.Fatal("gateway accepted changes to the fixed listener address")
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	defer client.CloseIdleConnections()
