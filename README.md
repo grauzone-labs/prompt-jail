@@ -101,7 +101,7 @@ The gateway decides by host name what an agent may reach. It holds an allow-list
 | Asks for the address of a host name (a DNS query) | For a name on the allow-list, it answers with its own address, so that the connection comes to the gateway. For every other name, it answers that the name does not exist. It asks no other server for either, so the gateway passes no query on to the outside. |
 | Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name that the connection states at its beginning, before the encryption starts. If the allow-list holds that host, it connects to port 443 of the host and passes every byte on unchanged. Otherwise it refuses the connection. |
 | Sends a plain HTTP request | It reads the host name in the request's `Host` header. If the allow-list holds that host, it connects to port 80 of the host and passes every byte on unchanged. Otherwise it answers with an error that says why. |
-| Sends a Git request to the credential broker | If configured, the broker checks the connected host and organisation and authenticates a Git request over HTTPS. |
+| Sends a Git request to the credential broker | For a connected host and organisation, the gateway sends a separate HTTPS request with the brokered secret. It refuses and logs requests outside that scope. |
 | Sends traffic outside these services | The gateway refuses it. |
 
 The gateway passes the agent container's TLS connections through unchanged, so their contents stay unreadable to it. Git uses a separate endpoint to reach connected providers. [Configure and use the credential broker.](docs/credential-broker.md)
@@ -195,9 +195,11 @@ The tests in and below `internal/backend` need none of the real backends. They r
 
 The tests in `internal/gateway` send DNS queries, TLS handshakes and HTTP requests to a gateway listening on loopback with ports chosen by the system. The DNS and forwarding tests use local fakes to record lookups and connection attempts. A loopback DNS server also exercises the gateway's default resolver.
 
+The credential broker tests run Git clone, fetch and push against local HTTPS fixtures with generated tokens. The gateway program tests check refusal events and token status after a restart.
+
 The tests in `internal/helper` start the helper as a process of its own, with small test programs as its services, and a few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
 
-Three tests in `internal/gateway` are fuzz tests of the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, let Go search for new inputs that break it, until you stop it with Ctrl+C.
+The fuzz tests cover the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. Use `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, to exercise the forwarding and DNS parsers. Use `go test -fuzz FuzzGitDestination ./internal/gateway/credentialbroker` to exercise Git request parsing.
 
 Go reuses the result of an earlier run when nothing has changed, and marks it `(cached)`. The tests in `test/e2e` register every file of the repository with Go, so after a change `go test` runs them again instead of reusing the result. One test checks exactly that by running `go test` itself, which takes about two seconds; `go test -short ./...` skips it.
 

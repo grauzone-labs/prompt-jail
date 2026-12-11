@@ -17,14 +17,15 @@ in the agent container.
 ## Start the gateway
 
 Keep the provider file, management socket and audit file in gateway-owned paths
-outside the agent container. The management socket's parent directory must be
-owned by the gateway user and private, with mode `0700`. Use a directory
-dedicated to that gateway process. Put the audit file on the gateway's audit
-volume so events survive replacement of the gateway container.
+outside the agent container. Use an absolute socket path in a directory
+dedicated to that gateway process. Create the directory with mode `0700` and
+give the gateway user ownership. Put the audit file, a regular file with mode
+`0600`, on the gateway's audit volume so events survive replacement of the
+gateway container.
 Collection and storage of runtime audit events are tracked in
 [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
-Save the provider configuration as a JSON array, for example:
+The provider configuration is a JSON array with one entry per connection.
 
 ```json
 [
@@ -36,10 +37,14 @@ Save the provider configuration as a JSON array, for example:
 
 The `id` identifies the provider in management commands. Use 1 to 63
 lower-case ASCII letters, digits and hyphens. Start and end with a letter
-or digit. Supply the organisation for each connected
-provider. A host can have multiple connections, each scoped to one
-organisation. Azure DevOps also accepts the legacy
-`<organisation>.visualstudio.com` host when configured explicitly.
+or digit. Supply the organisation for each connected provider. A host can
+have multiple connections, each scoped to one organisation.
+
+| Kind | Host |
+| --- | --- |
+| `github` | `github.com` |
+| `github-enterprise` | Your GitHub Enterprise Server host |
+| `azure-devops` | `dev.azure.com` or the explicitly configured legacy `<organisation>.visualstudio.com` host |
 
 ```sh
 prompt-jail-gateway --listen 10.89.0.2 \
@@ -52,7 +57,8 @@ The Git endpoint listens for HTTP on port 9418 by default. Set `--git-port`
 to choose a different HTTP port. From the agent container, use
 `http://<gateway>:9418/git/<provider-host>/<repository-path>` as the Git remote.
 Keep the provider's host and repository path, including any escaped spaces, and
-omit the provider URL's user information. For example:
+omit the provider URL's user information. These remotes use the gateway from
+the preceding command.
 
 ```text
 http://10.89.0.2:9418/git/github.com/example-team/project.git
@@ -63,10 +69,11 @@ http://10.89.0.2:9418/git/example-team.visualstudio.com/Project%20Name/_git/Repo
 
 The endpoint serves Git smart HTTP clone, fetch and push. Each Git request
 can run for up to 30 minutes. Use the repository's current clone URL because
-the gateway refuses provider redirects. The broker is
-enabled only when the provider file, management socket and audit file are all
-configured. Automatic remote rewriting and the workstation's Git commands are
-tracked in [issue #28](https://github.com/grauzone-labs/prompt-jail/issues/28).
+the gateway refuses provider redirects. The broker is enabled only when the
+provider file, management socket and audit file are all configured. Set the
+remote URL explicitly when using the gateway binary. Workstation Git commands
+and sandbox creation from a repository are tracked in
+[issue #28](https://github.com/grauzone-labs/prompt-jail/issues/28).
 
 ## Manage tokens in a running gateway
 
@@ -85,7 +92,8 @@ The first `put` hands the token over. A subsequent `put` replaces it, and
 `delete` withdraws it. A request that already acquired the previous token may
 finish with it. Status returns the ID and token presence of every connected
 provider. After a restart, each provider reports `"hasToken":false` until the
-management channel hands a token over again.
+management channel hands a token over again. For example, a connected provider
+awaiting handover is reported as `{"id":"github-work","hasToken":false}`.
 
 The gateway appends one JSON line per request. Each event has a UTC timestamp
 (`at`) and an `event` name. The validated repository URL is `destination`,

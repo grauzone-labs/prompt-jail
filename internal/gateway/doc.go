@@ -99,8 +99,9 @@
 // # Use
 //
 // Start runs a gateway from a Config and returns it; Close stops it.
-// The AllowList controls forwarding and GitHosts controls HTTPS connections
-// for the credential broker. Neither list changes while the gateway runs.
+// The AllowList controls forwarding. GitHosts controls which hosts the
+// credential broker may reach on port 443. The broker owns the HTTPS
+// connections. Both lists are fixed at startup.
 //
 // # Changing this package
 //
