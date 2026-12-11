@@ -1,6 +1,15 @@
 // Package access serves inbound traffic from the workstation to the agent
 // container. Its connections use an address configured by the backend and
 // are separate from the gateway's DNS-steered egress.
+//
+// One listener serves token-gated requests to configured host names and
+// carries user-facing SSH through authenticated CONNECT requests. CONNECT
+// relays the SSH bytes without interpreting them. Disabling user-facing
+// SSH, changing a route or rotating the token revokes affected connections.
+//
+// The listener serves up to 512 connections across both protocols. It
+// allows 10 seconds to send a request header and 10 seconds to dial an
+// upstream. Request and response headers have a nominal 64 KiB limit.
 package access
 
 import (

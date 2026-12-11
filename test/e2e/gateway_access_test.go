@@ -231,6 +231,7 @@ func TestGatewayRevokesAnUpgradedToolConnection(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("access config reload uses SIGHUP")
 	}
+	upstreamClosed := make(chan struct{}, 2)
 	upstream := serveAgentContainerHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		conn, stream, err := http.NewResponseController(w).Hijack()
 		if err != nil {
@@ -247,6 +248,7 @@ func TestGatewayRevokesAnUpgradedToolConnection(t *testing.T) {
 			return
 		}
 		io.Copy(conn, stream)
+		upstreamClosed <- struct{}{}
 	}))
 	path := filepath.Join(t.TempDir(), "access.json")
 	config := gatewayAccessFile{
@@ -276,11 +278,21 @@ func TestGatewayRevokesAnUpgradedToolConnection(t *testing.T) {
 	if _, err := client.Read(make([]byte, 1)); err != io.EOF {
 		t.Fatalf("upgraded route remained open after token rotation: %v", err)
 	}
+	select {
+	case <-upstreamClosed:
+	case <-time.After(patience):
+		t.Fatal("the agent container connection remained open after token rotation")
+	}
 	client = connect(config.Token)
 	config.Routes = nil
 	reloadGatewayAccess(t, g, path, config)
 	if _, err := client.Read(make([]byte, 1)); err != io.EOF {
 		t.Fatalf("upgraded route remained open after route removal: %v", err)
+	}
+	select {
+	case <-upstreamClosed:
+	case <-time.After(patience):
+		t.Fatal("the agent container connection remained open after route removal")
 	}
 }
 

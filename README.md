@@ -199,7 +199,7 @@ Set `--network-mode` at startup.
 | --- | --- |
 | `allowlist` (default) | HTTP and TLS to listed host names, plus configured TCP forwards and workstation services. |
 | `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
-| `full` | HTTP and TLS to public addresses by host name. Allow-list entries can also grant access to non-public addresses. Configured TCP forwards and workstation services are available. Permitted outbound attempts are audited. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
+| `full` | HTTP and TLS to public addresses by host name. Allow-list entries can also grant access to non-public addresses. Configured TCP forwards and workstation services are available. Permitted outbound attempts are audited. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#egress-limits). |
 
 In `full`, DNS answers valid host names with the gateway's address, except for loopback names and the reserved aliases listed above. Names under `workstation.internal` resolve only for configured workstation services. When an agent connects by name, the gateway looks up the destination and checks the address before dialing. Unlisted names need a public destination. The gateway filters out private and special-use ranges, known IPv6 transition ranges and Azure's WireServer platform address. It limits public IPv6 destinations to the global unicast range `2000::/3`. Add a name to the file passed to `--allow-list` to grant HTTP or TLS access to a destination outside the automatic public-address filter. Connect to configured TCP forwards on their dedicated ports. [IANA IPv6 address space](https://www.iana.org/assignments/ipv6-address-space) · [Azure WireServer](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16)
 
@@ -258,9 +258,21 @@ On one machine, run `go test ./internal/gateway -run '^TestWorkstationServiceUse
 
 TCP forwards and workstation services send bytes to a destination fixed at startup. All dedicated ports share one connection limit, so a busy TCP forward can make a connection to a workstation service wait. These listeners pass TLS bytes through unchanged, so ECH does not affect the choice of destination.
 
+### Egress limits
+
+- **It sees the host name a connection begins with, and nothing after it.** A later request on the same connection, or the encrypted request inside a TLS connection, can ask the reached host for the content of another host. On a host that serves many names, such as a content-delivery network, that stays possible. Allow only hosts you trust.
+- **The gateway refuses Encrypted Client Hello (ECH).** ECH can hide the host name the client wants. If the first TLS message carries the `encrypted_client_hello` extension, the gateway closes the connection even if the visible name is allowed. Some browsers send a look-alike called GREASE ECH even when they have no encrypted name to send. The gateway cannot reliably tell the two apart and closes both. Its DNS answers carry no ECH configuration.
+
+  An ECH refusal closes TLS without an alert. If HTTPS fails in the browser while plain HTTP or another TLS client works for the same host, check the browser's ECH setting.
+
+  For Google Chrome on Linux, including the full browser running headless, put `{"EncryptedClientHelloEnabled": false}` in a JSON file in `/etc/opt/chrome/policies/managed/` inside the agent container and restart Chrome. For Chromium use `/etc/chromium/policies/managed/`, and for Chrome for Testing use `/etc/opt/chrome_for_testing/policies/managed/`. If your browser cannot use the policy, use a client that sends neither ECH nor GREASE ECH. [Chrome policy](https://chromeenterprise.google/policies/encrypted-client-hello-enabled/) · [Linux policy directories](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/enterprise/policies.md#policy-sources)
+- **The host's DNS server chooses its addresses.** Whoever controls DNS for an allow-list entry or TCP forward destination can point the name at a private machine on your network. When dialing by host name, the gateway skips its own addresses, loopback, link-local, multicast and unspecified addresses. It checks its current interface addresses before dialing and again before forwarding. If it cannot read them, it refuses to forward. In `full` mode an unlisted name must lead to a permitted public address. If a network supplies only known IPv6 translation addresses for IPv4 destinations, those destinations need explicit grants even in `full`. Isolating the workstation and other sandboxes, including when a network uses its own translation prefixes, requires the network that the backend will build. That integration is tracked in [issue #20](https://github.com/grauzone-labs/prompt-jail/issues/20) and [issue #27](https://github.com/grauzone-labs/prompt-jail/issues/27).
+- **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
+- **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation for client queries relies on the surrounding network stopping that traffic. In `full`, host names from permitted connection attempts can still reach the gateway's upstream resolver. [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md)
+
 ### Inbound access
 
-Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces. The configuration is a JSON object in a regular file readable and writable only by its owner. Keep it on a gateway-only memory mount in a sandbox. Use one concrete gateway address on the workstation-facing network and the agent container's address on the internal network. The backend must keep the inbound listener unreachable from the agent container and publish it on the workstation's loopback address.
+Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces. The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. Use a concrete gateway address that the workstation can reach and the agent container's address on the internal network. The backend must keep the inbound listener unreachable from the agent container and publish it on the workstation's loopback address.
 
 ```json
 {
@@ -273,25 +285,13 @@ Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web inte
 }
 ```
 
-Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes its `Authorization` header before forwarding and marks responses `Cache-Control: no-store`. Each tool's service must listen on the agent container's internal address.
+Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes its `Authorization` header before forwarding and replaces the tool’s cache policy with `Cache-Control: no-store`. Route names match exactly, ignoring case and a trailing dot. An authenticated request to an unknown host gets a 404 response. Each tool's service must listen on the agent container's internal address.
 
 User-facing SSH uses the same published port. An SSH `ProxyCommand` can open a tunnel by sending an HTTP/1.1 `CONNECT prompt-jail-ssh:22` request with the same Basic credentials. The gateway returns `200 Connection Established` only when `user_facing_ssh` is enabled and it can reach `user_facing_ssh_port` on the agent container. Configure that port for the user-facing SSH server, which authenticates the SSH user. The helper's management endpoint uses its own port. Omit `user_facing_ssh_port` if the sandbox will never enable user-facing SSH.
 
 To add or remove a route, rotate the token, or switch user-facing SSH on or off, atomically replace the file and send the gateway `SIGHUP`. Rejected updates leave the last access policy in effect and print a diagnostic. The listener and upstream addresses and the user-facing SSH port are fixed when the listener opens. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests. Disabling user-facing SSH closes its tunnels.
 
 If the file is absent or invalid when the gateway starts, DNS and egress still start. Supply a valid file and send `SIGHUP` to open inbound access. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
-
-### What the gateway cannot do
-
-- **It sees the host name a connection begins with, and nothing after it.** A later request on the same connection, or the encrypted request inside a TLS connection, can ask the reached host for the content of another host. On a host that serves many names, such as a content-delivery network, that stays possible. Allow only hosts you trust.
-- **The gateway refuses Encrypted Client Hello (ECH).** ECH can hide the host name the client wants. If the first TLS message carries the `encrypted_client_hello` extension, the gateway closes the connection even if the visible name is allowed. Some browsers send a look-alike called GREASE ECH even when they have no encrypted name to send. The gateway cannot reliably tell the two apart and closes both. Its DNS answers carry no ECH configuration.
-
-  An ECH refusal closes TLS without an alert. If HTTPS fails in the browser while plain HTTP or another TLS client works for the same host, check the browser's ECH setting.
-
-  For Google Chrome on Linux, including the full browser running headless, put `{"EncryptedClientHelloEnabled": false}` in a JSON file in `/etc/opt/chrome/policies/managed/` inside the agent container and restart Chrome. For Chromium use `/etc/chromium/policies/managed/`, and for Chrome for Testing use `/etc/opt/chrome_for_testing/policies/managed/`. If your browser cannot use the policy, use a client that sends neither ECH nor GREASE ECH. [Chrome policy](https://chromeenterprise.google/policies/encrypted-client-hello-enabled/) · [Linux policy directories](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/enterprise/policies.md#policy-sources)
-- **The host's DNS server chooses its addresses.** Whoever controls DNS for an allow-list entry or TCP forward destination can point the name at a private machine on your network. When dialing by host name, the gateway skips its own addresses, loopback, link-local, multicast and unspecified addresses. It checks its current interface addresses before dialing and again before forwarding. If it cannot read them, it refuses to forward. In `full` mode an unlisted name must lead to a permitted public address. If a network supplies only known IPv6 translation addresses for IPv4 destinations, those destinations need explicit grants even in `full`. Isolating the workstation and other sandboxes, including when a network uses its own translation prefixes, requires the network that the backend will build. That integration is tracked in [issue #20](https://github.com/grauzone-labs/prompt-jail/issues/20) and [issue #27](https://github.com/grauzone-labs/prompt-jail/issues/27).
-- **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
-- **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation for client queries relies on the surrounding network stopping that traffic. In `full`, host names from permitted connection attempts can still reach the gateway's upstream resolver. [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md)
 
 ## Test
 
@@ -302,7 +302,7 @@ go test ./...
 
 The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go and loopback networking on machines without a container runtime or an internet connection.
 
-The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, and connection refusals.
+The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, and connection refusals. They also cover inbound authentication, live route updates and the user-facing SSH tunnel.
 
 The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands. They exercise `doctor` and `setup` with example prerequisite checks, including checks that use temporary folders. Some preview tests construct definitions that the parser would reject and check that the preview escapes their values.
 
@@ -325,7 +325,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | Path | Content |
 | --- | --- |
 | `cmd/prompt-jail` | The program of the command-line interface; it only starts it. Its alias `pjail` is a link to it, not a program of its own. |
-| `cmd/prompt-jail-gateway` | The gateway program: its command line, and nothing else. |
+| `cmd/prompt-jail-gateway` | The gateway program’s command line, startup and access policy reload. |
 | `cmd/prompt-jail-helper` | The helper program, built for Linux `amd64` and `arm64`. It only starts the helper. |
 | `internal/backend` | The backend interface: what prompt-jail asks of a technology that runs sandboxes, and the capabilities a backend declares. Its package comment in `backend.go` describes the interface and lists the steps to add an adapter, the code that drives one backend. |
 | `internal/backend/backendtest` | The contract suite: the rules of the backend interface as tests that every adapter must pass. |
@@ -334,6 +334,8 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `internal/commandline` | Exit codes and command-line diagnostics shared by `prompt-jail` and `prompt-jail-gateway`. |
 | `internal/definition` | Definitions: reads one from YAML, checks it against the schema and derives the hosts it needs. |
 | `internal/gateway` | Gateway DNS, network modes, HTTP and TLS forwarding, dedicated TCP ports and outbound audit events. See its package comment in `doc.go`. |
+| `internal/gateway/access` | Inbound access: the token-gated HTTP reverse proxy and opt-in user-facing SSH tunnel. |
+| `internal/gateway/relay` | Stream copying shared by egress and user-facing SSH. |
 | `internal/helper` | The helper: it supervises services, acts as the first process of the agent container and serves the management endpoint. |
 | `internal/terminal` | Escaping for text shown in a terminal. |
 | `internal/version` | The version of the running build. |
