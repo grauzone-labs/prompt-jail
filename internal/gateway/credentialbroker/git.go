@@ -23,7 +23,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	}
 	dest, valid := parseDestination(r)
 	if !valid {
-		if b.record(w, auditEvent{Event: "git-refused-invalid", Host: dest.host}) {
+		if b.recordAuditOrRefuse(w, auditEvent{Event: "git-refused-invalid", Host: dest.host}) {
 			http.Error(w, "the credential broker expects a Git smart HTTP request", http.StatusBadRequest)
 		}
 		return
@@ -33,7 +33,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	provider, ok := b.providers.forDestination(dest.scope)
 	if !ok {
 		event.Event = "git-refused-destination"
-		if b.record(w, event) {
+		if b.recordAuditOrRefuse(w, event) {
 			http.Error(w, "the Git host or organisation is not connected", http.StatusForbidden)
 		}
 		return
@@ -45,14 +45,14 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	b.mu.RUnlock()
 	if token == "" {
 		event.Event = "git-refused-missing-token"
-		if b.record(w, event) {
+		if b.recordAuditOrRefuse(w, event) {
 			http.Error(w, "the gateway holds no token for this Git provider", http.StatusServiceUnavailable)
 		}
 		return
 	}
 
 	event.Event = auditCredentialUse
-	if !b.record(w, event) {
+	if !b.recordAuditOrRefuse(w, event) {
 		return
 	}
 	b.forwardGit(w, r, address, dest, token)

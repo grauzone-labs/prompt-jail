@@ -39,15 +39,9 @@ func brokerOptions(t *testing.T) (options []string, audit, socket string) {
 
 func TestCredentialBrokerRefusesRequestsWhenAuditFileIsFull(t *testing.T) {
 	options, audit, socket := brokerOptions(t)
-	file, err := os.OpenFile(audit, os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := file.Truncate(credentialbroker.AuditFileLimit); err != nil {
-		file.Close()
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
+	const line = "{\"event\":\"git-credential-use\"}\n"
+	history := strings.Repeat(line, credentialbroker.AuditCredentialUseLimit/len(line))
+	if err := os.WriteFile(audit, []byte(history), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -76,7 +70,7 @@ func TestCredentialBrokerRefusesRequestsWhenAuditFileIsFull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Size() != credentialbroker.AuditFileLimit {
+	if info.Size() != int64(len(history)) {
 		t.Errorf("full audit file changed size to %d bytes", info.Size())
 	}
 }

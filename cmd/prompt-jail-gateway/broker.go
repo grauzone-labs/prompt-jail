@@ -72,9 +72,12 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		_, err := fmt.Fprint(stdout, brokerUsage)
 		return commandline.ExitOK, err
 	}
+	if len(args) < 2 {
+		return brokerUsageError(stderr)
+	}
+	client := credentialbroker.NewManagementClient(args[1])
 	switch {
 	case len(args) == 2 && args[0] == "status":
-		client := credentialbroker.NewManagementClient(args[1])
 		status, err := client.Status(context.Background())
 		if err != nil {
 			return commandline.ExitFailure, err
@@ -83,21 +86,26 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			return commandline.ExitFailure, errors.New("cannot write credential broker status")
 		}
 	case len(args) == 3 && args[0] == "put":
-		client := credentialbroker.NewManagementClient(args[1])
 		if err := putBrokerToken(client, args[2], stdin); err != nil {
 			return commandline.ExitFailure, err
 		}
 	case len(args) == 3 && args[0] == "delete":
-		client := credentialbroker.NewManagementClient(args[1])
 		if err := client.Delete(context.Background(), args[2]); err != nil {
 			return commandline.ExitFailure, err
 		}
 	default:
-		fmt.Fprintln(stderr, "prompt-jail-gateway: give a broker command and its required arguments")
-		_, err := fmt.Fprint(stderr, brokerUsage)
-		return commandline.ExitUsage, err
+		return brokerUsageError(stderr)
 	}
 	return commandline.ExitOK, nil
+}
+
+func brokerUsageError(stderr io.Writer) (int, error) {
+	_, err := fmt.Fprintln(stderr, "prompt-jail-gateway: give a broker command and its required arguments")
+	if err != nil {
+		return commandline.ExitFailure, err
+	}
+	_, err = fmt.Fprint(stderr, brokerUsage)
+	return commandline.ExitUsage, err
 }
 
 func putBrokerToken(client *credentialbroker.ManagementClient, id string, stdin io.Reader) error {

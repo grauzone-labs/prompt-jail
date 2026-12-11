@@ -3,46 +3,63 @@ package credentialbroker
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestAuditFilePreservesRecordsAtItsLimit(t *testing.T) {
+func TestAuditFilePreservesRecordsAtItsLimitAfterReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	const line = "{\"event\":\"git-credential-use\"}\n"
+	history := strings.Repeat(line, AuditCredentialUseLimit/len(line))
+	if err := os.WriteFile(path, []byte(history), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	audit, err := OpenAudit(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Truncate(AuditFileLimit - 1); err != nil {
-		file.Close()
+	if err := audit.record(auditEvent{Event: auditCredentialUse}); err == nil {
+		t.Error("recorded credential use after its allowance was exhausted")
+	}
+	if err := audit.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Close(); err != nil {
+	saved, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if string(saved) != history {
+		t.Error("audit history changed after the limit was reached")
+	}
+}
 
-	for _, wantWrite := range []bool{true, false} {
-		audit, err := OpenAudit(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writeErr := audit.appendLine([]byte("\n"), info.Size())
-		if err := audit.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if (writeErr == nil) != wantWrite {
-			t.Errorf("write with space available %v returned %v", wantWrite, writeErr)
-		}
+func TestAuditFileKeepsSuppressionAfterAnInterruptedAppend(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	const marker = "{\"event\":\"git-refusals-suppressed\"}\n"
+	if err := os.WriteFile(path, []byte(marker+"{"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	info, err := os.Stat(path)
+	audit, err := OpenAudit(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Size() != AuditFileLimit {
-		t.Errorf("final file size = %d, want %d", info.Size(), AuditFileLimit)
+	t.Cleanup(func() { audit.Close() })
+	if err := audit.record(auditEvent{Event: "git-refused-invalid"}); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := os.ReadFile(path); err != nil || string(saved) != marker {
+		t.Fatal("restart changed complete events or appended a suppressed refusal")
+	}
+	if err := audit.record(auditEvent{Event: auditCredentialUse}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, ok := strings.CutPrefix(string(saved), marker)
+	if !ok || !strings.Contains(events, `"event":"git-credential-use"`) {
+		t.Error("credential-use audit did not resume after recovery")
 	}
 }
 

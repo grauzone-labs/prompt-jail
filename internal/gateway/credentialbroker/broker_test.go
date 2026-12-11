@@ -202,9 +202,10 @@ func TestBrokerChecksProviderTLSIdentity(t *testing.T) {
 func TestBrokerRefusesToUseATokenWithoutAnAuditEvent(t *testing.T) {
 	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
 	var calls atomic.Int32
+	audit, _ := seedAudit(t, "git-credential-use", credentialbroker.AuditCredentialUseLimit)
 	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		calls.Add(1)
-	}), auditSizedTo(t, credentialbroker.AuditFileLimit))
+	}), audit)
 	b.manage(t, http.MethodPut, provider.ID, fakePAT())
 	path := "/git/github.com/team/project.git/info/refs?service=git-upload-pack"
 	_, got := b.request(t, http.MethodGet, b.gitURL+path, nil)
@@ -215,8 +216,7 @@ func TestBrokerRefusesToUseATokenWithoutAnAuditEvent(t *testing.T) {
 
 func TestBrokerReservesAuditSpaceForCredentialUse(t *testing.T) {
 	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
-	const startSize = credentialbroker.AuditRefusalLimit - 128
-	audit := auditSizedTo(t, startSize)
+	audit, startSize := seedAudit(t, "git-refused-invalid", credentialbroker.AuditRefusalLimit-128)
 	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
 	}), audit)
@@ -242,6 +242,34 @@ func TestBrokerReservesAuditSpaceForCredentialUse(t *testing.T) {
 		strings.Contains(added, `"event":"git-refused-destination"`) ||
 		!strings.Contains(added, `"event":"git-credential-use"`) {
 		t.Errorf("unexpected audit events after the refusal ceiling: %q", added)
+	}
+}
+
+func TestBrokerAuditsRefusalsAfterCredentialUseHistory(t *testing.T) {
+	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	const row = "{\"event\":\"git-credential-use\"}\n"
+	history := strings.Repeat(row, credentialbroker.AuditRefusalLimit/len(row)+1)
+	if err := os.WriteFile(path, []byte(history), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("unconnected organisation reached the provider")
+	}), path)
+	_, status := b.request(t, http.MethodGet,
+		b.gitURL+"/git/github.com/other/project.git/info/refs?service=git-upload-pack", nil)
+	if status != http.StatusForbidden {
+		t.Errorf("refusal returned %d, want 403", status)
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, ok := strings.CutPrefix(string(file), history)
+	if !ok || !strings.Contains(added, `"event":"git-refused-destination"`) ||
+		!strings.Contains(added, `"destination":"https://github.com/other/project.git"`) {
+		t.Error("credential-use history consumed the refusal's audit allowance")
 	}
 }
 
@@ -321,16 +349,15 @@ type brokerFixture struct {
 	socket *http.Client
 }
 
-func auditSizedTo(t *testing.T, size int64) string {
+func seedAudit(t *testing.T, event string, size int) (string, int) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
+	line := fmt.Sprintf("{\"event\":%q}\n", event)
+	history := strings.Repeat(line, size/len(line))
+	if err := os.WriteFile(path, []byte(history), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(path, size); err != nil {
-		t.Fatal(err)
-	}
-	return path
+	return path, len(history)
 }
 
 func startBroker(t *testing.T, provider credentialbroker.Provider, certificateHost string, upstream http.Handler, auditPath string) brokerFixture {

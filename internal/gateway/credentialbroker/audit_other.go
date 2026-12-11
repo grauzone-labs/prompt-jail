@@ -7,6 +7,6 @@ import (
 )
 
 // OpenAudit opens a private audit file in a Linux gateway container.
-func OpenAudit(string) (*AuditLog, error) {
+func OpenAudit(string) (*AuditFile, error) {
 	return nil, errors.New("the credential broker runs in a Linux gateway container")
 }

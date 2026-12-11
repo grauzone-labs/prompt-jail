@@ -94,7 +94,7 @@ Run "prompt-jail --help" for usage.
 
 A sandbox runs two containers. The agent runs in the agent container, and its network traffic goes through the gateway beside it. The gateway container runs `prompt-jail-gateway`. For now, running that program directly is the only way to start it. Startup through the `prompt-jail` CLI is planned.
 
-The gateway decides by host name what an agent may reach. It holds an allow-list: a list of host names such as `api.example.com`.
+The gateway uses an allow-list of host names such as `api.example.com` for DNS and forwarding.
 
 | The agent container | What the gateway does |
 | --- | --- |
@@ -169,7 +169,7 @@ The gateway reads the allow-list once, when it starts. If a line holds no host n
 
 ### What the gateway cannot do
 
-- **It sees the host name a connection begins with, and nothing after it.** A later request on the same connection, or the encrypted request inside a TLS connection, can ask the reached host for the content of another host. On a host that serves many names, such as a content-delivery network, that stays possible. Allow only hosts you trust.
+- **Forwarding uses the host name a connection begins with.** A later request on the same connection, or the encrypted request inside a TLS connection, can ask the reached host for the content of another host. On a host that serves many names, such as a content-delivery network, that stays possible. Allow only hosts you trust.
 - **The gateway refuses Encrypted Client Hello (ECH).** ECH can hide the host name the client wants. If the first TLS message carries the `encrypted_client_hello` extension, the gateway closes the connection even if the visible name is allowed. Some browsers send a look-alike called GREASE ECH even when they have no encrypted name to send. The gateway cannot reliably tell the two apart and closes both. Its DNS answers carry no ECH configuration.
 
   An ECH refusal closes TLS without an alert. If HTTPS fails in the browser while plain HTTP or another TLS client works for the same host, check the browser's ECH setting.
@@ -178,7 +178,7 @@ The gateway reads the allow-list once, when it starts. If a line holds no host n
 - **It does not choose the address of an allowed host.** The name server of the host does: the DNS server that its owner runs, and that says which address belongs to the name. The gateway refuses a few kinds of address that never belong to a host outside: the addresses of its own machine, loopback addresses such as `127.0.0.1`, with which a machine reaches itself, link-local addresses such as `169.254.1.1`, which reach only neighbours on the same network, and the like. The gateway reads the addresses its machine currently has before each connection attempt and again before forwarding any bytes. It tries other candidates if an address has become local. If it cannot read the addresses, it refuses to forward. It does not refuse private addresses such as `10.0.0.1`, because a host in a company network is one you may want to allow. So whoever controls the name server of an allowed host can point its name at a machine in your network. Keeping your workstation and other sandboxes out of an agent's reach is the task of the network around the gateway, which later versions of prompt-jail build.
 - **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
 - **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation in [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md) relies on the surrounding network stopping that traffic.
-- **It keeps no record yet.** The audit log of refused names is a later part of the project.
+- **DNS and forwarding services do not yet record runtime events.** The credential broker writes its Git events to a separate file. [Credential broker audit file](docs/credential-broker.md#audit-file)
 
 ## Test
 
@@ -187,7 +187,7 @@ go mod download
 go test ./...
 ```
 
-The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go and loopback networking on machines without a container runtime or an internet connection.
+The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go, Git, and loopback networking on machines without a container runtime or an internet connection.
 
 The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` example in sync with the command, and exercise gateway startup, shutdown, DNS answers, connection refusals, and the credential broker. The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands.
 

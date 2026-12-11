@@ -54,8 +54,8 @@ func (p Provider) normalize() (Provider, error) {
 		return Provider{}, errors.New("a Git provider needs a valid organisation")
 	}
 	p.Organisation = strings.ToLower(p.Organisation)
-	if p.Kind == "" || p.Kind != providerKind(host) ||
-		(p.Kind == azureDevOps && host != azureHost && host != p.Organisation+legacyAzureSuffix) {
+	kind, legacyOrg := providerKind(host)
+	if p.Kind == "" || p.Kind != kind || (legacyOrg != "" && legacyOrg != p.Organisation) {
 		return Provider{}, errors.New("the Git provider kind, host and organisation do not match")
 	}
 	return p, nil
@@ -178,22 +178,25 @@ func parseDestination(r *http.Request) (destination, bool) {
 	}, true
 }
 
-func providerKind(host string) string {
+// providerKind also returns the organisation encoded in a legacy Azure host.
+func providerKind(host string) (kind, legacyOrg string) {
 	switch {
 	case host == "github.com":
-		return github
-	case host == azureHost || strings.HasSuffix(host, legacyAzureSuffix):
-		return azureDevOps
+		return github, ""
+	case host == azureHost:
+		return azureDevOps, ""
 	case strings.HasSuffix(host, ".github.com"):
-		return ""
-	default:
-		return githubEnterprise
+		return "", ""
 	}
+	if org, legacy := strings.CutSuffix(host, legacyAzureSuffix); legacy {
+		return azureDevOps, org
+	}
+	return githubEnterprise, ""
 }
 
 func repositoryOrganisation(host string, repository []string) (string, bool) {
-	if providerKind(host) == azureDevOps {
-		return azureOrganisation(host, repository)
+	if kind, legacyOrg := providerKind(host); kind == azureDevOps {
+		return azureOrganisation(legacyOrg, repository)
 	}
 	if len(repository) != 2 || !asciiLabel(repository[0]) || !githubRepositoryName(repository[1]) {
 		return "", false
@@ -201,22 +204,19 @@ func repositoryOrganisation(host string, repository []string) (string, bool) {
 	return strings.ToLower(repository[0]), true
 }
 
-func azureOrganisation(host string, repository []string) (string, bool) {
-	var org string
-	if host == azureHost {
-		if len(repository) < 3 || !asciiLabel(repository[0]) {
+func azureOrganisation(legacyOrg string, repository []string) (string, bool) {
+	org := legacyOrg
+	if org == "" {
+		if len(repository) < 3 {
 			return "", false
 		}
-		org = strings.ToLower(repository[0])
+		org = repository[0]
 		repository = repository[1:]
-	} else {
-		org = strings.TrimSuffix(host, legacyAzureSuffix)
-		if !asciiLabel(org) {
-			return "", false
-		}
-		if len(repository) >= 3 && repository[0] == "DefaultCollection" {
-			repository = repository[1:]
-		}
+	} else if len(repository) >= 3 && repository[0] == "DefaultCollection" {
+		repository = repository[1:]
+	}
+	if !asciiLabel(org) {
+		return "", false
 	}
 	// The project segment is optional. The organisation is the first
 	// segment on dev.azure.com and is in the host on visualstudio.com.
@@ -226,5 +226,5 @@ func azureOrganisation(host string, repository []string) (string, bool) {
 	if len(repository) != 2 || repository[0] != "_git" || !azureRepositorySegment(repository[1]) {
 		return "", false
 	}
-	return org, true
+	return strings.ToLower(org), true
 }

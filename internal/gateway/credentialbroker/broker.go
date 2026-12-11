@@ -80,7 +80,7 @@ type Config struct {
 	Addresses []netip.Addr
 	Port      uint16
 	Socket    string
-	Audit     *AuditLog
+	Audit     *AuditFile
 	Reach     func(context.Context, string) (net.Conn, error)
 	// RootCAs verifies provider certificates. Nil uses the system trust store.
 	RootCAs *x509.CertPool
@@ -106,7 +106,7 @@ type Broker struct {
 	mu     sync.RWMutex
 	tokens map[string]string
 
-	audit *AuditLog
+	audit *AuditFile
 }
 
 type brokerListener struct {

@@ -1,6 +1,7 @@
 package credentialbroker
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"io"
@@ -13,8 +14,11 @@ import (
 // AuditFileLimit is the largest audit file the credential broker will write.
 const AuditFileLimit = 16 << 20
 
-// AuditRefusalLimit is the ceiling for appending refusal events.
+// AuditRefusalLimit is the space reserved for refusals and their marker.
 const AuditRefusalLimit = 4 << 20
+
+// AuditCredentialUseLimit is the space reserved for credential use.
+const AuditCredentialUseLimit = AuditFileLimit - AuditRefusalLimit
 
 const (
 	auditUnavailable   = "the gateway could not write the credential broker audit event"
@@ -31,16 +35,18 @@ type auditEvent struct {
 	Operation   string    `json:"operation,omitempty"`
 }
 
-// AuditLog appends Git events to a gateway-owned file. Close it after
+// AuditFile appends Git events to a gateway-owned file. Close it after
 // stopping the broker.
-type AuditLog struct {
+type AuditFile struct {
 	file *os.File
 
 	mu                 sync.Mutex
+	refusalBytes       int64
+	credentialBytes    int64
 	refusalsSuppressed bool
 }
 
-func (b *Broker) record(w http.ResponseWriter, event auditEvent) bool {
+func (b *Broker) recordAuditOrRefuse(w http.ResponseWriter, event auditEvent) bool {
 	if err := b.audit.record(event); err != nil {
 		http.Error(w, auditUnavailable, http.StatusServiceUnavailable)
 		return false
@@ -48,7 +54,39 @@ func (b *Broker) record(w http.ResponseWriter, event auditEvent) bool {
 	return true
 }
 
-func (a *AuditLog) record(event auditEvent) error {
+// readUsage runs while the opener holds the file lock. It accounts for every
+// complete line and removes an interrupted append at the end of the file.
+func (a *AuditFile) readUsage() error {
+	reader := bufio.NewReader(a.file)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			if len(line) != 0 {
+				return a.file.Truncate(a.refusalBytes + a.credentialBytes)
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var event struct {
+			Event string `json:"event"`
+		}
+		if err := json.Unmarshal(line, &event); err != nil || event.Event == "" {
+			return errors.New("invalid credential broker audit event")
+		}
+		if event.Event == auditCredentialUse {
+			a.credentialBytes += int64(len(line))
+		} else {
+			a.refusalBytes += int64(len(line))
+		}
+		if event.Event == auditSuppressed {
+			a.refusalsSuppressed = true
+		}
+	}
+}
+
+func (a *AuditFile) record(event auditEvent) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	refusal := event.Event != auditCredentialUse
@@ -56,11 +94,6 @@ func (a *AuditLog) record(event auditEvent) error {
 		return nil
 	}
 
-	info, err := a.file.Stat()
-	if err != nil {
-		return err
-	}
-	size := info.Size()
 	event.At = time.Now().UTC()
 	line, err := auditLine(event)
 	if err != nil {
@@ -68,24 +101,22 @@ func (a *AuditLog) record(event auditEvent) error {
 	}
 
 	if refusal {
-		// Leave room for a marker before the refusal ceiling. Refusals
-		// then continue without consuming the space for credential use.
+		// Reserve bytes for the marker within the refusal allowance.
 		const markerReserve = 128
-		if size+int64(len(line)) > AuditRefusalLimit-markerReserve {
+		if a.refusalBytes+int64(len(line)) > AuditRefusalLimit-markerReserve {
 			marker, err := auditLine(auditEvent{At: event.At, Event: auditSuppressed})
 			if err != nil {
 				return err
 			}
-			if size+int64(len(marker)) <= AuditRefusalLimit {
-				if err := a.appendLine(marker, size); err != nil {
-					return err
-				}
+			if err := a.appendLine(marker, &a.refusalBytes, AuditRefusalLimit); err != nil {
+				return err
 			}
 			a.refusalsSuppressed = true
 			return nil
 		}
+		return a.appendLine(line, &a.refusalBytes, AuditRefusalLimit)
 	}
-	return a.appendLine(line, size)
+	return a.appendLine(line, &a.credentialBytes, AuditCredentialUseLimit)
 }
 
 func auditLine(event auditEvent) ([]byte, error) {
@@ -96,13 +127,16 @@ func auditLine(event auditEvent) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-func (a *AuditLog) appendLine(line []byte, size int64) error {
-	if int64(len(line)) > AuditFileLimit-size {
-		return errors.New("the credential broker audit file is full")
+func (a *AuditFile) appendLine(line []byte, used *int64, limit int64) error {
+	size := a.refusalBytes + a.credentialBytes
+	length := int64(len(line))
+	if length > limit-*used || length > AuditFileLimit-size {
+		return errors.New("the credential broker audit allowance is full")
 	}
 	n, err := a.file.Write(line)
-	if n == len(line) {
-		return err
+	if n == len(line) && err == nil {
+		*used += length
+		return nil
 	}
 	if err == nil {
 		err = io.ErrShortWrite
@@ -115,4 +149,4 @@ func (a *AuditLog) appendLine(line []byte, size int64) error {
 }
 
 // Close releases the audit file and its lock.
-func (a *AuditLog) Close() error { return a.file.Close() }
+func (a *AuditFile) Close() error { return a.file.Close() }
