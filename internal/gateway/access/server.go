@@ -1,16 +1,3 @@
-// Package access serves inbound traffic from the workstation to the agent
-// container. Its connections use an address configured by the backend and
-// are separate from the gateway's DNS-steered egress.
-//
-// One listener serves token-gated requests to configured host names and
-// carries user-facing SSH through authenticated CONNECT requests. CONNECT
-// relays the SSH bytes without interpreting them. Disabling user-facing
-// SSH, changing a route or rotating the token revokes affected connections.
-//
-// The listener serves up to 512 connections across both protocols. It
-// allows 10 seconds to send a request header and 10 seconds to dial an
-// upstream. Request and response headers are limited to about 64 KiB,
-// including a small parsing allowance in Go's HTTP server.
 package access
 
 import (
@@ -41,7 +28,7 @@ const (
 // Config is the complete access file supplied at startup or reload.
 type Config struct {
 	EndpointConfig
-	AccessPolicy
+	Policy
 }
 
 // EndpointConfig describes addresses and ports fixed for a listener's life.
@@ -51,9 +38,9 @@ type EndpointConfig struct {
 	UserFacingSSHPort uint16         `json:"user_facing_ssh_port"`
 }
 
-// AccessPolicy describes the settings that can change while access runs.
+// Policy describes the settings that can change while access runs.
 // Routes maps exact host names to agent container ports.
-type AccessPolicy struct {
+type Policy struct {
 	UserFacingSSH bool              `json:"user_facing_ssh"`
 	Token         string            `json:"token"`
 	Routes        map[string]uint16 `json:"routes"`
@@ -61,7 +48,7 @@ type AccessPolicy struct {
 
 // Server serves the reverse proxy and user-facing SSH on one listener.
 type Server struct {
-	endpoints
+	endpoints   EndpointConfig
 	agentDialer net.Dialer
 	listener    net.Listener
 	http        *http.Server
@@ -70,32 +57,27 @@ type Server struct {
 	err         error // published by closing done
 
 	mu     sync.Mutex
-	policy policy
+	policy compiledPolicy
 	active map[*http.Request]activeRequest
 	closed bool
 }
 
-type endpoints struct {
-	listen            netip.AddrPort
-	agentContainer    netip.Addr
-	userFacingSSHPort uint16
+// normalized expresses IPv4-mapped addresses in the same form as IPv4 so
+// that address comparisons during validation and reload agree.
+func (c EndpointConfig) normalized() EndpointConfig {
+	c.Listen = netip.AddrPortFrom(c.Listen.Addr().Unmap(), c.Listen.Port())
+	c.AgentContainer = c.AgentContainer.Unmap()
+	return c
 }
 
-func (c EndpointConfig) endpoints() endpoints {
-	return endpoints{
-		listen:            netip.AddrPortFrom(c.Listen.Addr().Unmap(), c.Listen.Port()),
-		agentContainer:    c.AgentContainer.Unmap(),
-		userFacingSSHPort: c.UserFacingSSHPort,
-	}
-}
-
-type policy struct {
+type compiledPolicy struct {
 	token         [sha256.Size]byte
 	routes        map[string]route
 	userFacingSSH route
 }
 
-func (p policy) routeFor(host string) route {
+// routeFor keeps the reserved CONNECT authority separate from tool names.
+func (p compiledPolicy) routeFor(host string) route {
 	if host == userFacingSSHAuthority {
 		return p.userFacingSSH
 	}
@@ -123,11 +105,11 @@ func Start(config Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	listener, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(s.listen))
+	listener, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(s.endpoints.Listen))
 	if err != nil {
 		return nil, fmt.Errorf("cannot listen for inbound access: %w", err)
 	}
-	s.listener = limitConnections(listener, s.agentContainer)
+	s.listener = limitConnections(listener, s.endpoints.AgentContainer)
 	go func() {
 		defer close(s.done)
 		if err := s.http.Serve(s.listener); !errors.Is(err, http.ErrServerClosed) {
@@ -137,15 +119,16 @@ func Start(config Config) (*Server, error) {
 	return s, nil
 }
 
+// newServer validates the complete file before Start opens a listener.
 func newServer(config Config) (*Server, error) {
-	fixed := config.endpoints()
-	if !validAddress(fixed.listen.Addr()) {
+	fixed := config.EndpointConfig.normalized()
+	if !validAddress(fixed.Listen.Addr()) {
 		return nil, errors.New("listen needs a loopback or unicast IP address, without a zone or link-local address")
 	}
-	if !validAddress(fixed.agentContainer) {
+	if !validAddress(fixed.AgentContainer) {
 		return nil, errors.New("agent_container needs a loopback or unicast IP address, without a zone or link-local address")
 	}
-	if fixed.listen.Addr() == fixed.agentContainer {
+	if fixed.Listen.Addr() == fixed.AgentContainer {
 		return nil, errors.New("listen and agent_container need different IP addresses")
 	}
 	s := &Server{
@@ -161,7 +144,7 @@ func newServer(config Config) (*Server, error) {
 		ResponseHeaderTimeout:  headerTimeout,
 		MaxResponseHeaderBytes: 64 << 10,
 	}
-	if err := s.applyPolicy(config.AccessPolicy); err != nil {
+	if err := s.applyPolicy(config.Policy); err != nil {
 		return nil, err
 	}
 	s.http = &http.Server{
@@ -178,6 +161,7 @@ func newServer(config Config) (*Server, error) {
 	return s, nil
 }
 
+// validAddress accepts concrete unicast addresses that need no zone.
 func validAddress(address netip.Addr) bool {
 	return address.Zone() == "" && (address.IsGlobalUnicast() || address.IsLoopback())
 }
@@ -220,17 +204,20 @@ var (
 // place if validation fails. A change to a token or route that authorized
 // an active request closes that connection.
 func (s *Server) Update(config Config) error {
-	if config.endpoints() != s.endpoints {
+	if config.EndpointConfig.normalized() != s.endpoints {
 		return errors.New("the listener, agent container address and user-facing SSH port can change only at startup")
 	}
-	return s.applyPolicy(config.AccessPolicy)
+	return s.applyPolicy(config.Policy)
 }
 
-func (s *Server) applyPolicy(settings AccessPolicy) error {
+// applyPolicy compiles the replacement before taking the lock. The old
+// policy and its active connections stay intact if validation fails. A
+// successful replacement revokes connections whose access has changed.
+func (s *Server) applyPolicy(settings Policy) error {
 	if !tokenPattern.MatchString(settings.Token) {
 		return errors.New("the access token must have 32 to 256 URL-safe letters, digits, hyphens or underscores")
 	}
-	next := policy{
+	next := compiledPolicy{
 		token:  sha256.Sum256([]byte(settings.Token)),
 		routes: make(map[string]route, len(settings.Routes)),
 	}
@@ -245,10 +232,10 @@ func (s *Server) applyPolicy(settings AccessPolicy) error {
 		next.routes[name] = route{port, s.proxy(port)}
 	}
 	if settings.UserFacingSSH {
-		if s.userFacingSSHPort == 0 {
+		if s.endpoints.UserFacingSSHPort == 0 {
 			return errors.New("set user_facing_ssh_port before enabling user_facing_ssh")
 		}
-		next.userFacingSSH = route{s.userFacingSSHPort, http.HandlerFunc(s.serveUserFacingSSH)}
+		next.userFacingSSH = route{s.endpoints.UserFacingSSHPort, http.HandlerFunc(s.serveUserFacingSSH)}
 	}
 
 	s.mu.Lock()

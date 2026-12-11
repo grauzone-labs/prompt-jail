@@ -148,7 +148,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	// A name in backquotes is the word the help shows for the option's value.
 	flags.Var(&o.listen, "listen", "Listen on `address`, one this machine has (required)")
 	flags.StringVar(&o.allowList, "allow-list", "", "Allow the host names in `file`; without it, nothing")
-	flags.StringVar(&o.accessConfig, "access-config", "", "Read inbound access policy from a private `file`")
+	flags.StringVar(&o.accessConfig, "access-config", "", "Read access configuration from a private `file`")
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
 	flags.Var((*port)(&o.ports.TLS), "tls-port", "Accept TLS connections on `port`")
 	flags.Var((*port)(&o.ports.HTTP), "http-port", "Accept plain HTTP connections on `port`")
@@ -215,7 +215,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		}
 	}
 	if o.accessConfig != "" {
-		inbound, err = loadAccess(o.accessConfig, o.listen, nil)
+		inbound, err = startOrReloadAccess(o.accessConfig, o.listen, nil)
 		if err != nil {
 			fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s\n", terminal.Line(err.Error()))
 		}
@@ -242,7 +242,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		case <-stop:
 			return commandline.ExitOK
 		case <-reload:
-			inbound, err = loadAccess(o.accessConfig, o.listen, inbound)
+			inbound, err = startOrReloadAccess(o.accessConfig, o.listen, inbound)
 			if err != nil {
 				fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s\n", terminal.Line(err.Error()))
 			} else if inboundDone == nil {

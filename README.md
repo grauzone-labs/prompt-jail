@@ -181,7 +181,7 @@ The gateway reads the allow-list once, when it starts. If a line holds no host n
 
 ### Inbound access
 
-Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces. The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. Set `listen` to a gateway IP address and port that the workstation can reach. Set `agent_container` to the agent container's internal IP address. Both addresses must differ from each egress address given to `--listen`. The backend must keep the access listener unreachable from the agent container and publish it on the workstation's loopback address. The gateway also rejects connections directly from the configured agent container IP.
+Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces. The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. The backend must keep the access listener unreachable from the agent container and publish it on the workstation's loopback address. The gateway also rejects connections directly from the configured agent container IP.
 
 ```json
 {
@@ -194,9 +194,20 @@ Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web inte
 }
 ```
 
+| Field | When it can change | Value |
+| --- | --- | --- |
+| `listen` | Startup | The gateway's access listener IP address and port. |
+| `agent_container` | Startup | The agent container's IP address on its internal network. |
+| `user_facing_ssh_port` | Startup | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable SSH. |
+| `token` | Reload | The per-sandbox token for inbound requests. |
+| `routes` | Reload | A map from each tool's host name to the port its service listens on in the agent container. |
+| `user_facing_ssh` | Reload | Whether the user-facing SSH relay is enabled. Defaults to `false`. |
+
+The access listener and agent container use different IP addresses, and neither can use an egress address given to `--listen`.
+
 Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes its `Authorization` header before forwarding and replaces the tool's cache policy with `Cache-Control: no-store`. It issues the Basic challenge itself and suppresses authentication challenges from the tool. A tool can use its own session cookies for authentication.
 
-Route names must have at least two labels. They match exactly, ignoring case and a trailing dot. A request to an unknown host gets 404 after authentication. Each tool's service must listen on the agent container's internal address. Use distinct tool host names under `.localhost` for each sandbox on the workstation. Browsers can share cookies across ports that use the same host name.
+Route names must have at least two labels. They match exactly, ignoring case and a trailing dot. A request to an unknown host gets 404 after authentication. Each tool's service must listen on the agent container's internal address. Use distinct tool host names under `.localhost`, such as `editor.<sandbox-name>.localhost`. Browsers can share cookies across ports that use the same host name.
 
 #### Try inbound access directly on Linux
 
@@ -208,7 +219,7 @@ printf 'Editor demo\n' > "$demo_site/index.html"
 python3 -m http.server 8080 --bind 127.0.0.3 --directory "$demo_site"
 ```
 
-In a second terminal, create an owner-only config and start the gateway. The token for this demo is in the `token` field of `$demo_access/access.json`.
+In a second terminal, create an owner-only config and start the gateway. Keep the printed config path for the next terminal.
 
 ```sh
 demo_access=$(mktemp -d)
@@ -220,34 +231,44 @@ demo_access=$(mktemp -d)
  "token":"$token","routes":{"editor.sandbox.localhost":8080}}
 EOF
 )
+printf 'Demo access file: %s\n' "$demo_access/access.json"
 bin/prompt-jail-gateway --listen 127.0.0.1 --dns-port 0 --tls-port 0 \
   --http-port 0 --access-config "$demo_access/access.json"
 ```
 
-From a third terminal, the first request returns 401. The second prompts for the demo token before returning the sample page. Stop both programs with Ctrl+C when finished.
+Startup prints `Allowing 0 host names.` and the egress listener addresses with their assigned ports. The access listener is the last line.
+
+```text
+Listening for access on 127.0.0.2:7000
+```
+
+In a third terminal, read the `token` field from the private file at the printed path. The first request returns 401. Enter the demo token when the second request prompts for a password. It returns `Editor demo`.
 
 ```sh
+jq -r '.token' /printed/path/access.json
 curl --noproxy '*' --resolve editor.sandbox.localhost:7000:127.0.0.2 -i \
   http://editor.sandbox.localhost:7000/
 curl --noproxy '*' --resolve editor.sandbox.localhost:7000:127.0.0.2 -i \
   --user prompt-jail http://editor.sandbox.localhost:7000/
 ```
 
+Stop both programs with Ctrl+C when finished. Remove the sample directory with `rm -r -- "$demo_site"` in the first terminal and the private config directory with `rm -r -- "$demo_access"` in the second.
+
 #### User-facing SSH and live updates
 
-User-facing SSH uses the same published port. An SSH `ProxyCommand` needs an HTTP CONNECT helper. The helper sends `CONNECT prompt-jail-ssh:22` over HTTP/1.x and supplies the same Basic credentials in `Proxy-Authorization`. A missing or invalid token yields a `407 Proxy Authentication Required` challenge. OpenSSH's user-facing SSH configuration is part of the [SSH commands work](https://github.com/grauzone-labs/prompt-jail/issues/32).
+User-facing SSH uses the same published port. An SSH `ProxyCommand` needs a client that speaks HTTP CONNECT. The client sends `CONNECT prompt-jail-ssh:22` over HTTP/1.x and supplies the same Basic credentials in `Proxy-Authorization`. A missing or invalid token yields a `407 Proxy Authentication Required` challenge. OpenSSH's user-facing SSH configuration is part of the [SSH commands work](https://github.com/grauzone-labs/prompt-jail/issues/32).
 
 The gateway returns `200 Connection Established` only when `user_facing_ssh` is enabled and it can reach `user_facing_ssh_port` on the agent container. Configure that port for the user-facing SSH server, which authenticates the SSH user. The helper's management endpoint uses its own port. Omit `user_facing_ssh_port` if the sandbox will never enable user-facing SSH.
 
-To add or remove a route, rotate the token, or switch user-facing SSH on or off, atomically replace the file and send the gateway `SIGHUP` after startup prints the egress listeners. Rejected updates leave the last access policy in effect and print a diagnostic. The listener address, agent container address and user-facing SSH port are fixed when the listener opens. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests. Disabling user-facing SSH closes its tunnels.
+To add or remove a route, rotate the token, or switch user-facing SSH on or off, write a new mode-0600 file in the same directory and move it over the old file. Send the gateway `SIGHUP` after startup prints the egress listeners. A successful reload is silent when the access listener is already open. Rejected updates leave the last access policy in effect and print a diagnostic. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests, including SSH tunnels. Disabling user-facing SSH closes its tunnels.
 
-If the file is absent or invalid when the gateway starts, DNS and egress still start. Supply a valid file and send `SIGHUP` to open inbound access. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
+If the file is absent or invalid when the gateway starts, DNS and egress still start. Supply a valid file and send `SIGHUP` to open inbound access. The gateway prints `Listening for access on …` when it opens that listener. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
 
 #### Browser and local access limits
 
 The access listener uses plain HTTP on the published loopback port. For remote use, carry that port inside an encrypted tunnel such as SSH port forwarding and keep the browser URL on `http://`. An HTTPS front end needs its own origin handling. The gateway refuses cross-origin and same-site browser requests identified by `Origin` or `Sec-Fetch-Site`, including requests between two tool host names. This check depends on the browser sending those headers.
 
-Tools serve content from the agent container. The gateway's Content Security Policy limits resource loads, WebSockets and form submissions to the tool's origin, with allowances for embedded data and local tool code. Browser navigation can still reach other origins using the workstation's network. A program on the workstation can also temporarily use all 512 inbound connection slots by keeping connections open.
+Tools serve content from the agent container. The gateway's Content Security Policy limits resource loads, WebSockets and form submissions to the tool's origin, with allowances for embedded data and inline scripts. Tools that load assets from a CDN need to serve those assets from their own origin. Browser navigation can still reach other origins using the workstation's network. A program on the workstation can also temporarily use all 512 inbound connection slots by keeping connections open.
 
 ## Test
 
