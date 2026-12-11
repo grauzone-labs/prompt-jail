@@ -20,6 +20,44 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
+func TestGitHostMustBeConfiguredSeparatelyFromForwarding(t *testing.T) {
+	world := &outside{}
+	host := startRawHost(t)
+	world.resolvesTo("git.example", "192.0.2.17")
+	world.serve("192.0.2.17:443", host.address)
+	g, err := Start(Config{
+		Addresses: []netip.Addr{loopback},
+		AllowList: allowList(t, "forward.example"),
+		GitHosts:  []string{"git.example"},
+		Resolve:   world.resolve,
+		Connect:   world.connect,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+
+	answer := ask(t, g, "udp", query{name: "git.example.", qtype: dnsmessage.TypeA})
+	if answer.RCode != dnsmessage.RCodeNameError {
+		t.Errorf("DNS opened a name configured only for Git: response code %v", answer.RCode)
+	}
+
+	for _, name := range []string{"forward.example", "unknown.example"} {
+		if conn, err := g.ReachGitHost(t.Context(), name); err == nil {
+			conn.Close()
+			t.Errorf("Git outbound connected to an unconfigured host %s", name)
+		}
+	}
+	world.expectUntouched(t)
+
+	conn, err := g.ReachGitHost(t.Context(), "git.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	world.expectReached(t, "lookup git.example.", "connect 192.0.2.17:443")
+}
+
 // The address a name resolves to is not in the hands of whoever wrote the
 // allow-list: the name server of an allowed host decides it. An allowed name
 // that resolves to an address which is never a host outside the sandbox,

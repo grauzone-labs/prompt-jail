@@ -32,10 +32,11 @@ type scope struct {
 
 type destination struct {
 	scope
-	repository string
-	operation  string
-	query      string
-	mediaType  string
+	repository        string
+	operation         string
+	query             string
+	requestMediaType  string
+	responseMediaType string
 }
 
 func (d destination) address() url.URL {
@@ -150,17 +151,19 @@ func parseDestination(r *http.Request) (destination, bool) {
 	}
 	operation := parts[len(parts)-1]
 	repoEnd := len(parts) - 1
-	var mediaType, query string
+	var responseMediaType, query string
+	requestMediaType := "application/x-" + operation + "-request"
 	switch {
 	case r.Method == http.MethodGet && operation == "refs" && parts[repoEnd-1] == "info" &&
 		(r.URL.RawQuery == "service=git-upload-pack" || r.URL.RawQuery == "service=git-receive-pack") && r.ContentLength == 0:
 		operation = "info/refs"
 		query = r.URL.RawQuery
-		mediaType = "application/x-" + strings.TrimPrefix(query, "service=") + "-advertisement"
+		requestMediaType = ""
+		responseMediaType = "application/x-" + strings.TrimPrefix(query, "service=") + "-advertisement"
 		repoEnd--
 	case r.Method == http.MethodPost && (operation == "git-upload-pack" || operation == "git-receive-pack") &&
-		r.URL.RawQuery == "" && r.Header.Get("Content-Type") == "application/x-"+operation+"-request":
-		mediaType = "application/x-" + operation + "-result"
+		r.URL.RawQuery == "" && r.Header.Get("Content-Type") == requestMediaType:
+		responseMediaType = "application/x-" + operation + "-result"
 	default:
 		return d, false
 	}
@@ -172,7 +175,7 @@ func parseDestination(r *http.Request) (destination, bool) {
 	}
 	return destination{
 		scope: scope{host, org}, repository: "/" + strings.Join(repository, "/"),
-		operation: operation, query: query, mediaType: mediaType,
+		operation: operation, query: query, requestMediaType: requestMediaType, responseMediaType: responseMediaType,
 	}, true
 }
 

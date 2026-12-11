@@ -91,14 +91,14 @@ func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.
 	}).WithContext(ctx)
 	// A nonempty user name works with GitHub and with Azure DevOps PATs.
 	req.SetBasicAuth("git", token)
-	req.Header.Set("Accept", dest.mediaType)
+	req.Header.Set("Accept", dest.responseMediaType)
 	if userAgent := r.UserAgent(); gitUserAgent(userAgent) {
 		req.Header.Set("User-Agent", userAgent)
 	} else {
 		req.Header.Set("User-Agent", "git/prompt-jail")
 	}
 	if r.Method == http.MethodPost {
-		req.Header.Set("Content-Type", "application/x-"+dest.operation+"-request")
+		req.Header.Set("Content-Type", dest.requestMediaType)
 		if r.Header.Get("Content-Encoding") == "gzip" {
 			req.Header.Set("Content-Encoding", "gzip")
 		}
@@ -125,7 +125,7 @@ func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.
 		return
 	}
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || mediaType != dest.mediaType {
+	if err != nil || mediaType != dest.responseMediaType {
 		http.Error(w, "the Git provider did not return a Git response", http.StatusBadGateway)
 		return
 	}

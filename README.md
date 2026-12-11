@@ -102,6 +102,7 @@ The gateway decides by host name what an agent may reach. It holds an allow-list
 | Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name that the connection states at its beginning, before the encryption starts. If the allow-list holds that host, it connects to port 443 of the host and passes every byte on unchanged. Otherwise it refuses the connection. |
 | Sends a plain HTTP request | It reads the host name in the request's `Host` header. If the allow-list holds that host, it connects to port 80 of the host and passes every byte on unchanged. Otherwise it answers with an error that says why. |
 | Sends a Git request to the credential broker | If configured, the broker checks the connected host and organisation and authenticates a Git request over HTTPS. |
+| Sends traffic outside these services | The gateway refuses it. |
 
 The gateway passes the agent container's TLS connections through unchanged, so their contents stay unreadable to it. Git uses a separate endpoint to reach connected providers. [Configure and use the credential broker.](docs/credential-broker.md)
 
