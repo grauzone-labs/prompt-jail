@@ -45,9 +45,12 @@ func (d destination) address() url.URL {
 }
 
 func (p Provider) normalize() (Provider, error) {
+	if !identifier(p.ID) {
+		return Provider{}, errors.New("use a Git provider ID of 1–63 lower-case letters, digits or hyphens, starting and ending with a letter or digit")
+	}
 	host, err := gateway.NormalizeGitHost(p.Host)
-	if err != nil || !identifier(p.ID) {
-		return Provider{}, errors.New("a Git provider needs an ID and a host name")
+	if err != nil {
+		return Provider{}, err
 	}
 	p.Host = host
 	if !asciiLabel(p.Organisation) {
@@ -55,8 +58,14 @@ func (p Provider) normalize() (Provider, error) {
 	}
 	p.Organisation = strings.ToLower(p.Organisation)
 	kind, legacyOrg := providerKind(host)
-	if p.Kind == "" || p.Kind != kind || (legacyOrg != "" && legacyOrg != p.Organisation) {
-		return Provider{}, errors.New("the Git provider kind, host and organisation do not match")
+	if kind == "" {
+		return Provider{}, errors.New("this host is unsupported as a Git provider")
+	}
+	if p.Kind != kind {
+		return Provider{}, errors.New("the Git provider kind for this host must be " + kind)
+	}
+	if legacyOrg != "" && legacyOrg != p.Organisation {
+		return Provider{}, errors.New("the Git provider organisation must match the prefix of its visualstudio.com host")
 	}
 	return p, nil
 }

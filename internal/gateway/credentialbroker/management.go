@@ -16,10 +16,17 @@ const auditRotationPath = "/audit/rotate"
 
 var errInvalidToken = errors.New("the token must be nonempty visible ASCII within the size limit")
 
-// ProviderStatus reports presence only. Tokens are never returned.
+// ProviderStatus reports token presence and the latest provider result for the
+// current token. Tokens and upstream response text are never returned.
 type ProviderStatus struct {
-	ID       string `json:"id"`
-	HasToken bool   `json:"hasToken"`
+	ID         string `json:"id"`
+	HasToken   bool   `json:"hasToken"`
+	LastResult string `json:"lastResult,omitempty"`
+}
+
+type brokerCredential struct {
+	token      string
+	lastResult string // Protected by Broker.mu.
 }
 
 // BrokerStatus reports token presence and audit file usage.
@@ -89,7 +96,12 @@ func (b *Broker) writeStatus(w http.ResponseWriter) {
 	b.mu.RLock()
 	status := make([]ProviderStatus, 0, len(b.providers.ids))
 	for _, id := range b.providers.ids {
-		status = append(status, ProviderStatus{ID: id, HasToken: b.tokens[id] != ""})
+		info := ProviderStatus{ID: id}
+		if credential := b.tokens[id]; credential != nil {
+			info.HasToken = true
+			info.LastResult = credential.lastResult
+		}
+		status = append(status, info)
 	}
 	b.mu.RUnlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -108,7 +120,7 @@ func (b *Broker) putToken(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Context().Err() != nil {
 		return
 	}
-	b.tokens[id] = string(token)
+	b.tokens[id] = &brokerCredential{token: string(token)}
 	w.WriteHeader(http.StatusNoContent)
 }
 

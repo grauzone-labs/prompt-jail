@@ -199,6 +199,28 @@ func TestBrokerChecksProviderTLSIdentity(t *testing.T) {
 	}
 }
 
+func TestBrokerReportsAccessRejectionForTheCurrentToken(t *testing.T) {
+	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
+	token := fakePAT()
+	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, token, http.StatusUnauthorized)
+	}), "")
+	b.manage(t, http.MethodPut, provider.ID, token)
+	body, got := b.request(t, http.MethodGet, b.gitURL+"/git/github.com/team/project.git/info/refs?service=git-upload-pack", nil)
+	if got != http.StatusBadGateway || strings.Contains(body, token) {
+		t.Fatal("authentication failure did not produce a generic Git response")
+	}
+	status, err := b.management.Status(t.Context())
+	if err != nil || len(status.Providers) != 1 || !status.Providers[0].HasToken || status.Providers[0].LastResult != "access-rejected" {
+		t.Fatalf("private status did not report access rejection: %v", err)
+	}
+	b.manage(t, http.MethodPut, provider.ID, fakePAT())
+	status, err = b.management.Status(t.Context())
+	if err != nil || len(status.Providers) != 1 || !status.Providers[0].HasToken || status.Providers[0].LastResult != "" {
+		t.Fatalf("new token inherited the previous provider result: %v", err)
+	}
+}
+
 func TestBrokerRefusesToUseATokenWithoutAnAuditEvent(t *testing.T) {
 	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
 	var calls atomic.Int32

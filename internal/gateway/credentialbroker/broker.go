@@ -104,7 +104,7 @@ type Broker struct {
 	unlock    func()
 
 	mu     sync.RWMutex
-	tokens map[string]string
+	tokens map[string]*brokerCredential
 
 	audit *AuditFile
 }
@@ -122,7 +122,7 @@ func Start(cfg Config) (*Broker, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &Broker{
-		providers: cfg.Providers, tokens: make(map[string]string),
+		providers: cfg.Providers, tokens: make(map[string]*brokerCredential),
 		audit: cfg.Audit, failed: make(chan struct{}), cancel: cancel,
 		transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {

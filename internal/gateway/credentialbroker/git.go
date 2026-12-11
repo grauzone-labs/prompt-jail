@@ -53,9 +53,9 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 
 	event.Provider = provider
 	b.mu.RLock()
-	token := b.tokens[provider]
+	credential := b.tokens[provider]
 	b.mu.RUnlock()
-	if token == "" {
+	if credential == nil {
 		event.Event = "git-refused-missing-token"
 		if b.recordAuditOrRefuse(w, event) {
 			http.Error(w, "the gateway holds no token for this Git provider", http.StatusServiceUnavailable)
@@ -67,10 +67,15 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	if !b.recordAuditOrRefuse(w, event) {
 		return
 	}
-	b.forwardGit(w, r, address, dest, token)
+	result := b.forwardGit(w, r, address, dest, credential.token)
+	b.mu.Lock()
+	if b.tokens[provider] == credential {
+		credential.lastResult = result
+	}
+	b.mu.Unlock()
 }
 
-func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.URL, dest destination, token string) {
+func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.URL, dest destination, token string) string {
 	ctx, cancel := context.WithTimeout(r.Context(), gitRequestTimeout)
 	defer cancel()
 	address.Path += "/" + dest.operation
@@ -103,27 +108,31 @@ func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.
 	resp, err := b.transport.RoundTrip(req)
 	if err != nil {
 		http.Error(w, "the gateway could not reach the Git provider", http.StatusBadGateway)
-		return
+		return "unreachable"
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusNotFound {
 			http.Error(w, "the Git provider could not find this repository or the token cannot access it", http.StatusNotFound)
-			return
+			return "repository-unavailable"
 		}
 		http.Error(w, "the Git provider refused this request", http.StatusBadGateway)
-		return
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return "access-rejected"
+		}
+		return "request-refused"
 	}
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || mediaType != dest.responseMediaType {
 		http.Error(w, "the Git provider did not return a Git response", http.StatusBadGateway)
-		return
+		return "unexpected-response"
 	}
 	w.Header().Set("Content-Type", mediaType)
 	if _, err := io.Copy(w, resp.Body); err != nil {
 		// Mark a partial stream as incomplete even on a chunked response.
 		panic(http.ErrAbortHandler)
 	}
+	return "git-response"
 }
 
 func gitUserAgent(value string) bool {

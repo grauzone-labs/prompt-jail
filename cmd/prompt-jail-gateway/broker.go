@@ -54,7 +54,10 @@ func readProviders(path string) (*credentialbroker.Providers, error) {
 	d.DisallowUnknownFields()
 	var providers []credentialbroker.Provider
 	if err := d.Decode(&providers); err != nil || d.Decode(new(json.RawMessage)) != io.EOF || reader.N == 0 {
-		return nil, errors.New("the credential broker provider file must contain one JSON array of provider definitions")
+		if reader.N == 0 {
+			return nil, errors.New("the credential broker provider file exceeds 1 MiB")
+		}
+		return nil, errors.New("the credential broker provider file must be a JSON array with only these string fields: id, kind, host and organisation")
 	}
 	return credentialbroker.NewProviders(providers)
 }

@@ -30,6 +30,26 @@ func TestReadProvidersRejectsAnOversizeFile(t *testing.T) {
 	}
 }
 
+func TestReadProvidersExplainsConfigurationErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name, input, want string
+	}{
+		{"unknown-field", `[{"organization":"team"}]`, "id, kind, host and organisation"},
+		{"host-is-url", `[{"id":"work","host":"https://github.com"}]`, "without a scheme, port or path"},
+		{"kind-mismatch", `[{"id":"work","kind":"github-enterprise","host":"github.com","organisation":"team"}]`, "must be github"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "providers.json")
+			if err := os.WriteFile(path, []byte(tt.input), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readProviders(path); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("provider file error %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
 type panickingOutput struct{}
 
 func (panickingOutput) Write([]byte) (int, error) {
