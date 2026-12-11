@@ -181,7 +181,7 @@ The gateway reads the allow-list once, when it starts. If a line holds no host n
 
 ### Inbound access
 
-Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces. The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. Use a concrete gateway address that the workstation can reach and the agent container's address on the internal network. The backend must keep the inbound listener unreachable from the agent container and publish it on the workstation's loopback address.
+Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces. The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. Use a concrete gateway address that the workstation can reach and the agent container's address on the internal network. The inbound listener and agent container addresses must differ from each egress address given to `--listen`. The backend keeps the inbound listener unreachable from the agent container and publishes it on the workstation's loopback address.
 
 ```json
 {
@@ -194,13 +194,15 @@ Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web inte
 }
 ```
 
-Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes its `Authorization` header before forwarding and replaces the tool’s cache policy with `Cache-Control: no-store`. Route names match exactly, ignoring case and a trailing dot. An authenticated request to an unknown host gets a 404 response. Each tool's service must listen on the agent container's internal address.
+Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes its `Authorization` header before forwarding and replaces the tool's cache policy with `Cache-Control: no-store`. Route names match exactly, ignoring case and a trailing dot. An authenticated request to an unknown host gets a 404 response. Each tool's service must listen on the agent container's internal address. Give each sandbox distinct tool host names. Browsers can share cookies across ports that use the same host name.
 
 User-facing SSH uses the same published port. An SSH `ProxyCommand` can open a tunnel by sending an HTTP/1.1 `CONNECT prompt-jail-ssh:22` request with the same Basic credentials. The gateway returns `200 Connection Established` only when `user_facing_ssh` is enabled and it can reach `user_facing_ssh_port` on the agent container. Configure that port for the user-facing SSH server, which authenticates the SSH user. The helper's management endpoint uses its own port. Omit `user_facing_ssh_port` if the sandbox will never enable user-facing SSH.
 
-To add or remove a route, rotate the token, or switch user-facing SSH on or off, atomically replace the file and send the gateway `SIGHUP`. Rejected updates leave the last access policy in effect and print a diagnostic. The listener and upstream addresses and the user-facing SSH port are fixed when the listener opens. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests. Disabling user-facing SSH closes its tunnels.
+To add or remove a route, rotate the token, or switch user-facing SSH on or off, atomically replace the file and send the gateway `SIGHUP`. Rejected updates leave the last access policy in effect and print a diagnostic. The listener address, agent container address and user-facing SSH port are fixed when the listener opens. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests. Disabling user-facing SSH closes its tunnels.
 
 If the file is absent or invalid when the gateway starts, DNS and egress still start. Supply a valid file and send `SIGHUP` to open inbound access. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
+
+Tool pages serve content from the agent container. Requests made by a page in the workstation's browser use the workstation's network access.
 
 ## Test
 
@@ -230,14 +232,14 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | Path | Content |
 | --- | --- |
 | `cmd/prompt-jail` | The program of the command-line interface; it only starts it. Its alias `pjail` is a link to it, not a program of its own. |
-| `cmd/prompt-jail-gateway` | The gateway program’s command line, startup and access policy reload. |
+| `cmd/prompt-jail-gateway` | The gateway program's command line, startup and access policy reload. |
 | `cmd/prompt-jail-helper` | The helper program, built for Linux `amd64` and `arm64`. It only starts the helper. |
 | `internal/backend` | The backend interface: what prompt-jail asks of a technology that runs sandboxes, and the capabilities a backend declares. Its package comment in `backend.go` describes the interface and lists the steps to add an adapter, the code that drives one backend. |
 | `internal/backend/backendtest` | The contract suite: the rules of the backend interface as tests that every adapter must pass. |
 | `internal/backend/fake` | A backend that lives in memory, for tests. It is not part of the program. |
 | `internal/cli` | The command-line interface: commands, options, help, output and errors. Its package comment in `cli.go` lists the rules and the steps to add a command. |
 | `internal/commandline` | Exit codes and command-line diagnostics shared by `prompt-jail` and `prompt-jail-gateway`. |
-| `internal/gateway` | Egress: DNS answers from the allow-list and forwarding of TLS and plain HTTP by host name. |
+| `internal/gateway` | Egress: DNS answers from the allow-list and forwarding of TLS and plain HTTP by host name. See its package comment in `doc.go`. |
 | `internal/gateway/access` | Inbound access: the token-gated HTTP reverse proxy and opt-in user-facing SSH tunnel. |
 | `internal/gateway/relay` | Stream copying shared by egress and user-facing SSH. |
 | `internal/helper` | The helper: it supervises services, acts as the first process of the agent container and serves the management endpoint. |
