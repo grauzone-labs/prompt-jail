@@ -317,7 +317,94 @@ func hostNameEntry(name string) []byte { return nameEntry(serverNameHostName, na
 
 // clientHello returns a ClientHello in one record that names the host.
 func clientHello(name string) []byte {
-	return tlsRecord(recordHandshake, handshakeMessage(handshakeClientHello, helloBody(serverNames(hostNameEntry(name)))))
+	return clientHelloWithExtensions(serverNames(hostNameEntry(name)))
+}
+
+func clientHelloWithExtensions(extensions ...[]byte) []byte {
+	return tlsRecord(recordHandshake, handshakeMessage(handshakeClientHello, helloBody(extensions...)))
+}
+
+// echWireType is the RFC 9849 wire value, independent of the parser constant.
+const echWireType = 0xfe0d
+
+// echOuterExtension builds the wire shape of an ECH outer extension. Tests
+// supply synthetic encapsulated-key and payload bytes.
+func echOuterExtension(enc, payload []byte) []byte {
+	content := []byte{0, 0, 1, 0, 1, 42} // outer, HKDF-SHA256, AES-128-GCM, config ID
+	content = append(binary.BigEndian.AppendUint16(content, uint16(len(enc))), enc...)
+	content = append(binary.BigEndian.AppendUint16(content, uint16(len(payload))), payload...)
+	return extension(echWireType, content)
+}
+
+// greaseECHExtension gives GREASE its outer form with synthetic key and
+// payload bytes.
+func greaseECHExtension() []byte {
+	enc := make([]byte, 32)
+	enc[0] = 9 // Use the X25519 base point as a synthetic encapsulated key.
+	return echOuterExtension(enc, bytes.Repeat([]byte{0xa5}, 128))
+}
+
+func TestGatewayRefusesEncryptedClientHelloForAnAllowedHost(t *testing.T) {
+	names := serverNames(hostNameEntry("allowed.example"))
+	outer := echOuterExtension(bytes.Repeat([]byte{0x41}, 32), bytes.Repeat([]byte{0x42}, 48))
+	for _, tt := range []struct {
+		name       string
+		extensions [][]byte
+	}{
+		{"outer after the server name", [][]byte{names, outer}},
+		{"GREASE before the server name", [][]byte{greaseECHExtension(), names}},
+		{"inner on the incoming connection", [][]byte{names, extension(echWireType, []byte{1})}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			world := &outside{}
+			world.host("allowed.example", 443, startRawHost(t).address)
+			g := startGateway(t, world, "allowed.example")
+			conn := connect(t, g, ServiceTLS)
+			sent := clientHelloWithExtensions(tt.extensions...)
+			if _, err := conn.Write(sent); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := untilClosed(t, conn, promptly); len(got) != 0 {
+				t.Errorf("the gateway answered %x, want it to close without sending bytes", got)
+			}
+			world.expectUntouched(t)
+		})
+	}
+}
+
+func TestAllowedClientHelloWithoutECHReachesTheHostUnchanged(t *testing.T) {
+	world := &outside{}
+	host := startRawHost(t)
+	world.host("allowed.example", 443, host.address)
+	g := startGateway(t, world, "allowed.example")
+	conn := connect(t, g, ServiceTLS)
+	sent := clientHello("allowed.example")
+	if _, err := conn.Write(sent); err != nil {
+		t.Fatal(err)
+	}
+	finishSending(t, conn)
+	if got := host.next(t); !bytes.Equal(got, sent) {
+		t.Errorf("the host received %x, want the ClientHello %x unchanged", got, sent)
+	}
+}
+
+// A malformed extension keeps its framing error even when ECH was offered.
+func TestMalformedClientHelloExtensionsWithECHKeepTheirError(t *testing.T) {
+	names := serverNames(hostNameEntry("allowed.example"))
+	inner := extension(echWireType, []byte{1})
+	for name, sent := range map[string][]byte{
+		"truncated ECH":       clientHelloWithExtensions(names, []byte{0xfe, 0x0d, 0, 2, 1}),
+		"truncated after ECH": clientHelloWithExtensions(names, inner, []byte{0, 0x2b, 0, 1}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, err := readClientHello(bytes.NewReader(sent))
+			var problem *malformed
+			if !errors.As(err, &problem) || problem.Error() != "has a ClientHello whose extensions do not fit it" {
+				t.Errorf("ClientHello error = %v, want the extension framing error", err)
+			}
+		})
+	}
 }
 
 // Some other extension, as every real ClientHello carries several.

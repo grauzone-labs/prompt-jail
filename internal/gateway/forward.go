@@ -47,8 +47,8 @@ type refusal struct {
 type reason int
 
 const (
-	// notUnderstood: the connection does not begin the way the protocol of
-	// its port does, or it names no host.
+	// notUnderstood: the beginning is malformed, names no host or uses a
+	// protocol feature the gateway refuses.
 	notUnderstood reason = iota
 	// notAllowed: the named host is not on the allow-list.
 	notAllowed

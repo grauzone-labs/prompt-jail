@@ -267,12 +267,28 @@ func TestAllowedNameHasNoRecordsBesidesTheAddressesOfTheGateway(t *testing.T) {
 
 	for _, qtype := range []dnsmessage.Type{
 		dnsmessage.TypeAAAA, // this gateway listens on an IPv4 address only
-		dnsmessage.TypeTXT, dnsmessage.TypeCNAME, dnsmessage.TypeMX, dnsmessage.TypeHTTPS, dnsmessage.TypeALL,
+		dnsmessage.TypeTXT, dnsmessage.TypeCNAME, dnsmessage.TypeMX, dnsmessage.TypeALL,
 	} {
 		answer := ask(t, g, "udp", query{name: "allowed.example.", qtype: qtype})
 
 		if answer.RCode != dnsmessage.RCodeSuccess || len(answer.Answers) != 0 {
 			t.Errorf("%v: answer %v with %d records, want %v without records", qtype, answer.RCode, len(answer.Answers), dnsmessage.RCodeSuccess)
+		}
+	}
+	world.expectUntouched(t)
+}
+
+// HTTPS and SVCB records can advertise ECH. The gateway answers these
+// questions without records and without asking another resolver.
+func TestDNSDoesNotAdvertiseECH(t *testing.T) {
+	world := &outside{}
+	g := startGateway(t, world, "allowed.example")
+	for _, transport := range transports {
+		for _, qtype := range []dnsmessage.Type{dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB} {
+			answer := ask(t, g, transport, query{name: "allowed.example.", qtype: qtype})
+			if answer.RCode != dnsmessage.RCodeSuccess || len(answer.Answers)+len(answer.Authorities)+len(answer.Additionals) != 0 {
+				t.Errorf("%s %v reply = %+v, want success with no records", transport, qtype, answer)
+			}
 		}
 	}
 	world.expectUntouched(t)

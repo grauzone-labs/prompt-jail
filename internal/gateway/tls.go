@@ -33,6 +33,7 @@ const (
 	handshakeHeaderSize  = 4
 	handshakeClientHello = 1
 	extensionSNI         = 0
+	extensionECH         = 0xfe0d // encrypted_client_hello, RFC 9849
 	serverNameHostName   = 0
 	// maxClientHello is the largest ClientHello the gateway reads. Real ones
 	// are a few thousand bytes; a handshake message may claim 16 million.
@@ -48,6 +49,8 @@ const (
 
 // readClientHello reads TLS records until they hold a whole ClientHello, and
 // returns the host name in its server name extension.
+// After a HelloRetryRequest, a server does not process an ECH offer if
+// the first ClientHello did not carry one (RFC 9849, section 7.1.1).
 func readClientHello(r io.Reader) (host string, read []byte, err error) {
 	// A handshake message may be spread over several records.
 	var message []byte
@@ -102,8 +105,8 @@ func readClientHello(r io.Reader) (host string, read []byte, err error) {
 }
 
 // serverName returns the host name in the server name extension of a
-// ClientHello. A ClientHello without one names no host; the gateway cannot
-// forward it.
+// ClientHello. The gateway refuses a ClientHello without a host name or
+// with an Encrypted Client Hello extension.
 func serverName(clientHello []byte) (string, error) {
 	rest := cursor(clientHello)
 	var sessionID, cipherSuites, compression, extensions cursor
@@ -119,7 +122,7 @@ func serverName(clientHello []byte) (string, error) {
 	}
 
 	var name string
-	found := false
+	var found, hasECH bool
 	for len(extensions) > 0 {
 		var kind uint16
 		var content cursor
@@ -127,6 +130,7 @@ func serverName(clientHello []byte) (string, error) {
 			return "", &malformed{"has a ClientHello whose extensions do not fit it"}
 		}
 		if kind != extensionSNI {
+			hasECH = hasECH || kind == extensionECH
 			continue
 		}
 		if found {
@@ -145,6 +149,11 @@ func serverName(clientHello []byte) (string, error) {
 			return "", &malformed{"names more than one host, or something that is no host name"}
 		}
 		name = string(host)
+	}
+	// Keep the existing extension errors ahead of the ECH refusal. Outer,
+	// inner and GREASE all use this extension type, so its body is irrelevant.
+	if hasECH {
+		return "", &malformed{"uses Encrypted Client Hello, which the gateway refuses"}
 	}
 	if !found || name == "" {
 		return "", &malformed{"names no host"}

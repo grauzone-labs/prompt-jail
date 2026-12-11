@@ -23,12 +23,14 @@
 //     name on the list resolves to the gateway's own addresses, so that the
 //     client's connection arrives at the gateway. Every other name does not
 //     exist. The gateway asks no other server in either case: it passes no
-//     query on to the outside.
+//     query on to the outside. It has no HTTPS or SVCB records, so it
+//     advertises no Encrypted Client Hello (ECH) configuration.
 //   - TLS. The gateway reads the first message of a handshake, which the
 //     client sends in the clear, takes the host name from it (SNI) and, if
 //     the allow-list holds that host, connects to port 443 of it and passes
 //     every byte on unchanged, the first message included. It refuses a
-//     handshake that names another host, or none.
+//     handshake that names another host, names none, or includes the
+//     encrypted_client_hello extension.
 //   - Plain HTTP. The gateway reads the head of the first request, takes the
 //     host from its Host header and, if the allow-list holds that host,
 //     connects to port 80 of it and passes every byte on unchanged.
@@ -48,11 +50,14 @@
 // content. On a host that serves many names, such as a content-delivery
 // network, that stays possible (ADR 0002).
 //
-// With TLS Encrypted Client Hello (ECH), the gateway checks the visible
-// server name in the outer ClientHello and ignores the
-// encrypted_client_hello extension. The encrypted inner name stays
-// unreadable to the gateway. An allowed host that supports ECH can carry a
-// connection to any origin it serves behind that public name.
+// ECH can hide the host name the client wants. The gateway closes a TLS
+// connection if its first ClientHello carries that extension, including
+// the inner form and the look-alike some clients send even without an
+// encrypted name (GREASE ECH). The gateway cannot reliably tell real ECH
+// from GREASE in that first message (RFC 9849, section 6.2.1). On Linux,
+// set Chrome's EncryptedClientHelloEnabled policy to false in a JSON file
+// in its managed policy directory, or use a client that sends neither ECH
+// nor GREASE ECH. The README lists the policy directories.
 //
 // The gateway reaches an allowed host at whatever address its name resolves
 // to, except the few kinds of address that outsideAddress refuses and the

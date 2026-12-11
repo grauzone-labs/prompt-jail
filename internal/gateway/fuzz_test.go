@@ -18,7 +18,8 @@ import (
 
 func FuzzClientHello(f *testing.F) {
 	whole := clientHello("allowed.example")
-	message := handshakeMessage(handshakeClientHello, helloBody(otherExtension, serverNames(hostNameEntry("allowed.example"))))
+	names := serverNames(hostNameEntry("allowed.example"))
+	message := handshakeMessage(handshakeClientHello, helloBody(otherExtension, names))
 	// Enough small records to fill the read budget before the ClientHello
 	// is complete, followed by a record with a body that will not fit.
 	longHello := tlsRecord(recordHandshake, []byte{handshakeClientHello, 0, 0x40, 0})
@@ -28,6 +29,9 @@ func FuzzClientHello(f *testing.F) {
 	for _, seed := range [][]byte{
 		whole,
 		whole[:len(whole)/2],
+		clientHelloWithExtensions(names, greaseECHExtension()),
+		clientHelloWithExtensions(extension(echWireType, []byte{1}), names),
+		clientHelloWithExtensions(names, []byte{0xfe, 0x0d, 0, 2, 1}), // truncated ECH extension
 		slices.Concat(tlsRecord(recordHandshake, message[:3]), tlsRecord(recordHandshake, message[3:])),
 		tlsRecord(recordHandshake, []byte{handshakeClientHello, 0, 0x40, 0x01}),
 		tlsRecord(recordHandshake, nil),
@@ -35,9 +39,16 @@ func FuzzClientHello(f *testing.F) {
 		[]byte("GET / HTTP/1.1\r\nHost: allowed.example\r\n\r\n"),
 		nil,
 	} {
-		f.Add(seed)
+		f.Add(seed, false)
 	}
-	f.Fuzz(func(t *testing.T, sent []byte) {
+	f.Add([]byte{1}, true)
+	f.Fuzz(func(t *testing.T, sent []byte, asECHPayload bool) {
+		if asECHPayload {
+			// Use the fuzz bytes as an extension body in an otherwise valid
+			// ClientHello. Leave room in the record for the handshake fields.
+			payload := sent[:min(len(sent), maxClientHello/2)]
+			sent = clientHelloWithExtensions(names, extension(echWireType, payload))
+		}
 		reader := bytes.NewReader(sent)
 		host, read, err := readClientHello(reader)
 
@@ -51,6 +62,9 @@ func FuzzClientHello(f *testing.F) {
 		}
 		if err != nil {
 			return
+		}
+		if asECHPayload {
+			t.Error("a ClientHello carrying the ECH extension was accepted")
 		}
 		if host == "" {
 			t.Error("a ClientHello was accepted that names no host")
