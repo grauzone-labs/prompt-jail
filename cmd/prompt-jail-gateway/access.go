@@ -89,7 +89,7 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 	}
 	config.Listen, err = netip.ParseAddrPort(document.Listen)
 	if err != nil {
-		return config, errors.New("listen needs an IP address and port, such as 127.0.0.2:7000")
+		return config, errors.New("listen needs an IP address and port, such as 127.0.0.1:7000")
 	}
 	config.AgentContainer, err = netip.ParseAddr(document.AgentContainer)
 	if err != nil {

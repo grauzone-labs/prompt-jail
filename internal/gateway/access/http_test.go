@@ -101,6 +101,42 @@ func TestAccessRefusesMalformedRequests(t *testing.T) {
 	}
 }
 
+func TestAccessRefusalClosesConnectionsWithIncompleteBodies(t *testing.T) {
+	server := listenAccess(t, testConfig())
+	for _, tc := range []struct {
+		name    string
+		headers string
+		status  int
+	}{
+		{"unauthenticated fixed-length body", "POST / HTTP/1.1\r\nHost: editor.sandbox.localhost\r\nContent-Length: 10", http.StatusUnauthorized},
+		{"unauthenticated chunked body", "POST / HTTP/1.1\r\nHost: editor.sandbox.localhost\r\nTransfer-Encoding: chunked", http.StatusUnauthorized},
+		{"invalid CONNECT with a body", "CONNECT prompt-jail-ssh:22 HTTP/1.1\r\nHost: prompt-jail-ssh:22\r\nContent-Length: 10", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			conn := accessConn(t, server, 3*time.Second)
+			if _, err := io.WriteString(conn, tc.headers+"\r\n\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			reader := bufio.NewReader(conn)
+			response, err := http.ReadResponse(reader, nil)
+			if err != nil {
+				t.Fatalf("waiting for refusal while withholding the body: %v", err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != tc.status || !response.Close {
+				t.Errorf("refusal status and connection close = %d, %v, want %d and true", response.StatusCode, response.Close, tc.status)
+			}
+			if _, err := io.Copy(io.Discard, response.Body); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := reader.ReadByte(); err != io.EOF {
+				t.Fatalf("reading after refusal = %v, want EOF", err)
+			}
+		})
+	}
+}
+
 func TestAccessLimitsRequestAndResponseHeaders(t *testing.T) {
 	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/large-response" {
