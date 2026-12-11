@@ -4,7 +4,7 @@ AI coding agents, such as Claude Code or Codex CLI, run commands, install packag
 
 prompt-jail runs agents in sandboxes. A sandbox isolates an agent: the agent sees only the files, network addresses and secrets you opened for it. Everything else is closed by default. prompt-jail creates and manages sandboxes with the same commands on Linux, on Windows and on Proxmox VE, a server system that runs containers and virtual machines. You need no container knowledge to use it. The [glossary](CONTEXT.md) defines "sandbox" and the other words the project uses.
 
-> **Status: early development.** This repository holds the skeleton of the command-line interface: the `prompt-jail` program, its short alias `pjail`, and the rules every later command follows. The program has two commands, `help` and `version`. No command creates a sandbox yet. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
+> **Status: early development.** This repository holds the skeleton of the command-line interface: the `prompt-jail` program, its short alias `pjail`, and the rules every later command follows. It also holds the backend interface, which every technology that runs sandboxes will be driven through. The program can show its help, its version and, with `backend list`, the backends it knows. No command creates a sandbox yet. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
 
 ## Build
 
@@ -42,7 +42,28 @@ prompt-jail help
 
 # Show the help of one command
 prompt-jail help version
+
+# Show each backend with its capabilities
+prompt-jail backend list
 ```
+
+A backend is a technology that runs sandboxes. prompt-jail knows three: Podman on Linux, WSL Containers on Windows 11 and LXC containers on a Proxmox VE server. Backends differ in what they can do. A capability is something a backend can do, and `backend list` shows which backend has which:
+
+```console
+$ prompt-jail backend list
+BACKEND  DESCRIPTION                            SHARED-FOLDERS
+podman   Podman on Linux                        yes
+wslc     WSL Containers on Windows 11           yes
+proxmox  LXC containers on a Proxmox VE server  no
+
+Capabilities:
+  shared-folders  Can share a folder from your workstation with a sandbox.
+
+This early version of prompt-jail cannot create a sandbox on any backend yet.
+The list does not say which backends you can use from your workstation.
+```
+
+Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 
 Every command follows the same rules:
 
@@ -71,7 +92,9 @@ Run "prompt-jail --help" for usage.
 go test ./...
 ```
 
-All tests are Go tests and need nothing but Go. The tests in `test/e2e` build the program into a temporary folder, create the `pjail` link there and run both names the way a user does: they check the exit code and what the program prints. They leave your `bin` folder alone. The tests in `internal/cli` cover the rules that no command of the program can show yet, with made-up commands: above all what a dry run does to a command that changes something and how a command with commands of its own behaves.
+All tests are Go tests and need nothing but Go. The first run also needs a network connection: one test lists what the program is built from on Windows, and for that Go downloads one more library, which only the Windows build uses. The tests in `test/e2e` build the program into a temporary folder, create the `pjail` link there and run both names the way a user does: they check the exit code and what the program prints. They leave your `bin` folder alone. The tests in `internal/cli` cover, with made-up commands, the rules that the commands of the program cannot show yet. For example, they show how a dry run affects a command that changes state. The program has no such command yet. They also show how a command with commands of its own behaves; `backend` is the only such command of the program, and the tests in `test/e2e` cover it as well.
+
+The tests in and below `internal/backend` need none of the real backends. They run the contract suite, the rules every backend must keep, against a backend that lives in memory. They also run the suite against backends that each break one rule, to show that it finds the breach. The suite checks what a backend does and reports through the interface. In the temporary folders it asks the backend to share, it also compares directory entries, file contents and the file modes reported by Go. That a sandbox is in fact isolated is for later tests to show, which look from inside a sandbox.
 
 Go reuses the result of an earlier run when nothing has changed, and marks it `(cached)`. The tests in `test/e2e` register every file of the repository with Go, so after a change `go test` runs them again instead of reusing the result. One test checks exactly that by running `go test` itself, which takes about two seconds; `go test -short ./...` skips it.
 
@@ -83,6 +106,9 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | --- | --- |
 | `cmd/prompt-jail` | The one program. It only starts the command-line interface. Its alias `pjail` is a link to it, not a program of its own. |
 | `internal/cli` | The command-line interface: commands, options, help, output and errors. Its package comment in `cli.go` lists the rules and the steps to add a command. |
+| `internal/backend` | The backend interface: what prompt-jail asks of a technology that runs sandboxes, and the capabilities a backend declares. Its package comment in `backend.go` describes the interface and lists the steps to add an adapter, the code that drives one backend. |
+| `internal/backend/backendtest` | The contract suite: the rules of the backend interface as tests that every adapter must pass. |
+| `internal/backend/fake` | A backend that lives in memory, for tests. It is not part of the program. |
 | `internal/version` | The version of the running build. |
 | `test/e2e` | End-to-end tests of the built program and its alias. |
 | `CONTEXT.md` | The glossary: the words the project uses for its parts. |

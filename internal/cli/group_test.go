@@ -7,9 +7,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// The program has no command yet that has commands of its own, apart from
-// prompt-jail itself. These tests add one, built the way the package comment
-// tells: "box" with the command "open".
+// These tests show what commandGroup does on a command that is made up, so
+// that they do not depend on the commands of the program: "box" with the
+// command "open", built the way the package comment tells.
 func boxGroup() *cobra.Command {
 	box := commandGroup(&cobra.Command{
 		Use:     "box [command] [options]",
