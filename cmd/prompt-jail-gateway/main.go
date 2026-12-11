@@ -71,6 +71,8 @@ Network modes:
              address, add its name to the --allow-list file. TCP forwards
              use their own ports. TLS still refuses ECH and GREASE ECH.
              Chrome and Chromium need ECH disabled in their policy.
+             If audited HTTPS to an unlisted name closes without an alert,
+             try plain HTTP to that name to see a destination refusal.
 
 Use --forward once per gateway-port=host:port entry. Connect from the agent
 container to host:gateway-port. Use --workstation-service once per
