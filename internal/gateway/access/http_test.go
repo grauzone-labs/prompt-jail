@@ -207,6 +207,13 @@ func TestAccessTimesOutBeforeReceivingUpstreamHeaders(t *testing.T) {
 	if response.StatusCode != http.StatusBadGateway {
 		t.Errorf("status = %d, want 502", response.StatusCode)
 	}
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "timed out") {
+		t.Errorf("timeout response = %q, want a timeout diagnostic", body)
+	}
 	assertTenSecondTimeout(t, start)
 }
 

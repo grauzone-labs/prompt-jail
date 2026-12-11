@@ -8,8 +8,9 @@
 // SSH, changing a route or rotating the token revokes affected connections.
 //
 // The listener serves up to 512 connections across both protocols. It
-// allows 10 seconds to send a request header and 10 seconds to dial an
-// upstream. Request and response headers are limited to about 64 KiB,
+// allows 10 seconds for request headers, 10 seconds to dial an upstream,
+// and 10 seconds for the tool's response headers after sending the request.
+// Request and response headers are limited to about 64 KiB,
 // including a small parsing allowance in Go's HTTP server.
 //
 // # Changing this package

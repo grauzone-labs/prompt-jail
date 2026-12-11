@@ -302,7 +302,7 @@ The access listener uses plain HTTP on the published loopback port. For remote u
 
 Tools serve content from the agent container. The gateway drops Early Hints and sends a Content Security Policy that limits resource loads, WebSockets and form submissions to the tool's origin, with allowances for embedded data, blob URLs for tool resources and inline or dynamically evaluated scripts. Tools that load assets from a CDN need to serve those assets from their own origin. Browser navigation uses the workstation's network. WebRTC and DNS prefetch can also use that network in browsers that ignore the gateway's WebRTC and DNS-prefetch controls. [Content Security Policy](https://www.w3.org/TR/CSP3/#directive-webrtc) · [DNS prefetch control](https://secure-headers-project.owasp.org/response-headers/)
 
-A local program can temporarily exhaust all 512 inbound connection slots. Unauthenticated connections have a 10-second header deadline, and the gateway closes refused requests without waiting for the rest of their bodies. Repeated connection attempts can still keep the listener busy.
+A local program can temporarily exhaust all 512 inbound connection slots. Each request has a 10-second deadline for its headers, and the gateway closes refused requests without waiting for the rest of their bodies. Repeated connection attempts can still keep the listener busy. Once the gateway has sent a request to a tool, the tool has 10 seconds to send its response headers. A timeout returns 502.
 
 ## Test
 

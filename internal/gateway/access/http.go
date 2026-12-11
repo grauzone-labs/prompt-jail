@@ -23,7 +23,12 @@ func (s *Server) proxy(port uint16) http.Handler {
 	proxy := &httputil.ReverseProxy{
 		Transport: s.transport,
 		ErrorLog:  quietHTTPLog,
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			var timeout net.Error
+			if errors.As(err, &timeout) && timeout.Timeout() {
+				accessError(w, "The gateway timed out while connecting to the service or waiting for its response headers.", http.StatusBadGateway)
+				return
+			}
 			accessError(w, "The gateway could not reach the service in the agent container.", http.StatusBadGateway)
 		},
 		ModifyResponse: func(response *http.Response) error {
@@ -124,7 +129,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		subtle.ConstantTimeCompare(digest[:], s.policy.token[:]) != 1 {
 		s.mu.Unlock()
 		w.Header().Set(challengeHeader, `Basic realm="prompt-jail"`)
-		accessError(w, "The per-sandbox access token is required.", unauthorized)
+		accessError(w, "Sign in with the user name "+authUser+" and the per-sandbox access token.", unauthorized)
 		return
 	}
 	target := s.policy.routeFor(host)
