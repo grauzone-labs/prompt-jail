@@ -200,14 +200,14 @@ Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web inte
 | `agent_container` | Startup | The agent container's IP address on its internal network. |
 | `user_facing_ssh_port` | Startup | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable user-facing SSH. |
 | `token` | Reload | The per-sandbox token for inbound requests. |
-| `routes` | Reload | A map from each tool's host name to the port its service listens on in the agent container. |
+| `routes` | Reload | A map from each tool's `.localhost` host name to the port its service listens on in the agent container. |
 | `user_facing_ssh` | Reload | Whether the user-facing SSH relay is enabled. Defaults to `false`. |
 
 Each complete access configuration requires `listen`, `agent_container` and `token`. The access listener and agent container use different IP addresses, and neither can use an egress address given to `--listen`.
 
 Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes its `Authorization` header before forwarding and replaces the tool's cache policy with `Cache-Control: no-store`. It issues the Basic challenge itself and suppresses authentication challenges from the tool. A tool can use its own session cookies for authentication.
 
-Route names must have at least two labels. They match exactly, ignoring case and a trailing dot. A request to an unknown host gets 404 after authentication. Each tool's service must listen on the agent container's internal address. Use distinct tool host names under `.localhost`, such as `editor.<sandbox-name>.localhost`. Browsers can share cookies across ports that use the same host name.
+Route names must end in `.localhost`. They match exactly, ignoring case and a trailing dot. A request to an unknown host gets 404 after authentication. Each tool's service must listen on the agent container's internal address. Use a distinct host name for each sandbox, such as `editor.<sandbox-name>.localhost`. Browsers can share cookies across ports that use the same host name.
 
 #### Try inbound access directly on Linux
 
@@ -265,7 +265,7 @@ If the file is absent or invalid when the gateway starts, DNS and egress still s
 
 #### Browser and local access limits
 
-The access listener uses plain HTTP on the published loopback port. For remote use, carry that port inside an encrypted tunnel such as SSH port forwarding and keep the browser URL on `http://`. An HTTPS front end needs its own origin handling. The gateway refuses cross-origin and same-site browser requests identified by `Origin` or `Sec-Fetch-Site`, including requests between two tool host names. This check depends on the browser sending those headers.
+The access listener uses plain HTTP on the published loopback port. For remote use, carry that port inside an encrypted tunnel and keep the browser URL on `http://`. An HTTPS front end needs its own origin handling. The gateway refuses cross-origin and same-site browser requests identified by `Origin` or `Sec-Fetch-Site`, including requests between two tool host names. It requires `.localhost` route names so browsers that treat them as trustworthy can send fetch metadata over HTTP. Use a browser that sends these headers. [Secure Contexts](https://www.w3.org/TR/secure-contexts/#is-origin-trustworthy) · [Fetch Metadata](https://www.w3.org/TR/fetch-metadata/#sec-fetch-site-header)
 
 Tools serve content from the agent container. The gateway's Content Security Policy limits resource loads, WebSockets and form submissions to the tool's origin, with allowances for embedded data, blob URLs for tool resources and inline or dynamically evaluated scripts. Tools that load assets from a CDN need to serve those assets from their own origin. Browser navigation can still reach other origins using the workstation's network. A program on the workstation can also temporarily use all 512 inbound connection slots by keeping connections open.
 

@@ -251,9 +251,11 @@ func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 	server := proxyAccessTo(t, upstream)
 	rejected := testConfig()
 	rejected.Token = "replacement-token-that-would-close-old-access"
-	rejected.Routes = map[string]uint16{"localhost.": 8080}
-	if err := server.Update(rejected); err == nil {
-		t.Fatal("gateway accepted a local single-label route")
+	for _, host := range []string{"localhost.", "editor.sandbox.lan"} {
+		rejected.Routes = map[string]uint16{host: 8080}
+		if err := server.Update(rejected); err == nil {
+			t.Fatalf("gateway accepted route %q outside .localhost", host)
+		}
 	}
 	rejected.Routes = nil
 	rejected.Listen = netip.MustParseAddrPort("127.0.0.4:0")

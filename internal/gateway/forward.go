@@ -6,7 +6,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/grauzone-labs/prompt-jail/internal/gateway/relay"
+	streamrelay "github.com/grauzone-labs/prompt-jail/internal/gateway/relay"
 )
 
 // A protocol is one of the two kinds of connection the gateway forwards. In
@@ -145,7 +145,7 @@ func (g *Gateway) refuse(conn net.Conn, write refusalWriter, r refusal) {
 	// reset it, and the reset can overtake the answer. So say that the
 	// gateway is done sending, and take what the client still sends for a
 	// moment.
-	if relay.CloseWrite(conn) != nil || conn.SetReadDeadline(time.Now().Add(g.limits.farewell)) != nil {
+	if streamrelay.CloseWrite(conn) != nil || conn.SetReadDeadline(time.Now().Add(g.limits.farewell)) != nil {
 		return
 	}
 	_, _ = io.CopyN(io.Discard, conn, maxFarewell)
@@ -161,9 +161,9 @@ func (g *Gateway) relay(a, b net.Conn) {
 	done := make(chan struct{})
 	g.run(func() {
 		defer close(done)
-		relay.CopyDirection(a, b)
+		streamrelay.CopyDirection(a, b)
 	})
-	relay.CopyDirection(b, a)
+	streamrelay.CopyDirection(b, a)
 	<-done
 }
 
