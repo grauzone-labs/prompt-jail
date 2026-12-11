@@ -90,6 +90,15 @@ A definition is a YAML file that describes a module, an agent or a tool you can 
 prompt-jail definition preview team-tools.yaml
 ```
 
+The catalogue holds the definitions of available components. List its agents or modules with:
+
+```sh
+prompt-jail agent list --available
+prompt-jail module list
+```
+
+Both commands show the catalogue version and where it came from. A build configured with the publisher uses a verified catalogue when it can reach the publisher and the embedded baseline when it is offline. Regular source builds use the embedded baseline, which is empty until component definitions are published. See the [catalogue format](docs/catalogue.md) for publisher setup and JSON output.
+
 Every command follows the same rules:
 
 | Rule | What it means |
