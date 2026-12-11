@@ -44,7 +44,8 @@ What the gateway does:
   - It answers the DNS queries of the agent container, with which programs
     ask for the address of a host name. For a permitted host name it answers
     with its own address. For other names it answers that the name does not
-    exist. It sends no DNS queries outside the sandbox on the client's behalf.
+    exist. It answers client DNS queries locally. It looks up destination
+    names when opening outbound connections.
   - It forwards a TLS connection (HTTPS, for example) to port 443 of the host
     that the connection names when it begins, and a plain HTTP connection to
     port 80 of the host in its Host header, when the network mode permits it.
@@ -59,16 +60,21 @@ difference. Empty lines and lines that start with # are skipped. The gateway
 reads the file once, when it starts.
 
 Network modes:
-  allowlist  Use the allow-list and explicit TCP forwards (default).
+  allowlist  Use the allow-list, TCP forwards and workstation services
+             (default).
   none       Block all egress, including explicit TCP forwards.
-  full       Allow any valid host name for HTTP and TLS and audit outbound
-             attempts. Explicit TCP forwards still use dedicated ports.
+  full       Allow HTTP and TLS to public destinations by host name and
+             audit outbound attempts. Private destinations need an
+             explicit grant. The TLS listener still refuses ECH and GREASE
+             ECH. Chrome and Chromium need ECH disabled in their policy.
 
-Use --forward once per gateway-port=host:port TCP forward. Use
---workstation-service once per name=address:port grant. In the agent
-container, connect to name.workstation.internal on that same port.
+Use --forward once per gateway-port=host:port entry. Connect from the agent
+container to host:gateway-port. Use --workstation-service once per
+name=address:port grant. Connect to name.workstation.internal on that same
+port. Both dedicated listeners pass bytes to a fixed target, without
+reading a client's TLS handshake.
 
-When it starts, the gateway prints how many host names it allows and where
+At startup the gateway prints the active mode or allow-list size and where
 it listens. With --audit-log, it appends host-only JSON records for outbound
 attempts to the given file. In full mode without that option, it writes those
 records to stderr. Stop it with Ctrl+C or SIGTERM.
@@ -91,8 +97,26 @@ Examples:
   # Let the system choose the ports.
   prompt-jail-gateway --listen 127.0.0.1 --dns-port 0 --tls-port 0 --http-port 0
 
+  # Block egress even with an allow-list loaded.
+  prompt-jail-gateway --listen 127.0.0.1 --network-mode none \
+      --allow-list bin/allow-list.txt --dns-port 1053 --tls-port 8443 \
+      --http-port 8080
+
+  # Allow public host names and append audit records to a file.
+  prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
+      --audit-log bin/egress.jsonl \
+      --dns-port 1053 --tls-port 8443 --http-port 8080
+
+  # Send TCP traffic on gateway port 18080 to example.com port 80.
+  prompt-jail-gateway --listen 127.0.0.1 --forward 18080=example.com:80 \
+      --dns-port 1053 --tls-port 8443 --http-port 8080
+
   # In a gateway container: allow the host names in a file
   prompt-jail-gateway --listen 10.89.0.2 --allow-list /etc/allow-list
+
+  # In a gateway container: replace 192.0.2.7 with the workstation address.
+  prompt-jail-gateway --listen 10.89.0.2 \
+      --workstation-service model=192.0.2.7:11434
 
 Options:
 %s
@@ -262,8 +286,16 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	case <-stop:
 		return commandline.ExitOK
 	case <-g.Failed():
-		return internalError(stderr, g.Err().Error())
+		return reportGatewayFailure(stderr, g.Err())
 	}
+}
+
+func reportGatewayFailure(stderr io.Writer, err error) int {
+	if _, ok := errors.AsType[*gateway.EgressAuditError](err); ok {
+		fmt.Fprintf(stderr, "prompt-jail-gateway: %s\n%s\n", terminal.Line(err.Error()), stoppedMessage)
+		return commandline.ExitFailure
+	}
+	return internalError(stderr, err.Error())
 }
 
 // internalError reports an error in the gateway's own code.
@@ -296,13 +328,22 @@ func startProblem(err error) string {
 	if !errors.As(err, &listen) {
 		return err.Error()
 	}
-	if listen.Service == gateway.ServiceTCP && errors.Is(err, syscall.EADDRINUSE) {
-		return err.Error() + "\nAnother program uses this port. Stop it or change the dedicated port."
-	}
 	switch {
 	case errors.Is(err, syscall.EACCES):
+		switch listen.Service {
+		case gateway.ServiceTCPForward:
+			return err.Error() + "\nGive the gateway permission to bind this port or choose another gateway port in --forward."
+		case gateway.ServiceWorkstation:
+			return err.Error() + "\nThe gateway listens on the service's own port. Give it permission to bind the port or run the workstation service on a different port."
+		}
 		return err.Error() + "\nPorts below 1024 need special rights on most systems. To try the gateway out, choose other ports with --dns-port, --tls-port and --http-port."
 	case errors.Is(err, syscall.EADDRINUSE):
+		switch listen.Service {
+		case gateway.ServiceTCPForward:
+			return err.Error() + "\nFree the port on the listen address or choose another gateway port in --forward."
+		case gateway.ServiceWorkstation:
+			return err.Error() + "\nThe gateway listens on the service's own port. Free it on the listen address or run the workstation service on a different port."
+		}
 		return err.Error() + "\nAnother program uses this port. Stop it, or choose another port with --dns-port, --tls-port or --http-port."
 	case errors.Is(err, syscall.EADDRNOTAVAIL):
 		return err.Error() + fmt.Sprintf("\nThis machine has no address %v. --listen takes an address that this machine or container has, such as 127.0.0.1.", listen.Address.Addr())

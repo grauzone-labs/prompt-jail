@@ -212,24 +212,15 @@ func refuseHeadRequest(w io.Writer, r refusal) bool {
 }
 
 // writeRequestRefusal sends an HTTP status and a plain-text explanation.
-// For HEAD it sends the same headers and omits the body. It quotes the
-// client-supplied host name to escape any control characters.
+// For HEAD it sends the same headers and omits the body.
 func writeRequestRefusal(w io.Writer, r refusal, headersOnly bool) (wrote bool) {
-	var status, why string
+	var status string
+	why := r.detail
 	switch r.reason {
 	case notAllowed:
 		status = "403 Forbidden"
-		why = r.detail
-		if why == "" {
-			why = fmt.Sprintf("the host %q is not on the allow-list of this sandbox", r.host)
-		}
 	case notReached:
 		status = "502 Bad Gateway"
-		if r.mode == ModeFull {
-			why = fmt.Sprintf("the gateway could not reach the host %q: %s", r.host, r.detail)
-		} else {
-			why = fmt.Sprintf("the host %q is on the allow-list of this sandbox, but the gateway could not reach it: %s", r.host, r.detail)
-		}
 	default:
 		status = "400 Bad Request"
 		why = "the request " + r.detail

@@ -104,6 +104,9 @@ _Avoid_: Whitelist, firewall rules, egress policy
 One of `allowlist`, `none` and `full`. All three are enforced by the gateway.
 _Avoid_: Network policy, profile
 
+**TCP forward**:
+An explicit `host:port` entry that opens one dedicated gateway port. The gateway passes the byte stream to that host and port.
+
 **Workstation service**:
 A service on the workstation that a sandbox may reach because the user allowed it by name and one port; the gateway forwards that port only.
 _Avoid_: Host service, host access, localhost access

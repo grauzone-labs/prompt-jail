@@ -35,11 +35,13 @@
 //   - Dedicated TCP ports. Each port forwards to the configured host and
 //     port. Workstation services use a fixed numeric destination and are
 //     available under <name>.workstation.internal on their configured port.
+//     The destination of a dedicated listener is fixed at startup, and
+//     ECH does not affect it.
 //
-// The allowlist mode permits HTTP and TLS to listed names. The full mode
-// allows any valid external host name on those listeners, and requires an
-// audit log. Both modes also allow dedicated TCP forwards. The none mode
-// refuses all outbound access.
+// The allowlist mode permits HTTP and TLS to listed names. Full mode
+// also permits unlisted names that resolve to public addresses and
+// requires an audit writer. Both modes allow dedicated TCP ports. None
+// mode refuses all outbound access.
 //
 // The gateway never terminates TLS. It holds no key and no certificate, and
 // takes no part in a handshake: all it ever sends in TLS is the unencrypted
@@ -72,15 +74,17 @@
 // interface and stops trying if it cannot read the interface addresses.
 // Configured workstation addresses are accessible through their dedicated
 // listeners only.
-// It does not keep an allowed name from resolving to a private
-// address. Keeping the workstation and other sandboxes out of reach, and
-// keeping an answer to a DNS query with a forged sender inside the sandbox,
-// is the task of the network that a backend builds around the gateway.
+// Explicit allow-list entries and TCP forwards may resolve to private
+// addresses. Keeping the workstation and other sandboxes out of reach,
+// and keeping an answer to a DNS query with a forged sender inside the
+// sandbox, is the task of the network a backend builds around the gateway.
 // ADR 0002's guarantee that DNS cannot carry data out depends on that
 // network blocking forged senders.
 //
 // When configured with an audit log, the gateway records the permitted
 // name before attempting the connection. Audit write errors stop it.
+// Collection on the workstation and auditing refused names are separate
+// work in issue #14.
 //
 // # Limits
 //

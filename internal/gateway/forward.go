@@ -36,12 +36,7 @@ type refusalWriter func(w io.Writer, r refusal) (wrote bool)
 // A refusal says why the gateway does not forward a connection.
 type refusal struct {
 	reason reason
-	mode   NetworkMode
-	// host is the name the client gave, for notAllowed and notReached.
-	host string
-	// detail says more, in words for the client: what is wrong with the
-	// beginning, for notUnderstood, and what kept the gateway from the
-	// host, for notReached.
+	// detail is the explanation in words for the client.
 	detail string
 }
 
@@ -98,7 +93,7 @@ func (g *Gateway) forwardConnection(conn net.Conn, p *protocol) {
 	}
 	host, allowed := g.namedHost(beginning.host)
 	if !allowed {
-		r := refusal{reason: notAllowed, mode: g.mode, host: beginning.host}
+		r := refusal{reason: notAllowed}
 		switch {
 		case g.mode == ModeNone:
 			r.detail = "the network mode of this sandbox is none"
@@ -106,6 +101,8 @@ func (g *Gateway) forwardConnection(conn net.Conn, p *protocol) {
 			r.detail = fmt.Sprintf("the name %q is reserved for dedicated workstation service ports", host)
 		case g.mode == ModeFull:
 			r.detail = fmt.Sprintf("the request does not name a valid host: %q", beginning.host)
+		default:
+			r.detail = fmt.Sprintf("the host %q is not on the allow-list of this sandbox", beginning.host)
 		}
 		g.refuse(conn, beginning.refuse, r)
 		return
@@ -114,9 +111,13 @@ func (g *Gateway) forwardConnection(conn net.Conn, p *protocol) {
 	if !g.auditEgress(host) {
 		return
 	}
-	there, err := g.reach(host, p.port)
+	there, err := g.reachHost(host, p.port, g.needsPublicAddress(host))
 	if err != nil {
-		g.refuse(conn, beginning.refuse, refusal{reason: notReached, mode: g.mode, host: host, detail: err.Error()})
+		detail := fmt.Sprintf("the gateway could not reach the host %q: %s", host, err)
+		if g.mode != ModeFull {
+			detail = fmt.Sprintf("the host %q is on the allow-list of this sandbox, but the gateway could not reach it: %s", host, err)
+		}
+		g.refuse(conn, beginning.refuse, refusal{reason: notReached, detail: detail})
 		return
 	}
 	tracked := g.track(there)

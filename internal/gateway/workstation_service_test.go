@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"testing"
@@ -41,12 +40,12 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 			}
 			world.expectUntouched(t)
 
-			sendThroughPort(t, g, port, host)
-			otherPort := unusedGatewayPort(t)
-			if conn, err := net.DialTimeout("tcp", netip.AddrPortFrom(loopback, otherPort).String(), patience); err == nil {
-				conn.Close()
-				t.Errorf("another port %d accepted a connection", otherPort)
+			for _, endpoint := range g.Endpoints() {
+				if endpoint.Service == ServiceWorkstation && endpoint.Address.Port() != port {
+					t.Errorf("another port %v was opened for the workstation service", endpoint.Address)
+				}
 			}
+			sendThroughPort(t, g, ServiceWorkstation, port, host)
 			status, _ = request(t, g, "GET / HTTP/1.1\r\nHost: other.example\r\n\r\n")
 			if status != http.StatusBadGateway {
 				t.Errorf("HTTP request for an alternate name resolving to the workstation = %d, want 502", status)

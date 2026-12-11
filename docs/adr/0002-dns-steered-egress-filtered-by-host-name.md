@@ -20,4 +20,5 @@ Traffic from the agent container has to reach the gateway, and the gateway has t
 - Allow-lists are per host name, not per path. A request to an allowed host on a shared content-delivery network can carry a different inner host; that stays possible.
 - The audit log has host names for general traffic and full addresses only for brokered Git.
 - The three network modes `allowlist`, `none` and `full` all stay behind the gateway. `none` overrides declared hosts; `full` allows every host name but keeps logging, the protocol limit and the isolation from the workstation and other sandboxes.
+- In `full`, reaching a private destination by host name still requires an allow-list entry or a dedicated TCP forward. The backend supplies network isolation for the workstation and other sandboxes.
 - A workstation service is allowed by name and one port; the gateway presents it under a fixed internal name and forwards that port only.

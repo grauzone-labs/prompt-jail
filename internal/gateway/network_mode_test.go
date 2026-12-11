@@ -96,6 +96,32 @@ func TestNetworkModeFullForwardsNamesAndAuditsThem(t *testing.T) {
 	}
 }
 
+func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing.T) {
+	world := &outside{}
+	host := startHTTPHost(t)
+	for _, address := range []string{"10.0.2.2", "100.64.1.1", "198.18.1.1", "fc00::1"} {
+		world.serve(netip.AddrPortFrom(netip.MustParseAddr(address), 80).String(), host)
+	}
+	world.resolvesTo("unlisted.example", "10.0.2.2", "100.64.1.1", "198.18.1.1", "fc00::1")
+	world.resolvesTo("granted.example", "10.0.2.2")
+	g := startConfiguredGateway(t, world, Config{Mode: ModeFull, EgressAudit: io.Discard,
+		AllowList: allowList(t, "granted.example"),
+	})
+	for _, tc := range []struct {
+		host string
+		want int
+	}{
+		{"unlisted.example", http.StatusBadGateway},
+		{"granted.example", http.StatusOK},
+	} {
+		status, _ := request(t, g, "GET / HTTP/1.1\r\nHost: "+tc.host+"\r\n\r\n")
+		if status != tc.want {
+			t.Errorf("HTTP to %s = %d, want %d", tc.host, status, tc.want)
+		}
+	}
+	world.expectReached(t, "lookup unlisted.example.", "lookup granted.example.", "connect 10.0.2.2:80")
+}
+
 func TestNetworkModeNoneLeavesDedicatedPortsClosed(t *testing.T) {
 	first, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -117,7 +143,7 @@ func TestNetworkModeNoneLeavesDedicatedPortsClosed(t *testing.T) {
 		}},
 	})
 	for _, endpoint := range g.Endpoints() {
-		if endpoint.Service == ServiceTCP {
+		if endpoint.Service == ServiceTCPForward || endpoint.Service == ServiceWorkstation {
 			t.Errorf("none mode opened a dedicated endpoint: %v", endpoint)
 		}
 	}

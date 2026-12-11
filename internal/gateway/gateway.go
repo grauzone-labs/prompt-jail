@@ -28,7 +28,7 @@ type Config struct {
 	PortForwards []PortForward
 	// WorkstationServices open one TCP port per named workstation service.
 	WorkstationServices []WorkstationService
-	// AllowList holds the host names the sandbox may reach. Nil allows none.
+	// AllowList grants access to specific host names. Nil grants no names.
 	AllowList *AllowList
 	// Addresses are the gateway's addresses on the sandbox's internal
 	// network, at least one. The gateway listens on each of them and gives
@@ -53,8 +53,8 @@ type Config struct {
 	// both sides when the client finishes sending.
 	//
 	// Resolve and Connect are the only two ways by which the gateway looks
-	// anything up or opens a connection. It calls them for a host on the
-	// allow-list alone, and it never hands Connect a loopback, link-local,
+	// anything up or opens a connection. It calls them only for permitted
+	// destinations and never hands Connect a loopback, link-local,
 	// unspecified or multicast address, nor an address found on the gateway's
 	// machine when it checks before connecting. Both must return when their
 	// context ends. The gateway ends it when the time for reaching a host
@@ -97,8 +97,8 @@ type limits struct {
 	// farewell is the time the gateway keeps reading from a client it has
 	// refused, so that its answer arrives; see Gateway.refuse.
 	farewell time.Duration
-	// connections is the number of connections that each of the two
-	// forwarding services handles at a time; further ones wait.
+	// connections limits each of HTTP, TLS and the shared dedicated TCP
+	// listener group. Further connections wait.
 	connections int
 	// dnsConnections is the number of DNS connections over TCP at a time.
 	dnsConnections int
@@ -116,10 +116,11 @@ var defaultLimits = limits{
 type Service string
 
 const (
-	ServiceDNS  Service = "DNS"
-	ServiceTLS  Service = "TLS"
-	ServiceHTTP Service = "HTTP"
-	ServiceTCP  Service = "TCP"
+	ServiceDNS         Service = "DNS"
+	ServiceTLS         Service = "TLS"
+	ServiceHTTP        Service = "HTTP"
+	ServiceTCPForward  Service = "TCP"
+	ServiceWorkstation Service = "Workstation"
 )
 
 // An Endpoint is an address on which the gateway offers a service.
@@ -233,6 +234,9 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	if err := cfg.Mode.Validate(); err != nil {
 		return nil, err
 	}
+	if cfg.Mode == "" {
+		cfg.Mode = ModeAllowList
+	}
 	if cfg.Mode == ModeFull && cfg.EgressAudit == nil {
 		return nil, errors.New("network mode full requires an egress audit log")
 	}
@@ -265,10 +269,10 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 		connect:            cfg.Connect,
 		limits:             limits,
 		places: map[Service]chan struct{}{
-			ServiceDNS:  make(chan struct{}, limits.dnsConnections),
-			ServiceTLS:  make(chan struct{}, limits.connections),
-			ServiceHTTP: make(chan struct{}, limits.connections),
-			ServiceTCP:  make(chan struct{}, limits.connections),
+			ServiceDNS:        make(chan struct{}, limits.dnsConnections),
+			ServiceTLS:        make(chan struct{}, limits.connections),
+			ServiceHTTP:       make(chan struct{}, limits.connections),
+			ServiceTCPForward: make(chan struct{}, limits.connections),
 		},
 		ctx:    ctx,
 		cancel: cancel,

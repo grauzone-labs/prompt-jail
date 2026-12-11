@@ -120,8 +120,8 @@ The gateway decides by host name what an agent may reach. In the default `allowl
 | The agent container | What the gateway does |
 | --- | --- |
 | Asks for the address of a host name (a DNS query) | For a permitted name, it answers with its own address, so that the connection comes to the gateway. For every other name, it answers that the name does not exist. The gateway answers DNS queries locally. |
-| Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name that the connection states at its beginning, before the encryption starts. If the allow-list holds that host, it connects to port 443 of the host and passes every byte on unchanged. Otherwise it refuses the connection. |
-| Sends a plain HTTP request | It reads the host name in the request's `Host` header. If the allow-list holds that host, it connects to port 80 of the host and passes every byte on unchanged. Otherwise it answers with an error that says why. |
+| Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name at the start of the handshake. When the network mode permits the connection, the gateway dials port 443 of that host and passes every byte through. |
+| Sends a plain HTTP request | It reads the host name in the request's `Host` header and dials port 80 when the network mode permits the connection. When the gateway refuses it, the HTTP response explains why. |
 | Connects to a dedicated TCP port | The gateway forwards the byte stream to that port's configured destination. |
 
 The gateway never decrypts TLS. It holds no key or certificate. Traffic encrypted between the agent container and an allowed host stays unreadable to the gateway.
@@ -194,16 +194,41 @@ Set `--network-mode` at startup.
 | Mode | Outbound access |
 | --- | --- |
 | `allowlist` (default) | HTTP and TLS to listed host names, plus configured TCP forwards and workstation services. |
-| `none` | DNS returns NXDOMAIN for host names. HTTP and TLS are refused. Dedicated TCP ports stay closed. |
-| `full` | HTTP and TLS to any valid host name outside the reserved workstation namespace, subject to the gateway's usual destination checks. Other TCP protocols still need a dedicated port. The gateway audits outbound attempts. |
+| `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
+| `full` | HTTP and TLS by host name, with audited connection attempts. Private destinations still require an allow-list entry or a dedicated TCP forward. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
 
-`--forward 15432=db.example:5432` lets the agent connect to `db.example:15432` through the gateway. The gateway answers DNS for `db.example` and forwards its port 15432 to port 5432 on that host. Add the bare host to the allow-list separately if the agent also needs HTTP or TLS access through the standard listeners in `allowlist` mode.
+For example, run the gateway in `full` mode and send an HTTPS request from a second terminal. The gateway prints an event such as `{"event":"egress","host":"example.com"}` on stderr.
 
-`--workstation-service model=192.0.2.7:11434` gives the agent access to `model.workstation.internal:11434`. Use a workstation address reachable from the gateway and a port reserved on its sandbox-facing addresses. The gateway dials that numeric address on port 11434 directly. General forwarding excludes configured workstation addresses, and DNS answers under `workstation.internal` are reserved for configured services.
+```sh
+bin/prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
+    --dns-port 1053 --tls-port 8443 --http-port 8080
+curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.com/
+```
 
-Repeat either option to add another dedicated port. Use distinct gateway ports for DNS, HTTP, TLS and every TCP forward. Dedicated TCP forwards pass bytes as-is to their configured targets.
+The gateway records one host-only JSON event before each authorized outbound connection attempt. Use `--audit-log /path/to/egress.jsonl` to append these events to a file. If a write fails, the gateway reports the log error and stops forwarding. Refused names and collection into the workstation's audit log are tracked separately in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
-The audit log records one JSON line per authorized outbound connection attempt with the host name and event type. Use `--audit-log /path/to/egress.jsonl` to append to a file. In `full` mode the gateway writes these records to stderr if you omit the file. A write failure stops the gateway.
+#### TCP forward
+
+`--forward 15432=db.example:5432` makes `db.example` resolve to the gateway. The agent connects to `db.example:15432` and reaches port 5432 on the destination. Use a DNS host name as the destination. In `allowlist` mode, add the bare name to the allow-list separately to enable HTTP or TLS through the standard listeners.
+
+To try a TCP forward by hand, stop any earlier gateway listening on these ports, then start this one from the first terminal. From a second terminal, check the DNS answer and send an HTTP request through the dedicated port.
+
+```sh
+bin/prompt-jail-gateway --listen 127.0.0.1 --forward 18080=example.com:80 \
+    --dns-port 1053 --tls-port 8443 --http-port 8080
+dig @127.0.0.1 -p 1053 example.com
+curl --noproxy '*' -i --connect-to example.com:80:127.0.0.1:18080 http://example.com/
+```
+
+The DNS answer is `127.0.0.1`, and the HTTP status line comes from the destination. If the gateway closes or resets the TCP connection without a reply, check that the gateway can resolve the destination and reach its port.
+
+#### Workstation service
+
+`--workstation-service model=192.0.2.7:11434` gives the agent access to `model.workstation.internal:11434`. Replace `192.0.2.7` with the workstation's address as seen from the gateway. This needs a gateway running on another machine or in a separate network namespace, such as a gateway container. In the direct workstation example, the gateway refuses loopback and its own interface addresses. It also refuses link-local addresses, including the default workstation mapping in rootless Podman with pasta. [Podman network options](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
+
+The gateway listens on the service's own port. That port must be free on every `--listen` address and different from the DNS, TLS and HTTP ports. Ask the gateway for `model.workstation.internal`, then use the service's normal client to connect on port 11434. If the connection closes without a response, check that the service is listening on the configured workstation address and that the gateway can reach it. Standard HTTP and TLS forwarding cannot reach configured workstation addresses, and names under `workstation.internal` are reserved for configured services.
+
+TCP forwards and workstation services send bytes to a destination fixed at startup. They do not inspect TLS, so ECH does not affect the choice of destination.
 
 ### What the gateway cannot do
 
@@ -257,7 +282,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `internal/cli` | The command-line interface: commands, options, help, output and errors. Its package comment in `cli.go` lists the rules and the steps to add a command. |
 | `internal/commandline` | Exit codes and command-line diagnostics shared by `prompt-jail` and `prompt-jail-gateway`. |
 | `internal/definition` | Definitions: reads one from YAML, checks it against the schema and derives the hosts it needs. |
-| `internal/gateway` | The gateway: DNS answers from the allow-list, and forwarding of TLS and plain HTTP by host name. Its package comment in `doc.go` says what it does and what it does not. |
+| `internal/gateway` | Gateway DNS, network modes, HTTP and TLS forwarding, dedicated TCP ports and outbound audit events. |
 | `internal/helper` | The helper: it supervises services, acts as the first process of the agent container and serves the management endpoint. |
 | `internal/terminal` | Escaping for text shown in a terminal. |
 | `internal/version` | The version of the running build. |

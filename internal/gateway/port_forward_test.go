@@ -40,13 +40,13 @@ func TestPortForwardUsesOnlyItsDedicatedTCPListener(t *testing.T) {
 	}
 	world.expectUntouched(t)
 
-	sendThroughPort(t, g, port, host)
+	sendThroughPort(t, g, ServiceTCPForward, port, host)
 	world.expectReached(t, "lookup database.example.", "connect 203.0.113.1:5432")
 }
 
-func sendThroughPort(t *testing.T, g *Gateway, port uint16, host *rawHost) {
+func sendThroughPort(t *testing.T, g *Gateway, service Service, port uint16, host *rawHost) {
 	t.Helper()
-	conn := connect(t, g, ServiceTCP)
+	conn := connect(t, g, service)
 	if got := conn.RemoteAddr().(*net.TCPAddr).AddrPort().Port(); got != port {
 		t.Fatalf("the gateway listens on port %d, want %d", got, port)
 	}

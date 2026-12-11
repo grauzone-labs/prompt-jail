@@ -1,9 +1,6 @@
 package gateway
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "fmt"
 
 // NetworkMode selects which outbound connections the gateway permits.
 type NetworkMode string
@@ -55,21 +52,12 @@ func (g *Gateway) answersName(named string) bool {
 	return allowed
 }
 
-// auditEgress records the name before the gateway attempts to reach it.
-func (g *Gateway) auditEgress(host string) bool {
-	if g.egressAudit == nil {
-		return true
-	}
-	event := struct {
-		Event string `json:"event"`
-		Host  string `json:"host"`
-	}{Event: "egress", Host: host}
-	g.auditMu.Lock()
-	err := json.NewEncoder(g.egressAudit).Encode(event)
-	g.auditMu.Unlock()
-	if err != nil {
-		g.fail(fmt.Errorf("cannot write the egress audit log: %w", err))
+// needsPublicAddress treats names explicitly granted to the sandbox like
+// allow-list entries, even in full mode.
+func (g *Gateway) needsPublicAddress(host string) bool {
+	if g.mode != ModeFull {
 		return false
 	}
-	return true
+	_, listed := g.allowList.allowed(host)
+	return !listed
 }

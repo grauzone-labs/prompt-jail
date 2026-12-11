@@ -13,13 +13,12 @@ type PortForward struct {
 	Port       uint16
 }
 
-// A TCP forward has a fixed target. Workstation services supply the
-// address directly. The gateway resolves a regular entry's host on dial.
+// A TCP forward has one fixed target and knows how to reach it.
 type tcpForward struct {
 	host       string
-	address    netip.Addr
 	listenPort uint16
-	port       uint16
+	service    Service
+	reach      func() (net.Conn, error)
 }
 
 func (g *Gateway) configurePortForwards(cfg Config, own []netip.Addr) error {
@@ -34,7 +33,7 @@ func (g *Gateway) configurePortForwards(cfg Config, own []netip.Addr) error {
 		}
 		g.portForwards = append(g.portForwards, entry)
 		g.portForwardNames[entry.host] = struct{}{}
-		used[entry.listenPort] = ServiceTCP
+		used[entry.listenPort] = entry.service
 		return nil
 	}
 	for _, entry := range cfg.PortForwards {
@@ -48,12 +47,15 @@ func (g *Gateway) configurePortForwards(cfg Config, own []netip.Addr) error {
 		if entry.ListenPort == 0 || entry.Port == 0 {
 			return fmt.Errorf("TCP forwarding for %q needs a nonzero gateway port and destination port", host)
 		}
-		if err := add(tcpForward{host: host, listenPort: entry.ListenPort, port: entry.Port}); err != nil {
+		if err := add(tcpForward{
+			host: host, listenPort: entry.ListenPort, service: ServiceTCPForward,
+			reach: func() (net.Conn, error) { return g.reach(host, entry.Port) },
+		}); err != nil {
 			return err
 		}
 	}
 	for _, service := range cfg.WorkstationServices {
-		entry, err := g.workstationForward(service, own)
+		entry, address, err := g.workstationForward(service, own)
 		if err != nil {
 			return err
 		}
@@ -63,7 +65,7 @@ func (g *Gateway) configurePortForwards(cfg Config, own []netip.Addr) error {
 		if err := add(entry); err != nil {
 			return err
 		}
-		g.workstationAddresses[entry.address] = struct{}{}
+		g.workstationAddresses[address] = struct{}{}
 	}
 	return nil
 }
@@ -77,12 +79,12 @@ func (g *Gateway) bindPortForwards(address netip.Addr) ([]func(), error) {
 		at := netip.AddrPortFrom(address, entry.listenPort)
 		listener, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(at))
 		if err != nil {
-			return nil, &ListenError{ServiceTCP, at, err}
+			return nil, &ListenError{entry.service, at, err}
 		}
 		g.track(listener)
-		g.announce(ServiceTCP, listener)
+		g.announce(entry.service, listener)
 		serve = append(serve, func() {
-			g.accept(listener, ServiceTCP, func(conn net.Conn) { g.forwardTCP(conn, entry) })
+			g.accept(listener, ServiceTCPForward, func(conn net.Conn) { g.forwardTCP(conn, entry) })
 		})
 	}
 	return serve, nil
@@ -92,13 +94,7 @@ func (g *Gateway) forwardTCP(conn net.Conn, entry tcpForward) {
 	if !g.auditEgress(entry.host) {
 		return
 	}
-	var upstream net.Conn
-	var err error
-	if entry.address.IsValid() {
-		upstream, err = g.reachWorkstation(entry.address, entry.port)
-	} else {
-		upstream, err = g.reach(entry.host, entry.port)
-	}
+	upstream, err := entry.reach()
 	if err != nil {
 		return
 	}

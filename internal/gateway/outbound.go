@@ -50,6 +50,10 @@ const (
 // A dial can return after its share of the time and still be usable while
 // time remains on the overall budget and the context is active.
 func (g *Gateway) reach(host string, port uint16) (net.Conn, error) {
+	return g.reachHost(host, port, false)
+}
+
+func (g *Gateway) reachHost(host string, port uint16, publicOnly bool) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(g.ctx, g.limits.dial)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
@@ -65,11 +69,38 @@ func (g *Gateway) reach(host string, port uint16) (net.Conn, error) {
 	var outside []netip.Addr
 	for _, address := range found {
 		to := outsideAddress(address, g.addresses)
-		if _, workstation := g.workstationAddresses[to]; to.IsValid() && !workstation {
-			outside = append(outside, to)
+		if !to.IsValid() || publicOnly && !publicAddress(to) {
+			continue
 		}
+		if _, workstation := g.workstationAddresses[to]; workstation {
+			continue
+		}
+		outside = append(outside, to)
 	}
 	return g.dialOutside(ctx, outside, port)
+}
+
+// These ranges are also used on local or provider networks, but are
+// classified as global unicast and non-private by netip.
+var nonPublicNetworks = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("fec0::/10"),
+}
+
+func publicAddress(address netip.Addr) bool {
+	if !address.IsGlobalUnicast() || address.IsPrivate() {
+		return false
+	}
+	for _, block := range nonPublicNetworks {
+		if block.Contains(address) {
+			return false
+		}
+	}
+	return true
 }
 
 func (g *Gateway) reachWorkstation(address netip.Addr, port uint16) (net.Conn, error) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"net/netip"
 	"strings"
 	"syscall"
@@ -45,27 +46,40 @@ func TestRunReportsAnEscapedPanicAndExitsWithFailure(t *testing.T) {
 
 func TestStartProblemExplainsHowToCorrectTheListenFailure(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		addr string
-		err  error
-		hint string
+		name    string
+		service gateway.Service
+		addr    string
+		err     error
+		hint    string
 	}{
 		{
-			name: "permission denied",
-			addr: "127.0.0.1:53",
-			err:  syscall.EACCES,
-			hint: "Ports below 1024 need special rights on most systems. To try the gateway out, choose other ports with --dns-port, --tls-port and --http-port.",
+			name:    "permission denied",
+			service: gateway.ServiceDNS,
+			addr:    "127.0.0.1:53",
+			err:     syscall.EACCES,
+			hint:    "Ports below 1024 need special rights on most systems. To try the gateway out, choose other ports with --dns-port, --tls-port and --http-port.",
 		},
 		{
-			name: "address unavailable",
-			addr: "192.0.2.77:0",
-			err:  syscall.EADDRNOTAVAIL,
-			hint: "This machine has no address 192.0.2.77. --listen takes an address that this machine or container has, such as 127.0.0.1.",
+			name:    "address unavailable",
+			service: gateway.ServiceDNS,
+			addr:    "192.0.2.77:0",
+			err:     syscall.EADDRNOTAVAIL,
+			hint:    "This machine has no address 192.0.2.77. --listen takes an address that this machine or container has, such as 127.0.0.1.",
+		},
+		{
+			name: "dedicated TCP port permission denied", service: gateway.ServiceTCPForward,
+			addr: "127.0.0.1:22", err: syscall.EACCES,
+			hint: "Give the gateway permission to bind this port or choose another gateway port in --forward.",
+		},
+		{
+			name: "workstation service port in use", service: gateway.ServiceWorkstation,
+			addr: "127.0.0.1:11434", err: syscall.EADDRINUSE,
+			hint: "The gateway listens on the service's own port. Free it on the listen address or run the workstation service on a different port.",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := &gateway.ListenError{
-				Service: gateway.ServiceDNS,
+				Service: tc.service,
 				Address: netip.MustParseAddrPort(tc.addr),
 				Err:     tc.err,
 			}
@@ -74,5 +88,18 @@ func TestStartProblemExplainsHowToCorrectTheListenFailure(t *testing.T) {
 				t.Errorf("hint = %q, want %q", got, tc.hint)
 			}
 		})
+	}
+}
+
+func TestAuditWriteFailureReportsTheCauseAndShutdown(t *testing.T) {
+	var stderr bytes.Buffer
+	err := &gateway.EgressAuditError{Err: errors.New("no space on volume\x1b[2J")}
+	if code := reportGatewayFailure(&stderr, err); code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	want := `prompt-jail-gateway: cannot write the egress audit log: no space on volume\x1b[2J` + "\n" +
+		"The gateway has stopped and forwards nothing.\n"
+	if got := stderr.String(); got != want {
+		t.Errorf("stderr = %q, want %q", got, want)
 	}
 }
