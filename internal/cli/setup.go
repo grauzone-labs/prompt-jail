@@ -1,0 +1,487 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"runtime"
+	"slices"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+
+	"github.com/grauzone-labs/prompt-jail/internal/backend"
+	"github.com/grauzone-labs/prompt-jail/internal/terminal"
+)
+
+func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, canPrompt func(io.Reader, io.Writer) bool) *cobra.Command {
+	var name string
+	var yes bool
+	cmd := showsDryRun(&cobra.Command{
+		Use:   "setup [options]",
+		Short: "Preview and apply fixes for a backend's prerequisites",
+		Long: `Preview and apply fixes for a backend and the workstation prerequisites
+shared by all backends. The plan lists the fixes, their sources, and whether
+they need administrator rights or a restart. It also lists manual steps.` + setupDefaultsHelp(registry.backends) + `
+
+Use --dry-run to print the plan and exit 0 without making changes, even
+when a prerequisite is unmet. If a check reports ERROR, the plan goes to
+stderr and the dry run exits 1. It also exits 1 when no checks are available.
+
+To apply fixes, confirm at the terminal or pass --yes. From a script, use
+--yes to apply fixes or --dry-run to preview them. Setup shows the plan on
+stderr before applying fixes, and prompts there when it needs confirmation.
+Checks that report ERROR appear under "Checks without a result".
+
+After attempting fixes, setup checks the prerequisites again. A failed fix
+stops the remaining fixes. Setup exits 1 if no checks are available, a check
+reports ERROR, a fix fails, or a prerequisite still needs a fix. It also exits
+1 if you decline or if fixes need approval and you have neither a terminal
+nor --yes. Setup exits 0 if all checked prerequisites are met or the only
+remaining step is a restart after an applied fix. Failure reports go to
+stderr as text.
+
+On success, --output json prints one object with "backend", "plan" and
+"backend_checks_available", which is false when only shared checks ran.
+Each plan step has "check", "fix", "shared", "automatic", "requires_admin"
+and "requires_restart". Automatic steps also give a "source".
+
+Without --dry-run, "shared" and "checks" give the final workstation and
+backend results. Each has "name", "reason", "fix" and a "status" of "ok",
+"missing" or "outdated". If fixes ran, each step records its "outcome":
+"applied" for a fix setup made or "manual" for a step left to the user.
+"restart_required" means an applied fix needs the workstation to restart.
+A check waiting for that restart has "restart_pending" set to true.
+"check_errors" lists initial checks with "status": "error". Each entry has
+the same fields as a doctor check and a "shared" flag.` + backendNamesHelp(registry.backends),
+		Example: `  # Preview what setting up Podman would change
+  prompt-jail setup --backend podman --dry-run
+
+  # Apply the fixes after confirming the plan
+  prompt-jail setup
+
+  # Apply fixes from a script and get a JSON result on success
+  prompt-jail setup --yes --output json`,
+		Args: noArguments,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var selected backendRegistration
+			if cmd.Flags().Changed("backend") {
+				var err error
+				selected, err = namedBackend(cmd, registry.backends, name)
+				if err != nil {
+					return err
+				}
+			} else {
+				var found bool
+				selected, found = defaultSetupBackend(registry.backends, runtime.GOOS)
+				if !found {
+					return newUsageError(cmd, "setup requires --backend on this operating system. %s", backendNamesHint)
+				}
+			}
+			return registry.runSetup(cmd, options, selected, yes, canPrompt)
+		},
+	})
+	cmd.Flags().StringVar(&name, "backend", "", "Use this `backend` (see defaults above)")
+	cmd.Flags().BoolVar(&yes, "yes", false, "Apply fixes without asking for confirmation")
+	return cmd
+}
+
+func setupDefaultsHelp(backends []backendRegistration) string {
+	var defaults []string
+	for _, registered := range backends {
+		if registered.DefaultSetupOn.goos != "" {
+			defaults = append(defaults, registered.Name+" on "+registered.DefaultSetupOn.label)
+		}
+	}
+	if len(defaults) == 0 {
+		return "\n\nChoose a backend with --backend."
+	}
+	return "\n\nSetup selects a default backend on these operating systems.\n  " + strings.Join(defaults, "\n  ") +
+		"\nOn other operating systems, choose a backend with --backend."
+}
+
+func defaultSetupBackend(backends []backendRegistration, operatingSystem string) (backendRegistration, bool) {
+	for _, registered := range backends {
+		if registered.DefaultSetupOn.goos == operatingSystem {
+			return registered, true
+		}
+	}
+	return backendRegistration{}, false
+}
+
+func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globalOptions, selected backendRegistration, yes bool, canPrompt func(io.Reader, io.Writer) bool) error {
+	ctx := cmd.Context()
+	observed := registry.inspectSetup(ctx, selected)
+	initial := observed.report().findings()
+	if len(initial) == 0 {
+		return noPrerequisiteChecks(selected.Name)
+	}
+	plan := newSetupPlan(observed)
+	if options.dryRun {
+		if err := initial.inspectionFailure(); err != nil {
+			return printFailedReport(cmd.ErrOrStderr(), plan, err)
+		}
+		return options.print(cmd.OutOrStdout(), plan)
+	}
+
+	var applyErr error
+	if plan.hasAutomaticSteps() {
+		// Show the plan before any changes, including in an unattended run.
+		if err := printReport(cmd.ErrOrStderr(), plan); err != nil {
+			return fmt.Errorf("show setup plan: %w", err)
+		}
+		if !yes {
+			if err := confirmSetup(cmd.InOrStdin(), cmd.ErrOrStderr(), canPrompt); err != nil {
+				return err
+			}
+		}
+		applyErr = plan.apply(ctx)
+		// A repair may change the workstation before it fails. Inspect it
+		// again to show what still needs attention.
+		observed = registry.inspectSetup(ctx, selected)
+	}
+	report := setupResult{setupPlan: plan, setupInspection: observed, applyFailed: applyErr != nil}
+	report.markRestarts()
+	if applyErr != nil {
+		applyErr = fmt.Errorf("%w. Resolve the error, then run %q again to retry available fixes", applyErr, backendCommand("setup", selected.Name))
+		return printFailedReport(cmd.ErrOrStderr(), report, applyErr)
+	}
+	all := report.setupInspection.report().findings()
+	if err := all.setupFailure(); err != nil {
+		if plan.hasNewRepair(report.setupInspection) {
+			preview := setupPreviewCommand(selected.Name)
+			report.previewAfterRestart = report.RestartRequired
+			if report.previewAfterRestart {
+				err = fmt.Errorf("%w. Restart your workstation, then preview remaining fixes with %q", err, preview)
+			} else {
+				err = fmt.Errorf("%w. Preview remaining fixes with %q", err, preview)
+			}
+		}
+		return printFailedReport(cmd.ErrOrStderr(), report, err)
+	}
+	return options.print(cmd.OutOrStdout(), report)
+}
+
+const (
+	fixManual  = "manual"
+	fixApplied = "applied"
+	fixFailed  = "failed"
+	fixSkipped = "skipped"
+)
+
+type setupPlan struct {
+	Backend                string           `json:"backend"`
+	Steps                  []setupStep      `json:"plan"`
+	BackendChecksAvailable bool             `json:"backend_checks_available"`
+	CheckErrors            []planCheckError `json:"check_errors,omitempty"`
+}
+
+type planCheckError struct {
+	prerequisiteFinding
+	Shared bool `json:"shared"`
+}
+
+type setupStep struct {
+	Check           string `json:"check"`
+	Fix             string `json:"fix"`
+	Shared          bool   `json:"shared"`
+	Automatic       bool   `json:"automatic"`
+	Source          string `json:"source,omitempty"`
+	RequiresAdmin   bool   `json:"requires_admin"`
+	RequiresRestart bool   `json:"requires_restart"`
+	Outcome         string `json:"outcome,omitempty"`
+	apply           func(context.Context) error
+}
+
+func newSetupPlan(inspection setupInspection) setupPlan {
+	plan := setupPlan{Backend: inspection.backend, Steps: []setupStep{}, BackendChecksAvailable: len(inspection.Checks) > 0}
+	for _, group := range inspection.groups() {
+		plan.addFindings(group)
+	}
+	return plan
+}
+
+func (p *setupPlan) addFindings(group scopedFindings) {
+	for _, finding := range group.findings {
+		switch finding.Status {
+		case string(backend.PrerequisiteOK):
+			continue
+		case statusError:
+			p.CheckErrors = append(p.CheckErrors, planCheckError{prerequisiteFinding: finding, Shared: group.shared})
+			continue
+		}
+		step := setupStep{Check: finding.Name, Fix: finding.Fix, Shared: group.shared}
+		if repair := finding.repair; repair != nil {
+			step.Automatic = true
+			step.Source = repair.Source
+			step.RequiresAdmin = repair.RequiresAdmin
+			step.RequiresRestart = repair.RequiresRestart
+			step.apply = repair.Apply
+		}
+		p.Steps = append(p.Steps, step)
+	}
+}
+
+func (p setupPlan) text() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Setup plan for %s", terminal.Line(p.Backend))
+	if !p.BackendChecksAvailable {
+		b.WriteString("\n" + noBackendChecks)
+	}
+	if len(p.Steps) == 0 && len(p.CheckErrors) == 0 {
+		b.WriteString("\n" + p.satisfiedText())
+	}
+	if len(p.CheckErrors) > 0 {
+		b.WriteString("\n\nChecks without a result")
+		for _, failed := range p.CheckErrors {
+			fmt.Fprintf(&b, "\n%s: %s", checkLabel(failed.Name, failed.Shared), terminal.Line(failed.Reason))
+		}
+	}
+	if len(p.Steps) > 0 {
+		b.WriteString("\n\nFixes")
+	}
+	for _, step := range p.Steps {
+		label := checkLabel(step.Check, step.Shared)
+		if !step.Automatic {
+			fmt.Fprintf(&b, "\n%s: manual step\n  Fix: %s", label, terminal.Line(step.Fix))
+			continue
+		}
+		fmt.Fprintf(&b, "\n%s: setup can apply this fix\n  Fix: %s\n  Source: %s\n  Administrator rights required: %s\n  Restart required: %s",
+			label, terminal.Line(step.Fix), terminal.Line(step.Source), yesOrNo(step.RequiresAdmin), yesOrNo(step.RequiresRestart))
+	}
+	return b.String()
+}
+
+func (p setupPlan) satisfiedText() string {
+	if p.BackendChecksAvailable {
+		return "All prerequisites are met."
+	}
+	return "Shared workstation prerequisites are met."
+}
+
+func checkLabel(name string, shared bool) string {
+	label := terminal.Line(name)
+	if shared {
+		label += " (shared workstation check)"
+	}
+	return label
+}
+
+func (p setupPlan) hasAutomaticSteps() bool {
+	for _, step := range p.Steps {
+		if step.Automatic {
+			return true
+		}
+	}
+	return false
+}
+
+func (p setupPlan) hasNewRepair(inspection setupInspection) bool {
+	for _, group := range inspection.groups() {
+		for _, finding := range group.findings {
+			if !finding.availableRepair() {
+				continue
+			}
+			alreadyApplied := slices.ContainsFunc(p.Steps, func(step setupStep) bool {
+				return step.Outcome == fixApplied && step.Shared == group.shared && step.matchesFix(finding)
+			})
+			if !alreadyApplied {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (step setupStep) matchesFix(finding prerequisiteFinding) bool {
+	return step.Check == finding.Name && step.Fix == finding.Fix &&
+		(finding.repair == nil || step.Source == finding.repair.Source)
+}
+
+func (p *setupPlan) apply(ctx context.Context) error {
+	var failure error
+	for i := range p.Steps {
+		step := &p.Steps[i]
+		switch {
+		case !step.Automatic:
+			step.Outcome = fixManual
+		case failure != nil:
+			step.Outcome = fixSkipped
+		case ctx.Err() != nil:
+			step.Outcome = fixSkipped
+			failure = ctx.Err()
+		default:
+			if err := step.apply(ctx); err != nil {
+				step.Outcome = fixFailed
+				failure = fmt.Errorf("the fix for %q failed: %w", step.Check, err)
+				continue
+			}
+			step.Outcome = fixApplied
+		}
+	}
+	return failure
+}
+
+type setupInspection struct {
+	backend string
+	Shared  prerequisiteFindings `json:"shared"`
+	Checks  prerequisiteFindings `json:"checks"`
+}
+
+type scopedFindings struct {
+	findings prerequisiteFindings
+	shared   bool
+}
+
+func (i setupInspection) groups() [2]scopedFindings {
+	return [2]scopedFindings{{findings: i.Shared, shared: true}, {findings: i.Checks}}
+}
+
+func (registry prerequisiteRegistry) inspectSetup(ctx context.Context, selected backendRegistration) setupInspection {
+	report := registry.inspect(ctx, []backendRegistration{selected})
+	return setupInspection{backend: selected.Name, Shared: report.Shared, Checks: report.Backends[0].Checks}
+}
+
+func (i setupInspection) report() prerequisiteReport {
+	return prerequisiteReport{Shared: i.Shared, Backends: []backendReport{{Backend: i.backend, Checks: i.Checks}}}
+}
+
+type setupResult struct {
+	setupPlan
+	setupInspection
+	RestartRequired     bool `json:"restart_required"`
+	restartUncertain    bool
+	applyFailed         bool
+	previewAfterRestart bool
+}
+
+func (r *setupResult) markRestarts() {
+	for _, step := range r.Steps {
+		if !step.RequiresRestart {
+			continue
+		}
+		switch step.Outcome {
+		case fixFailed:
+			r.restartUncertain = true
+		case fixApplied:
+			r.RestartRequired = true
+			if finding := r.findingForStep(step); finding != nil && finding.unmet() && step.matchesFix(*finding) {
+				finding.RestartPending = true
+			}
+		}
+	}
+}
+
+func (r *setupResult) findingForStep(step setupStep) *prerequisiteFinding {
+	findings := r.Checks
+	if step.Shared {
+		findings = r.Shared
+	}
+	for i := range findings {
+		if findings[i].Name == step.Check {
+			return &findings[i]
+		}
+	}
+	return nil
+}
+
+func (findings prerequisiteFindings) setupFailure() error {
+	if err := findings.inspectionFailure(); err != nil {
+		return err
+	}
+	for _, finding := range findings {
+		if finding.unmet() && !finding.RestartPending {
+			return errors.New("some prerequisites are unmet. See the report above for fixes")
+		}
+	}
+	return nil
+}
+
+func (r setupResult) text() string {
+	report := r.setupInspection.report()
+	if !r.hasAutomaticSteps() {
+		status := "No automatic fixes to apply."
+		if report.findings().setupFailure() == nil {
+			status = r.satisfiedText()
+		}
+		return status + "\n\n" + report.text()
+	}
+	var b strings.Builder
+	b.WriteString("Setup results\n")
+	for _, step := range r.Steps {
+		label := checkLabel(step.Check, step.Shared)
+		switch step.Outcome {
+		case fixApplied:
+			finding := r.findingForStep(step)
+			switch {
+			case finding == nil || finding.Status == statusError:
+				fmt.Fprintf(&b, "Ran fix for %s. The prerequisite's status could not be determined afterwards.\n", label)
+			case finding.unmet() && !finding.RestartPending && step.RequiresRestart:
+				fmt.Fprintf(&b, "Applied fix for %s. The recheck found a different fix.\n", label)
+			case finding.unmet() && !finding.RestartPending:
+				fmt.Fprintf(&b, "Ran fix for %s. The prerequisite is still unmet.\n", label)
+			default:
+				fmt.Fprintf(&b, "Applied fix for %s.\n", label)
+			}
+		case fixFailed:
+			fmt.Fprintf(&b, "Fix failed for %s.\n", label)
+		case fixSkipped:
+			fmt.Fprintf(&b, "Skipped fix for %s.\n", label)
+		case fixManual:
+			if finding := r.findingForStep(step); finding != nil && finding.unmet() && finding.repair == nil {
+				fmt.Fprintf(&b, "%s still needs a manual fix.\n", label)
+			}
+		}
+	}
+	switch {
+	case r.RestartRequired && r.applyFailed:
+		b.WriteString("Restart your workstation before retrying setup.\n")
+	case r.RestartRequired && !r.previewAfterRestart:
+		fmt.Fprintf(&b, "Restart your workstation, then run %q to check the result.\n", backendCommand("doctor", r.Backend))
+	case r.restartUncertain:
+		b.WriteString("If the failed fix changed the workstation, restart before retrying setup.\n")
+	}
+	b.WriteByte('\n')
+	b.WriteString(report.text())
+	return b.String()
+}
+
+func backendCommand(command, name string) string {
+	return "prompt-jail " + command + " --backend " + name
+}
+
+func setupPreviewCommand(name string) string {
+	return backendCommand("setup", name) + " --dry-run"
+}
+
+func setupCanPrompt(in io.Reader, out io.Writer) bool {
+	stdin, inputIsFile := in.(interface{ Fd() uintptr })
+	stderr, outputIsFile := out.(interface{ Fd() uintptr })
+	return inputIsFile && outputIsFile && term.IsTerminal(int(stdin.Fd())) && term.IsTerminal(int(stderr.Fd()))
+}
+
+func confirmSetup(in io.Reader, out io.Writer, canPrompt func(io.Reader, io.Writer) bool) error {
+	if !canPrompt(in, out) {
+		return errors.New("setup needs terminal confirmation. Use --yes to apply the plan or --dry-run to preview it")
+	}
+	if _, err := fmt.Fprintln(out, "Apply the fixes prompt-jail can make? [y/N]"); err != nil {
+		return fmt.Errorf("ask for setup confirmation: %w", err)
+	}
+	line, err := bufio.NewReader(in).ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		return errors.New("setup confirmation is too long. No fixes were applied")
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("read setup confirmation: %w", err)
+	}
+	if err == nil {
+		switch strings.ToLower(strings.TrimSpace(string(line))) {
+		case "y", "yes":
+			return nil
+		}
+	}
+	return errors.New("setup cancelled. No fixes were applied")
+}

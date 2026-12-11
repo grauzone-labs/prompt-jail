@@ -39,6 +39,21 @@ func (o *globalOptions) print(w io.Writer, r result) error {
 	return err
 }
 
+// printReport writes a text report with a blank line before the next message.
+func printReport(w io.Writer, r result) error {
+	_, err := fmt.Fprintf(w, "%s\n\n", terminal.Text(r.text()))
+	return err
+}
+
+// printFailedReport shows the observations from a failed diagnostic on
+// stderr, keeping stdout available for successful results.
+func printFailedReport(w io.Writer, r result, cause error) error {
+	if err := printReport(w, r); err != nil {
+		return fmt.Errorf("%w. Could not write the report: %w", cause, err)
+	}
+	return cause
+}
+
 // harmlessJSON makes encoded JSON safe to print without changing its
 // meaning: it writes the characters a terminal could obey as \u escapes. The
 // JSON encoder already escapes the ASCII control characters, but not DEL and
