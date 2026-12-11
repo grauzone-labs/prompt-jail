@@ -36,7 +36,8 @@ type refusalWriter func(w io.Writer, r refusal) (wrote bool)
 // A refusal says why the gateway does not forward a connection.
 type refusal struct {
 	reason reason
-	// detail is the explanation in words for the client.
+	// detail explains the refusal. For notUnderstood it completes the
+	// phrase "the request".
 	detail string
 }
 

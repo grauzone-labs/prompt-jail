@@ -87,6 +87,9 @@ func ParseAllowList(r io.Reader) (*AllowList, error) {
 // line.
 func entry(line string) (string, error) {
 	name, err := hostName(line)
+	if err == nil && isWorkstationName(name) {
+		return "", errors.New("is reserved for workstation services")
+	}
 	if err == nil || errors.Is(err, errIsAddress) {
 		return name, err
 	}

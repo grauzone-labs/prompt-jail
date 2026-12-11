@@ -182,8 +182,21 @@ func TestGatewayProgramRefusesANamedPipeForAuditEvents(t *testing.T) {
 		t.Fatalf("create named pipe: %v: %s", err, output)
 	}
 	got := gatewayProgram(t, "--listen", "127.0.0.1", "--network-mode", "full", "--audit-events", path)
-	if got.exitCode != 1 || !strings.Contains(got.stderr, "use a regular file for egress audit events") {
+	if got.exitCode != 1 || !strings.Contains(got.stderr, "use a regular file for outbound audit events") {
 		t.Errorf("startup with the named pipe = %v, want exit 1 and a regular-file diagnostic", got)
+	}
+}
+
+func TestGatewayProgramRejectsReservedWorkstationNamesInAnAllowList(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "allow-list")
+	if err := os.WriteFile(file, []byte("example.com\nModel.Workstation.Internal.\nworkstation.internal\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := gatewayProgram(t, "--listen", "127.0.0.1", "--allow-list", file)
+	if got.exitCode != 1 ||
+		!strings.Contains(got.stderr, `line 2: "Model.Workstation.Internal." is reserved for workstation services`) ||
+		!strings.Contains(got.stderr, `line 3: "workstation.internal" is reserved for workstation services`) {
+		t.Errorf("startup with the reserved names = %v, want exit 1 and both invalid lines", got)
 	}
 }
 
@@ -191,7 +204,7 @@ func TestGatewayProgramRefusesLoopbackForwardTargets(t *testing.T) {
 	for _, host := range []string{"localhost", "db.localhost"} {
 		args := []string{"--listen", "127.0.0.1", "--forward", "15432=" + host + ":5432"}
 		got := gatewayProgram(t, args...)
-		want := fmt.Sprintf("prompt-jail-gateway: TCP forward for %q points to loopback. Use a host name outside the gateway\n", host)
+		want := fmt.Sprintf("prompt-jail-gateway: TCP forward for %q points to loopback: use a host name outside the gateway\n", host)
 		if got.exitCode != 1 || got.stderr != want {
 			t.Errorf("prompt-jail-gateway %q = %v, want exit 1 and %q", args, got, want)
 		}
@@ -471,7 +484,7 @@ func TestGatewayProgramRefusesACommandLineItDoesNotUnderstand(t *testing.T) {
 		{"an address given twice", []string{"--listen", "127.0.0.1", "--listen", "127.0.0.1"}, `invalid value "127.0.0.1" for option --listen: the option names this address twice`},
 		{"an address given twice in different forms", []string{"--listen", "::ffff:127.0.0.1", "--listen", "127.0.0.1", "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}, `invalid value "127.0.0.1" for option --listen: the option names this address twice`},
 		{"an allow-list without a path", []string{"--listen", "127.0.0.1", "--allow-list", ""}, `option --allow-list has an empty value: give the path of the file, or leave the option out to grant no host names`},
-		{"an unknown network mode", []string{"--listen", "127.0.0.1", "--network-mode", "open"}, `unknown network mode "open". Use allowlist, none or full`},
+		{"an unknown network mode", []string{"--listen", "127.0.0.1", "--network-mode", "open"}, `unknown network mode "open": use allowlist, none or full`},
 		{"forwarding without a dedicated port", []string{"--listen", "127.0.0.1", "--forward", "db.example:5432"}, `invalid --forward value "db.example:5432": use gateway-port=host:port, such as 15432=db.example:5432`},
 		{"a workstation service without a port", []string{"--listen", "127.0.0.1", "--workstation-service", "model=192.0.2.7"}, `invalid --workstation-service value "model=192.0.2.7": use name=address:port, such as model=192.0.2.7:11434`},
 		{"a port that is none", []string{"--listen", "127.0.0.1", "--dns-port", "70000"}, `invalid value "70000" for option --dns-port: use a port number from 0 to 65535`},

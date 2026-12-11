@@ -90,10 +90,10 @@
 //
 // Everything a client sends is untrusted. Before it has decided, the gateway
 // reads a bounded number of bytes from a connection and gives the client a
-// bounded time to name its host; a client that exceeds either loses its
-// connection. Each service handles a bounded number of connections at a
-// time, and further ones wait their turn. The type limits holds the
-// numbers.
+// bounded time to name its host. A client that exceeds either loses its
+// connection. HTTP, TLS and DNS over TCP each have a connection limit.
+// All TCP forwards and workstation services share one connection limit.
+// Further connections wait their turn. The type limits holds the numbers.
 //
 // A connection that the gateway forwards may stay open and idle for as long
 // as its two ends keep it. The programs of one agent container can

@@ -99,7 +99,7 @@ func TestAuditWriteFailureReportsTheCauseAndShutdown(t *testing.T) {
 	if code := reportGatewayFailure(&stderr, err); code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
-	want := `prompt-jail-gateway: cannot write the egress audit event: no space on volume\x1b[2J` + "\n" +
+	want := `prompt-jail-gateway: cannot write the outbound audit event: no space on volume\x1b[2J` + "\n" +
 		"The gateway has stopped and forwards nothing.\n"
 	if got := stderr.String(); got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
@@ -128,5 +128,21 @@ func TestAuditEventFileRejectsAnEventThatWouldExceedItsLimit(t *testing.T) {
 	}
 	if info.Size() != auditEventFileLimit {
 		t.Errorf("audit file size = %d, want %d", info.Size(), auditEventFileLimit)
+	}
+}
+
+func TestAuditEventFileRefusesASymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "events.jsonl")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "link")
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+	if file, err := openAuditEvents(path); err == nil {
+		file.Close()
+		t.Fatal("the gateway opened a symlink for outbound audit events")
 	}
 }

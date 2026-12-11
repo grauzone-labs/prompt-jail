@@ -40,8 +40,8 @@ func (u unreached) Error() string { return string(u) }
 const (
 	noAddress                  unreached = "no address was found for its name"
 	noAddressOutside           unreached = "its name leads to no address outside the sandbox"
-	noPublicAddress            unreached = "its name has no public destination in network mode full. Add an allow-list entry or use a TCP forward"
-	workstationAddressReserved unreached = "its name resolves to a reserved workstation address. Use the workstation service's internal name and configured port"
+	noPublicAddress            unreached = "its name has no public destination in network mode full: add an allow-list entry or use a TCP forward"
+	workstationAddressReserved unreached = "its name resolves to a reserved workstation address: use the workstation service's internal name and configured port"
 	noConnection               unreached = "every connection attempt failed"
 	connectionTimeUp           unreached = "the time for connecting ran out"
 	noAddressCheck             unreached = "the addresses of this machine could not be checked"
@@ -97,6 +97,7 @@ var (
 	wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
 	sixToFour      = netip.MustParsePrefix("2002::/16")
 	ipv4Translated = netip.MustParsePrefix("::ffff:0:0:0/96")
+	ipv4Compatible = netip.MustParsePrefix("::/96")
 )
 
 // In addition to local and provider ranges, exclude well-known IPv6
@@ -108,7 +109,7 @@ var nonPublicNetworks = []netip.Prefix{
 	netip.MustParsePrefix("192.88.99.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("::/96"),
+	ipv4Compatible,
 	wellKnownNAT64,
 	netip.MustParsePrefix("64:ff9b:1::/48"),
 	netip.MustParsePrefix("2001::/32"),

@@ -40,25 +40,25 @@ type auditEventFile struct {
 
 func openAuditEvents(path string) (*auditEventFile, error) {
 	// A write-only open of a named pipe can wait indefinitely for a reader.
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	switch {
 	case err == nil && !info.Mode().IsRegular():
-		return nil, fmt.Errorf("use a regular file for egress audit events instead of %q", path)
+		return nil, fmt.Errorf("use a regular file for outbound audit events instead of %q", path)
 	case err != nil && !errors.Is(err, os.ErrNotExist):
-		return nil, fmt.Errorf("cannot check the egress audit event file %q: %w", path, withoutPath(err))
+		return nil, fmt.Errorf("cannot check the outbound audit event file %q: %w", path, withoutPath(err))
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY|auditEventOpenFlags, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("cannot open the egress audit event file %q: %w", path, withoutPath(err))
+		return nil, fmt.Errorf("cannot open the outbound audit event file %q: %w", path, withoutPath(err))
 	}
 	info, err = file.Stat()
 	if err != nil {
 		file.Close()
-		return nil, fmt.Errorf("cannot check the egress audit event file %q: %w", path, withoutPath(err))
+		return nil, fmt.Errorf("cannot check the outbound audit event file %q: %w", path, withoutPath(err))
 	}
 	if !info.Mode().IsRegular() {
 		file.Close()
-		return nil, fmt.Errorf("use a regular file for egress audit events instead of %q", path)
+		return nil, fmt.Errorf("use a regular file for outbound audit events instead of %q", path)
 	}
 	return &auditEventFile{File: file}, nil
 }
@@ -69,7 +69,7 @@ func (file *auditEventFile) Write(event []byte) (int, error) {
 		return 0, err
 	}
 	if info.Size() > auditEventFileLimit-int64(len(event)) {
-		return 0, errors.New("the audit event file reached its 16 MiB limit. Move it aside and restart the gateway")
+		return 0, errors.New("the outbound audit event file reached its 16 MiB limit: move it aside and restart the gateway")
 	}
 	return file.File.Write(event)
 }

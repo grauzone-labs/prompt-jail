@@ -62,7 +62,7 @@ reads the file once, when it starts.
 Network modes:
   allowlist  Use the allow-list, TCP forwards and workstation services
              (default).
-  none       Block all egress, including TCP forwards and workstation
+  none       Block outbound access, including TCP forwards and workstation
              services.
   full       Allow HTTP and TLS to public destinations by host name and
              audit outbound attempts. To reach a private destination, add
@@ -78,9 +78,9 @@ port. The port must differ from the gateway's DNS, TLS and HTTP ports
 target without reading a client's TLS handshake.
 
 At startup the gateway prints the active mode or allow-list size and where
-it listens. With --audit-events, it appends timestamped host-name records to
-a file up to 16 MiB. In full mode without that option, it writes those records
-to stderr. Stop it with Ctrl+C or SIGTERM.
+it listens. With --audit-events, it appends outbound audit events with host
+names and timestamps to a file up to 16 MiB. In full mode without that
+option, it writes the events to stderr. Stop it with Ctrl+C or SIGTERM.
 
 Exit codes:
   0  the gateway was stopped
@@ -100,7 +100,7 @@ Examples:
   # Let the system choose the ports.
   prompt-jail-gateway --listen 127.0.0.1 --dns-port 0 --tls-port 0 --http-port 0
 
-  # Block egress even with an allow-list loaded.
+  # Block outbound access even with an allow-list loaded.
   prompt-jail-gateway --listen 127.0.0.1 --network-mode none \
       --allow-list bin/allow-list.txt --dns-port 1053 --tls-port 8443 \
       --http-port 8080

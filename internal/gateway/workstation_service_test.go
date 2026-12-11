@@ -33,7 +33,7 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 				destination = netip.AddrPortFrom(address, ports[0])
 				world.serve(destination.String(), host.address)
 				return Start(Config{
-					Mode: tc.mode, AllowList: allowList(t, alias, "unknown.workstation.internal", "other.example"),
+					Mode: tc.mode, AllowList: allowList(t, "other.example"),
 					EgressAudit: io.Discard, Addresses: []netip.Addr{loopback}, Resolve: world.resolve, Connect: world.connect,
 					TCPForwards:         []TCPForward{{ListenPort: ports[1], Host: "other.example", Port: 80}},
 					WorkstationServices: []WorkstationService{{Name: "Model", Destination: destination}},
@@ -85,7 +85,7 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 
 func TestKnownIPv6TranslationsPreserveTheWorkstationAddressReservation(t *testing.T) {
 	g := &Gateway{workstationAddresses: map[netip.Addr]struct{}{netip.MustParseAddr("192.0.2.7"): {}}}
-	for _, address := range []string{"64:ff9b::c000:207", "2002:c000:207::1", "::ffff:0:c000:207"} {
+	for _, address := range []string{"64:ff9b::c000:207", "2002:c000:207::1", "::ffff:0:c000:207", "::c000:207"} {
 		if !g.isWorkstationAddress(netip.MustParseAddr(address)) {
 			t.Errorf("%s represents the reserved workstation address", address)
 		}

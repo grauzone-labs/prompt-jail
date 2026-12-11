@@ -120,7 +120,7 @@ The gateway decides by host name what an agent may reach. In the default `allowl
 | The agent container | What the gateway does |
 | --- | --- |
 | Asks for the address of a host name (a DNS query) | For a permitted name, it answers with its own address, so that the connection comes to the gateway. For every other name, it answers that the name does not exist. The gateway answers DNS queries locally. |
-| Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name at the start of the handshake. When the network mode permits the connection, the gateway dials port 443 of that host and passes every byte through. |
+| Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name at the start of the handshake. When the network mode permits the connection, the gateway dials port 443 of that host and passes every byte through. The gateway closes refused connections. |
 | Sends a plain HTTP request | It reads the host name in the request's `Host` header and dials port 80 when the network mode permits the connection. When the gateway refuses it, the HTTP response explains why. |
 | Connects to a dedicated TCP port | The gateway forwards the byte stream to that port's configured destination. |
 
@@ -197,6 +197,8 @@ Set `--network-mode` at startup.
 | `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
 | `full` | HTTP and TLS by host name, plus configured TCP forwards and workstation services. Outbound attempts are audited. To reach a private destination or a well-known IPv6 transition address, add its name to the file passed to `--allow-list` or configure a TCP forward. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
 
+In `full`, even an unlisted name can resolve to the gateway. The gateway looks up the destination when the agent connects and refuses the connection if the name has no address.
+
 For example, stop any earlier gateway using these ports, then start this one in `full` mode and send an HTTPS request from a second terminal. The gateway prints an event such as `{"event":"egress","host":"example.com","at":"2026-12-11T12:00:00.123Z"}` on stderr.
 
 ```sh
@@ -205,7 +207,7 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
 curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.com/
 ```
 
-In `full` mode, the gateway writes a JSON event with the host name and UTC timestamp to stderr when it accepts a name, before resolving or dialing it. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway reports the error, closes its listeners and exits with code 1. Move a full file aside before restarting. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
+In `full` mode, the gateway writes an outbound audit event with the host name and UTC timestamp to stderr when it accepts a name, before resolving or dialing it. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway reports the error, closes its listeners and exits with code 1. Move a full file aside before restarting. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
 #### TCP forward
 
@@ -230,7 +232,7 @@ The gateway listens on the service's own port. That port must be free on every `
 
 On one machine, run `go test ./internal/gateway -run '^TestWorkstationServiceUsesOnlyItsNamedPort$' -v` to verify the gateway with a local fake workstation service. The test checks the DNS alias, the dedicated byte stream and the refusal to forward to the workstation through the HTTP listener.
 
-TCP forwards and workstation services send bytes to a destination fixed at startup. They do not inspect TLS, so ECH does not affect the choice of destination.
+TCP forwards and workstation services send bytes to a destination fixed at startup. All dedicated ports share one connection limit, so a busy TCP forward can make a connection to a workstation service wait. These listeners pass TLS bytes through unchanged, so ECH does not affect the choice of destination.
 
 ### What the gateway cannot do
 

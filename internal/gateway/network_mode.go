@@ -17,7 +17,7 @@ func (mode NetworkMode) Validate() error {
 	case "", ModeAllowList, ModeNone, ModeFull:
 		return nil
 	default:
-		return fmt.Errorf("unknown network mode %q. Use allowlist, none or full", mode)
+		return fmt.Errorf("unknown network mode %q: use allowlist, none or full", mode)
 	}
 }
 

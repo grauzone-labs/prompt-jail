@@ -35,7 +35,7 @@ func (g *Gateway) isWorkstationAddress(address netip.Addr) bool {
 	}
 	bits := address.As16()
 	switch {
-	case wellKnownNAT64.Contains(address), ipv4Translated.Contains(address):
+	case wellKnownNAT64.Contains(address), ipv4Translated.Contains(address), ipv4Compatible.Contains(address):
 		address = netip.AddrFrom4([4]byte(bits[12:16]))
 	case sixToFour.Contains(address):
 		address = netip.AddrFrom4([4]byte(bits[2:6]))

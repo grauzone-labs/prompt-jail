@@ -139,7 +139,7 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 		if status != tc.want {
 			t.Errorf("HTTP to %s = %d, want %d", tc.host, status, tc.want)
 		}
-		if tc.want == http.StatusBadGateway && !strings.Contains(body, "Add an allow-list entry or use a TCP forward") {
+		if tc.want == http.StatusBadGateway && !strings.Contains(body, "add an allow-list entry or use a TCP forward") {
 			t.Errorf("HTTP refusal for %s = %q, want the private address grant option", tc.host, body)
 		}
 	}
