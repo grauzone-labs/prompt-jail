@@ -20,11 +20,11 @@
 //     usageError means the command line was not understood: it gives exit
 //     code 2, and printError names the help that applies. Any other error
 //     means the command failed and gives exit code 1.
-//   - Results and error messages reach the terminal through harmlessText,
-//     harmlessLine and harmlessJSON, which stop control characters in them
-//     from steering the terminal. harmlessText keeps line breaks, so the
-//     text method of a result passes every value that prompt-jail did not
-//     write itself through harmlessLine before it puts the value on a line.
+//   - Results and error messages are escaped through terminal.Text,
+//     terminal.Line and harmlessJSON so control characters cannot alter
+//     what the terminal displays. terminal.Text keeps line breaks.
+//     The text method of a result escapes values it gets from elsewhere
+//     with terminal.Line before it puts them on a line.
 //     The fields of the result keep the value as it is, for the JSON form.
 //
 // # Adding a command
@@ -110,15 +110,12 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
-	"runtime/debug"
 
 	"github.com/spf13/cobra"
-)
 
-// issueTracker is where users report a bug in prompt-jail.
-const issueTracker = "https://github.com/grauzone-labs/prompt-jail/issues"
+	"github.com/grauzone-labs/prompt-jail/internal/commandline"
+)
 
 // Main runs the command line given in args, without the program name, and
 // returns the process exit code.
@@ -132,9 +129,8 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 		// A Go program that panics ends with exit code 2, which here means a
 		// command line that was not understood. A panic is a failure.
 		if cause := recover(); cause != nil {
-			fmt.Fprintf(stderr, "prompt-jail: internal error: %s\nThis is a bug in prompt-jail. Please report it at %s with the lines below.\n%s",
-				harmlessLine(fmt.Sprint(cause)), issueTracker, debug.Stack())
-			code = exitFailure
+			commandline.ReportPanic(stderr, "prompt-jail", cause, "")
+			code = commandline.ExitFailure
 		}
 	}()
 	out := &writeFailures{to: stdout}
@@ -147,11 +143,7 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 		// cobra drops the error when it cannot write the help.
 		err = out.first
 	}
-	if isOptionError(err) {
-		// An option before the name of a command; cobra does not hand this
-		// error to optionError itself.
-		err = optionError(root, err)
-	}
+	err = rootOptionError(root, err)
 	printError(stderr, err)
 	return exitCode(err)
 }

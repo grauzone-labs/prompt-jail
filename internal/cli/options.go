@@ -57,7 +57,7 @@ func (d dryRunOption) String() string { return strconv.FormatBool(d.options.dryR
 func (d dryRunOption) Type() string { return "bool" }
 
 // Set returns the error of Go's strconv package for a value that is neither
-// true nor false; whatToUseInstead words it for the user.
+// true nor false. The option diagnostic explains the accepted values.
 func (d dryRunOption) Set(value string) error {
 	on, err := strconv.ParseBool(value)
 	if err != nil {

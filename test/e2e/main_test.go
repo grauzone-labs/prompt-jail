@@ -1,7 +1,7 @@
-// Package e2e tests the command-line interface end to end: it builds the
-// prompt-jail program, creates its alias pjail, and observes exit codes and
-// output under both names. For Linux amd64 and arm64 the build also writes
-// the helper, the program that runs inside a sandbox. helper_test.go runs it.
+// Package e2e builds prompt-jail and prompt-jail-gateway, then tests them
+// as subprocesses. It also checks the CLI's pjail alias. On Linux amd64 and
+// arm64 it builds and tests prompt-jail-helper, the first process of the
+// agent container.
 package e2e
 
 import (
@@ -31,7 +31,7 @@ const (
 	hostileVersion = "v9\x1b[31m\u202e\u0085\x7f"
 )
 
-// The tests run three builds of the program, each with its alias.
+// The tests run three builds of the programs, each with a pjail alias.
 var (
 	// releaseBuild is stamped with releaseVersion, the way a release is built.
 	releaseBuild string
@@ -120,7 +120,7 @@ func stamp(version string) []string {
 	return []string{"-ldflags", "-X github.com/grauzone-labs/prompt-jail/internal/version.release=" + version}
 }
 
-// build compiles the program into dir and creates its alias beside it, the
+// build compiles the programs into dir and creates the CLI alias, the
 // way the README does: "go build -o bin/ ./cmd/..." and then
 // "ln -s prompt-jail bin/pjail".
 func build(dir string, flags ...string) error {

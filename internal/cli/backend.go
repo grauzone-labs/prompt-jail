@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/grauzone-labs/prompt-jail/internal/backend"
+	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
 // knownBackends returns what the three backends of phase 1 declare, in the
@@ -140,7 +141,7 @@ func newBackendListResult(backends []backend.Declaration) backendListResult {
 
 // text lays out a table with one line for every backend and one column for
 // every known capability, and explains the capabilities below it. The names
-// and descriptions pass through harmlessLine, like every value that a
+// and descriptions pass through terminal.Line, like every value that a
 // result puts on a line: the result does not ask where a declaration came
 // from.
 func (r backendListResult) text() string {
@@ -154,7 +155,7 @@ func (r backendListResult) text() string {
 	}
 	fmt.Fprintln(table)
 	for _, listed := range r.Backends {
-		fmt.Fprint(table, harmlessLine(listed.Name), "\t", harmlessLine(listed.Description))
+		fmt.Fprint(table, terminal.Line(listed.Name), "\t", terminal.Line(listed.Description))
 		for _, capability := range backend.KnownCapabilities() {
 			fmt.Fprint(table, "\t", yesOrNo(slices.Contains(listed.Capabilities, capability)))
 		}

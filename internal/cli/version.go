@@ -3,6 +3,7 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
+	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 	"github.com/grauzone-labs/prompt-jail/internal/version"
 )
 
@@ -11,9 +12,8 @@ type versionResult struct {
 	Version string `json:"version"`
 }
 
-// text follows the rule for a value that prompt-jail did not write itself:
-// harmlessLine here, the raw value in the field.
-func (r versionResult) text() string { return "prompt-jail " + harmlessLine(r.Version) }
+// text escapes the version for display. JSON uses the original value.
+func (r versionResult) text() string { return "prompt-jail " + terminal.Line(r.Version) }
 
 func printVersion(cmd *cobra.Command, options *globalOptions) error {
 	return options.print(cmd.OutOrStdout(), versionResult{Version: version.String()})

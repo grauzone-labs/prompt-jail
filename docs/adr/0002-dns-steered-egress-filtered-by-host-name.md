@@ -4,7 +4,7 @@ status: accepted
 
 # Egress is steered by DNS through the gateway and filtered by host name, without opening TLS
 
-Traffic from the agent container has to reach the gateway, and the gateway has to decide what may leave. The gateway is the agent container's only DNS resolver: for an allowed name it answers with its own address and forwards the connection to the host named in the TLS handshake or the HTTP `Host` header; for every other name it answers negatively and looks nothing up. It never intercepts TLS and installs no certificate in a sandbox. This works with every program without proxy settings, closes DNS as a way to carry data out, and keeps the gateway from reading model traffic.
+Traffic from the agent container has to reach the gateway, and the gateway has to decide what may leave. The gateway is the agent container's only DNS resolver: for an allowed name it answers with its own address and forwards the connection to the host named in the TLS handshake or the HTTP `Host` header; for every other name it answers negatively and looks nothing up. It never intercepts TLS and installs no certificate in a sandbox. This needs no proxy settings, closes DNS as a way to carry data out, and keeps the gateway from reading model traffic.
 
 ## Considered options
 
@@ -16,6 +16,7 @@ Traffic from the agent container has to reach the gateway, and the gateway has t
 ## Consequences
 
 - Only TLS with a named host and plain HTTP pass. Git works over HTTPS through the credential broker only; any other protocol needs an explicit `host:port` entry mapped to a dedicated gateway port.
+- The gateway refuses TLS connections whose first message carries the Encrypted Client Hello (ECH) extension, including the look-alike GREASE ECH some clients send. Its DNS answers contain no ECH configuration.
 - Allow-lists are per host name, not per path. A request to an allowed host on a shared content-delivery network can carry a different inner host; that stays possible.
 - The audit log has host names for general traffic and full addresses only for brokered Git.
 - The three network modes `allowlist`, `none` and `full` all stay behind the gateway. `none` overrides declared hosts; `full` allows every host name but keeps logging, the protocol limit and the isolation from the workstation and other sandboxes.

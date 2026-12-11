@@ -16,10 +16,9 @@ import (
 	"time"
 )
 
-// The build writes a second program beside prompt-jail: prompt-jail-helper,
-// the first process in the agent container of a sandbox. These tests run
-// where the helper is built, on Linux amd64 and arm64. The tests in
-// internal/helper cover what the helper does. These check the built program.
+// prompt-jail-helper runs as the first process in the agent container.
+// These tests run the built program on Linux amd64 and arm64. The tests
+// in internal/helper cover the helper's behaviour.
 
 // helperProgram returns the path of the helper in the release build.
 func helperProgram(t *testing.T) string {

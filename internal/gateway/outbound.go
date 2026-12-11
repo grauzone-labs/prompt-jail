@@ -1,0 +1,174 @@
+package gateway
+
+import (
+	"context"
+	"net"
+	"net/netip"
+	"slices"
+	"time"
+)
+
+// The gateway reaches a host outside the sandbox in two steps that it keeps
+// apart: it looks up the addresses of the name, and it connects to one of
+// them. It filters destinations with outsideAddress and checks the current
+// interface addresses before dialing and before forwarding. It connects to
+// the numeric address it checked, so the name server cannot give a different
+// answer for the connection.
+
+// systemResolve looks up name with the resolver of the gateway's own system,
+// on its outbound network.
+func systemResolve(ctx context.Context, name string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", name)
+}
+
+// systemConnect opens a TCP connection on the gateway's outbound network.
+func systemConnect(ctx context.Context, to netip.AddrPort) (net.Conn, error) {
+	var dialer net.Dialer
+	return dialer.DialContext(ctx, "tcp", to.String())
+}
+
+// unreached is why the gateway opened no connection to an allowed host, in
+// words for the client. It completes "the gateway could not reach it: ...".
+//
+// The cause in the system's words, such as the error of a lookup, is not
+// kept: it can name addresses, which the agent container has no business to
+// learn, and the gateway keeps no record of its own yet.
+type unreached string
+
+func (u unreached) Error() string { return string(u) }
+
+const (
+	noAddress        unreached = "no address was found for its name"
+	noAddressOutside unreached = "its name leads to no address outside the sandbox"
+	noConnection     unreached = "every connection attempt failed"
+	connectionTimeUp unreached = "the time for connecting ran out"
+	noAddressCheck   unreached = "the addresses of this machine could not be checked"
+)
+
+// reach opens a connection to a port of an allowed host, within the time
+// that limits.dial gives for the lookup and the connection together.
+// A dial can return after its share of the time and still be usable while
+// time remains on the overall budget and the context is active.
+func (g *Gateway) reach(host string, port uint16) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(g.ctx, g.limits.dial)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	// The dot at the end makes the name complete, so that the resolver
+	// looks up exactly this name and adds no search domain to it.
+	found, err := g.resolve(ctx, host+".")
+	if ctx.Err() != nil || !time.Now().Before(deadline) {
+		return nil, connectionTimeUp
+	}
+	if err != nil || len(found) == 0 {
+		return nil, noAddress
+	}
+	var outside []netip.Addr
+	for _, address := range found {
+		if to := outsideAddress(address, g.addresses); to.IsValid() {
+			outside = append(outside, to)
+		}
+	}
+
+	// Try the addresses in the order of the resolver. Each gets its share of
+	// the time that is left, so that one address that does not answer does
+	// not use up the time of the others.
+	result := noAddressOutside
+	for i, address := range outside {
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			return nil, connectionTimeUp
+		}
+		// Read interface addresses for each attempt, since they can change
+		// after startup or while another dial is in progress.
+		own, err := g.interfaceAddresses()
+		if err != nil {
+			return nil, noAddressCheck
+		}
+		if slices.Contains(own, address) {
+			continue
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 || ctx.Err() != nil {
+			return nil, connectionTimeUp
+		}
+		share := remaining / time.Duration(len(outside)-i)
+		attempt, done := context.WithTimeout(ctx, share)
+		conn, err := g.connect(attempt, netip.AddrPortFrom(address, port))
+		done()
+		if err != nil {
+			result = noConnection
+			continue
+		}
+		// If the address became local during the dial, close the connection
+		// before handing any client bytes to it.
+		own, err = g.interfaceAddresses()
+		if err != nil {
+			conn.Close()
+			return nil, noAddressCheck
+		}
+		// Deadline cancellation may still be pending when the dial returns.
+		if ctx.Err() != nil || !time.Now().Before(deadline) {
+			conn.Close()
+			return nil, connectionTimeUp
+		}
+		if !slices.Contains(own, address) {
+			return conn, nil
+		}
+		conn.Close()
+	}
+	return nil, result
+}
+
+// outsideAddress returns the normalized destination for an allowed host.
+// It returns an invalid address for a refused destination. An allowed name
+// can resolve to the gateway's own machine through a DNS mistake or a
+// compromised name server. This check keeps that connection from opening.
+//
+// It refuses:
+//
+//   - the loopback addresses, on which services of the gateway's own
+//     machine listen;
+//   - own, the addresses the gateway listens on. reach also checks the
+//     current interface addresses before dialing and before forwarding;
+//   - link-local addresses, which reach neighbours on the same network and,
+//     at 169.254.169.254, the metadata service of several cloud providers;
+//   - the unspecified and the multicast addresses.
+//
+// This is a short list, not a border. It does not refuse private addresses
+// such as 10.0.0.1: a host in a company network is one a user may allow by
+// name. The workstation, other sandboxes and a metadata service at another
+// address can therefore lie behind a name whose name server is in the wrong
+// hands. Keeping those out of reach is the task of the network that a
+// backend builds around the gateway.
+func outsideAddress(to netip.Addr, own []netip.Addr) netip.Addr {
+	// Judge IPv4-mapped addresses as IPv4.
+	to = to.Unmap().WithZone("")
+	switch {
+	case !to.IsValid(), to.IsLoopback(), to.IsUnspecified(), to.IsLinkLocalUnicast(), to.IsMulticast():
+		return netip.Addr{}
+	case slices.Contains(own, to):
+		return netip.Addr{}
+	}
+	return to
+}
+
+// systemInterfaceAddresses reads the machine's current interface addresses.
+func systemInterfaceAddresses() ([]netip.Addr, error) {
+	var own []netip.Addr
+	interfaces, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	for _, each := range interfaces {
+		var ip net.IP
+		switch each := each.(type) {
+		case *net.IPNet:
+			ip = each.IP
+		case *net.IPAddr:
+			ip = each.IP
+		}
+		if address, ok := netip.AddrFromSlice(ip); ok {
+			own = append(own, address.Unmap())
+		}
+	}
+	return own, nil
+}

@@ -4,9 +4,9 @@ AI coding agents, such as Claude Code or Codex CLI, run commands, install packag
 
 prompt-jail runs agents in sandboxes. A sandbox isolates an agent: the agent sees only the files, network addresses and secrets you opened for it. Everything else is closed by default. prompt-jail creates and manages sandboxes with the same commands on Linux, on Windows and on Proxmox VE, a server system that runs containers and virtual machines. You need no container knowledge to use it. The [glossary](CONTEXT.md) defines "sandbox" and the other words the project uses.
 
-> **Status: early development.** This repository holds the skeleton of the command-line interface: the `prompt-jail` program, its short alias `pjail`, and the rules every later command follows. It also holds the backend interface, which every technology that runs sandboxes will be driven through. The program can show its help, its version and, with `backend list`, the backends it knows. No command creates a sandbox yet. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
+> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The repository also contains the interface for backend adapters.
 >
-> The [helper](docs/helper.md) is the program that will run in each sandbox's agent container. Nothing starts it yet.
+> The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach. Both programs can be started by hand. Sandbox creation and automatic startup are planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
 
 ## Build
 
@@ -17,7 +17,9 @@ go build -o bin/ ./cmd/...
 ln -s prompt-jail bin/pjail
 ```
 
-The first line writes the program `prompt-jail` to the `bin` folder. A Linux build for `amd64` or `arm64` also writes `prompt-jail-helper` there. The sandbox will start the helper automatically. You can [try it by hand](docs/helper.md#try-it-by-hand) today. The second line creates `pjail`, an alias for `prompt-jail`: a symbolic link in the same folder that points to the program. The link holds the bare name `prompt-jail`, because a link looks for its target from its own folder. Create the link once; it stays valid when you build again.
+The first line writes `prompt-jail`, the command-line interface, and `prompt-jail-gateway`, the gateway, to the `bin` folder, including on 32-bit Linux (`386` and `arm`). On Linux `amd64` and `arm64` it also writes `prompt-jail-helper`. A sandbox will start the helper automatically. You can [try it by hand](docs/helper.md#try-it-by-hand) today.
+
+The second line creates `pjail`, an alias for `prompt-jail`: a symbolic link in the same folder that points to the program. The link holds the bare name `prompt-jail`, because a link looks for its target from its own folder. Create the link once; it stays valid when you build again.
 
 `prompt-jail` and `pjail` start the same program, so every command works with either. Under both names the program calls itself `prompt-jail` in help, version and error messages.
 
@@ -26,7 +28,7 @@ bin/prompt-jail --version
 bin/pjail --version
 ```
 
-Both print the same line, for example `prompt-jail v0.0.0-20261209231424-22efe6b25fdc`. Where the version comes from depends on the build:
+Both print the same line, for example `prompt-jail v0.0.0-20261209231424-22efe6b25fdc`. `bin/prompt-jail-gateway --version` and, on Linux `amd64` and `arm64`, `bin/prompt-jail-helper --version` print the same version under their own names. The programs are built and released together. Where the version comes from depends on the build:
 
 | Build | Version |
 | --- | --- |
@@ -88,17 +90,113 @@ prompt-jail: unknown command "versio" (did you mean "version"?)
 Run "prompt-jail --help" for usage.
 ```
 
+## The gateway
+
+A sandbox runs two containers. The agent runs in the agent container, and its network traffic goes through the gateway beside it. The gateway container runs `prompt-jail-gateway`. For now, running that program directly is the only way to start it. Startup through the `prompt-jail` CLI is planned.
+
+The gateway decides by host name what an agent may reach. It holds an allow-list: a list of host names such as `api.example.com`.
+
+| The agent container | What the gateway does |
+| --- | --- |
+| Asks for the address of a host name (a DNS query) | For a name on the allow-list, it answers with its own address, so that the connection comes to the gateway. For every other name, it answers that the name does not exist. It asks no other server for either, so the gateway passes no query on to the outside. |
+| Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name that the connection states at its beginning, before the encryption starts. If the allow-list holds that host, it connects to port 443 of the host and passes every byte on unchanged. Otherwise it refuses the connection. |
+| Sends a plain HTTP request | It reads the host name in the request's `Host` header. If the allow-list holds that host, it connects to port 80 of the host and passes every byte on unchanged. Otherwise it answers with an error that says why. |
+| Tries anything else | Nothing else passes. The gateway offers these three services only. |
+
+The gateway never decrypts TLS. It holds no key or certificate. Traffic encrypted between the agent container and an allowed host stays unreadable to the gateway.
+
+### Try it out
+
+Write an allow-list, one host name per line, and start the gateway on your workstation, the machine you work on. Ports below 1024, such as the usual 53, 443 and 80, need special rights on most systems, so this example uses others. It writes the allow-list into the `bin` folder, which Git ignores; a new file elsewhere in the clone would make the next build call its version `+dirty`.
+
+```sh
+printf 'example.com\n' > bin/allow-list.txt
+bin/prompt-jail-gateway --listen 127.0.0.1 --allow-list bin/allow-list.txt \
+    --dns-port 1053 --tls-port 8443 --http-port 8080
+```
+
+The gateway prints what it allows and where it listens, and runs until you stop it with Ctrl+C. After these lines it prints nothing more, whatever it forwards or refuses:
+
+```text
+Allowing 1 host name.
+Listening for DNS on 127.0.0.1:1053
+Listening for TLS on 127.0.0.1:8443
+Listening for HTTP on 127.0.0.1:8080
+```
+
+From a second terminal, send the same requests an agent container would make. To ask the gateway for addresses, use `dig`, a tool for DNS queries that comes with the BIND DNS software. If you do not have it, continue with the `curl` examples.
+
+```sh
+dig @127.0.0.1 -p 1053 example.com
+dig @127.0.0.1 -p 1053 example.org
+```
+
+For `example.com`, which is on the allow-list, the answer is the gateway's own address, `127.0.0.1`. For `example.org`, which is not, the status of the answer is `NXDOMAIN`: this name does not exist.
+
+Then open connections with `curl`. `--connect-to` makes `curl` connect to the gateway, as the DNS answer would in a sandbox. `--noproxy '*'` makes `curl` connect directly even if your shell sets a proxy. A host that is not on the allow-list is refused, over TLS and over plain HTTP:
+
+```console
+$ curl --noproxy '*' --connect-to example.org:443:127.0.0.1:8443 https://example.org/
+curl: (35) TLS connect error: error:0A000458:SSL routines::tlsv1 unrecognized name
+
+$ curl --noproxy '*' --connect-to example.org:80:127.0.0.1:8080 http://example.org/
+prompt-jail: the host "example.org" is not on the allow-list of this sandbox.
+```
+
+The wording of the first error depends on your version of `curl`. If you see a TLS version error or a connection reset, check that HTTPS goes to port 8443 and plain HTTP goes to port 8080.
+
+Use a host name in the HTTPS URL. With the gateway's IP address in the URL, `curl` sends no TLS server name and the gateway closes the connection.
+
+A host on the allow-list is reached. This command contacts `example.com` on the internet through the gateway and prints its page:
+
+```sh
+curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.com/
+```
+
+When the gateway cannot reach an allowed host, it gives a reason in the HTTP response and closes a TLS connection without a reason. For more detail after a TLS failure, send a plain HTTP request for the same host: `curl --noproxy '*' --connect-to example.com:80:127.0.0.1:8080 http://example.com/`. Both requests look up the same name. The time limit includes the lookup and the connection attempts. The HTTP request uses the host's port 80, while TLS uses port 443.
+
+`bin/prompt-jail-gateway --help` lists the options.
+
+### What the allow-list holds
+
+- **Whole host names.** `example.com` allows that host alone, not `www.example.com`. There are no wildcards.
+- **Names, not addresses.** An address such as `192.0.2.1` cannot be on the list.
+- **No ports and no paths.** The gateway forwards TLS to port 443 and plain HTTP to port 80 of an allowed host. It cannot allow one page of a host and refuse another.
+- **One name per line.** Upper and lower case make no difference. Empty lines and lines that start with `#` are skipped, so a comment goes on a line of its own.
+
+The gateway reads the allow-list once, when it starts. If a line holds no host name, the gateway does not start, and names the line and what is wrong with it.
+
+### What the gateway cannot do
+
+- **It sees the host name a connection begins with, and nothing after it.** A later request on the same connection, or the encrypted request inside a TLS connection, can ask the reached host for the content of another host. On a host that serves many names, such as a content-delivery network, that stays possible. Allow only hosts you trust.
+- **The gateway refuses Encrypted Client Hello (ECH).** ECH can hide the host name the client wants. If the first TLS message carries the `encrypted_client_hello` extension, the gateway closes the connection even if the visible name is allowed. Some browsers send a look-alike called GREASE ECH even when they have no encrypted name to send. The gateway cannot reliably tell the two apart and closes both. Its DNS answers carry no ECH configuration.
+
+  An ECH refusal closes TLS without an alert. If HTTPS fails in the browser while plain HTTP or another TLS client works for the same host, check the browser's ECH setting.
+
+  For Google Chrome on Linux, including the full browser running headless, put `{"EncryptedClientHelloEnabled": false}` in a JSON file in `/etc/opt/chrome/policies/managed/` inside the agent container and restart Chrome. For Chromium use `/etc/chromium/policies/managed/`, and for Chrome for Testing use `/etc/opt/chrome_for_testing/policies/managed/`. If your browser cannot use the policy, use a client that sends neither ECH nor GREASE ECH. [Chrome policy](https://chromeenterprise.google/policies/encrypted-client-hello-enabled/) · [Linux policy directories](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/enterprise/policies.md#policy-sources)
+- **It does not choose the address of an allowed host.** The name server of the host does: the DNS server that its owner runs, and that says which address belongs to the name. The gateway refuses a few kinds of address that never belong to a host outside: the addresses of its own machine, loopback addresses such as `127.0.0.1`, with which a machine reaches itself, link-local addresses such as `169.254.1.1`, which reach only neighbours on the same network, and the like. The gateway reads the addresses its machine currently has before each connection attempt and again before forwarding any bytes. It tries other candidates if an address has become local. If it cannot read the addresses, it refuses to forward. It does not refuse private addresses such as `10.0.0.1`, because a host in a company network is one you may want to allow. So whoever controls the name server of an allowed host can point its name at a machine in your network. Keeping your workstation and other sandboxes out of an agent's reach is the task of the network around the gateway, which later versions of prompt-jail build.
+- **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
+- **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation in [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md) relies on the surrounding network stopping that traffic.
+- **It keeps no record yet.** The audit log of refused names is a later part of the project.
+
 ## Test
 
 ```sh
+go mod download
 go test ./...
 ```
 
-All tests are Go tests and need nothing but Go. The first run also needs a network connection: one test lists what the program is built from on Windows, and for that Go downloads one more library, which only the Windows build uses. The tests in `test/e2e` build the program into a temporary folder, create the `pjail` link there and run both names the way a user does: they check the exit code and what the program prints. They leave your `bin` folder alone. The tests in `internal/cli` cover, with made-up commands, the rules that the commands of the program cannot show yet. For example, they show how a dry run affects a command that changes state. The program has no such command yet. They also show how a command with commands of its own behaves; `backend` is the only such command of the program, and the tests in `test/e2e` cover it as well.
+The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go and loopback networking on machines without a container runtime or an internet connection.
+
+The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` example in sync with the command, and exercise gateway startup, shutdown, DNS answers, and connection refusals. The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands.
 
 The tests in and below `internal/backend` need none of the real backends. They run the contract suite, the rules every backend must keep, against a backend that lives in memory. They also run the suite against backends that each break one rule, to show that it finds the breach. The suite checks what a backend does and reports through the interface. In the temporary folders it asks the backend to share, it also compares directory entries, file contents and the file modes reported by Go. That a sandbox is in fact isolated is for later tests to show, which look from inside a sandbox.
 
+The tests in `internal/gateway` send DNS queries, TLS handshakes and HTTP requests to a gateway listening on loopback with ports chosen by the system. The DNS and forwarding tests use local fakes to record lookups and connection attempts. A loopback DNS server also exercises the gateway's default resolver.
+
 The tests in `internal/helper` start the helper as a process of its own, with small test programs as its services, and a few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
+
+Three tests in `internal/gateway` are fuzz tests of the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, let Go search for new inputs that break it, until you stop it with Ctrl+C.
 
 Go reuses the result of an earlier run when nothing has changed, and marks it `(cached)`. The tests in `test/e2e` register every file of the repository with Go, so after a change `go test` runs them again instead of reusing the result. One test checks exactly that by running `go test` itself, which takes about two seconds; `go test -short ./...` skips it.
 
@@ -108,15 +206,19 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 
 | Path | Content |
 | --- | --- |
-| `cmd/prompt-jail` | The `prompt-jail` program. It only starts the command-line interface. Its alias `pjail` is a link to it, not a program of its own. |
+| `cmd/prompt-jail` | The program of the command-line interface; it only starts it. Its alias `pjail` is a link to it, not a program of its own. |
+| `cmd/prompt-jail-gateway` | The gateway program: its command line, and nothing else. |
 | `cmd/prompt-jail-helper` | The helper program, built for Linux `amd64` and `arm64`. It only starts the helper. |
-| `internal/cli` | The command-line interface: commands, options, help, output and errors. Its package comment in `cli.go` lists the rules and the steps to add a command. |
 | `internal/backend` | The backend interface: what prompt-jail asks of a technology that runs sandboxes, and the capabilities a backend declares. Its package comment in `backend.go` describes the interface and lists the steps to add an adapter, the code that drives one backend. |
 | `internal/backend/backendtest` | The contract suite: the rules of the backend interface as tests that every adapter must pass. |
 | `internal/backend/fake` | A backend that lives in memory, for tests. It is not part of the program. |
+| `internal/cli` | The command-line interface: commands, options, help, output and errors. Its package comment in `cli.go` lists the rules and the steps to add a command. |
+| `internal/commandline` | Exit codes and command-line diagnostics shared by `prompt-jail` and `prompt-jail-gateway`. |
+| `internal/gateway` | The gateway: DNS answers from the allow-list, and forwarding of TLS and plain HTTP by host name. Its package comment in `doc.go` says what it does and what it does not. |
 | `internal/helper` | The helper: it supervises services, acts as the first process of the agent container and serves the management endpoint. |
+| `internal/terminal` | Escaping for text shown in a terminal. |
 | `internal/version` | The version of the running build. |
-| `test/e2e` | End-to-end tests of the built programs and the alias `pjail`. |
+| `test/e2e` | End-to-end tests of the built programs and of the alias. |
 | `CONTEXT.md` | The glossary: the words the project uses for its parts. |
 | `docs/adr` | Architecture decision records. |
 | `docs/concept` | The concept document. |
