@@ -108,7 +108,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	target := s.policy.routeFor(host)
 	if target.port == 0 {
 		s.mu.Unlock()
-		accessError(w, "404 page not found", http.StatusNotFound)
+		accessError(w, "No access route is configured for this request.", http.StatusNotFound)
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())

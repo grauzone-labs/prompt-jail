@@ -19,10 +19,10 @@ func CloseWrite(conn net.Conn) error {
 // CopyDirection copies from the source to the destination. On EOF it
 // half-closes the destination where supported, leaving the reverse direction
 // open to receive a reply. On an error it closes both connections.
-func CopyDirection(dst, from net.Conn) {
-	if _, err := io.Copy(dst, from); err == nil && CloseWrite(dst) == nil {
+func CopyDirection(dst, src net.Conn) {
+	if _, err := io.Copy(dst, src); err == nil && CloseWrite(dst) == nil {
 		return
 	}
 	dst.Close()
-	from.Close()
+	src.Close()
 }

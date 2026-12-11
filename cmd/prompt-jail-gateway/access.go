@@ -101,7 +101,8 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 	return config, nil
 }
 
-// checkAccessFileMode checks that the config is an owner-only regular file.
+// checkAccessFileMode checks that the access configuration is an owner-only
+// regular file.
 func checkAccessFileMode(path string, mode os.FileMode) error {
 	if !mode.IsRegular() || mode.Perm()&0o077 != 0 {
 		return fmt.Errorf("access configuration %q must be a regular file accessible only to its owner (use mode 0600)", path)

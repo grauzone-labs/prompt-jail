@@ -25,7 +25,7 @@ const (
 	authUser       = "prompt-jail"
 )
 
-// Config is the complete access file supplied at startup or reload.
+// Config is the complete access configuration supplied at startup or reload.
 type Config struct {
 	EndpointConfig
 	Policy
@@ -223,8 +223,16 @@ func (s *Server) applyPolicy(settings Policy) error {
 	}
 	for host, port := range settings.Routes {
 		name, err := hostname.Normalize(host)
-		if err != nil || !strings.Contains(name, ".") || port == 0 {
-			return fmt.Errorf("access route %q needs a host name with at least two labels and a nonzero port", host)
+		if err != nil {
+			return fmt.Errorf("an access route has an invalid host name: it %w", err)
+		}
+		// Browsers send fetch metadata on potentially trustworthy origins.
+		// On this plain-HTTP listener, require a name under .localhost.
+		if !strings.HasSuffix(name, ".localhost") {
+			return errors.New("an access route needs a host name under .localhost")
+		}
+		if port == 0 {
+			return fmt.Errorf("access route %q needs a nonzero port", name)
 		}
 		if _, present := next.routes[name]; present {
 			return fmt.Errorf("access route %q names a host already configured", host)
