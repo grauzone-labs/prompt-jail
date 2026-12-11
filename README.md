@@ -4,7 +4,7 @@ AI coding agents, such as Claude Code or Codex CLI, run commands, install packag
 
 prompt-jail runs agents in sandboxes. A sandbox isolates an agent: the agent sees only the files, network addresses and secrets you opened for it. Everything else is closed by default. prompt-jail creates and manages sandboxes with the same commands on Linux, on Windows and on Proxmox VE, a server system that runs containers and virtual machines. You need no container knowledge to use it. The [glossary](CONTEXT.md) defines "sandbox" and the other words the project uses.
 
-> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The repository also contains the interface for backend adapters.
+> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The repository contains the interface for backend adapters. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version.
 >
 > The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach. Both programs can be started by hand. Sandbox creation and automatic startup are planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
 
@@ -69,6 +69,20 @@ The list does not say which backends you can use from your workstation.
 
 Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 
+`doctor` checks the programs and system settings that backends need, including workstation requirements they share. It exits with code 0 when it can determine the status of each prerequisite, including when a prerequisite is missing or outdated.
+
+`setup` shows the proposed fixes, asks for confirmation in the terminal, and checks the prerequisites again after attempting fixes. It defaults to Podman on Linux and WSL Containers on Windows. Use `--backend` to choose a backend explicitly.
+
+Use `--dry-run` to preview fixes. The plan goes to stdout on success and to stderr if a prerequisite check reports ERROR. When applying fixes, setup writes the plan and prompt to stderr. In a script, use `--yes` to skip the prompt. The examples below exit with code 1 in this early version because prerequisite checks are unavailable.
+
+```sh
+# Check the workstation and all backends
+prompt-jail doctor
+
+# Preview the fixes for Podman on Linux
+prompt-jail setup --backend podman --dry-run
+```
+
 Every command follows the same rules:
 
 | Rule | What it means |
@@ -76,7 +90,7 @@ Every command follows the same rules:
 | `--dry-run` | The command shows what it would do and changes nothing. A command that only reads, such as `version`, prints the same with and without it. |
 | `--output json` | The command prints its result as one JSON object on one line, for scripts. Without the option, or with `--output text`, the result is plain text. |
 | Help with examples | `prompt-jail help [command]` and `prompt-jail [command] --help` show what a command does, examples and its options. Help is always plain text. |
-| Errors | An error message goes to stderr, says what went wrong and, where a command fixes the problem, names that command. When the command line was not understood, that is the help that applies. An error message is always plain text, and stdout stays empty. |
+| Errors | An error goes to stderr as plain text, explains what went wrong, and names a command that can fix it when one is available. Stdout stays empty. An invalid command line points to the relevant help. A failed inspection or repair can show a report on stderr. |
 | Exit codes | `0`: the command succeeded. `1`: the command failed. `2`: the command line was not understood, and nothing ran. |
 
 For example:
@@ -189,7 +203,9 @@ go test ./...
 
 The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go, Git, and loopback networking on machines without a container runtime or an internet connection.
 
-The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` example in sync with the command, and exercise gateway startup, shutdown, DNS answers, connection refusals, and the credential broker. The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands.
+The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` example in sync with the command, and exercise gateway startup, shutdown, DNS answers, connection refusals, and the credential broker.
+
+The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands. They exercise `doctor` and `setup` with example prerequisite checks, including checks that use temporary folders.
 
 The tests in and below `internal/backend` need none of the real backends. They run the contract suite, the rules every backend must keep, against a backend that lives in memory. They also run the suite against backends that each break one rule, to show that it finds the breach. The suite checks what a backend does and reports through the interface. In the temporary folders it asks the backend to share, it also compares directory entries, file contents and the file modes reported by Go. That a sandbox is in fact isolated is for later tests to show, which look from inside a sandbox.
 
