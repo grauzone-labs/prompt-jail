@@ -292,14 +292,15 @@ func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 	rejected.Token = "replacement-token-that-would-close-old-access"
 	for _, host := range []string{"localhost.", "editor.sandbox.lan"} {
 		rejected.Routes = map[string]uint16{host: 8080}
-		if err := server.Update(rejected); err == nil {
-			t.Fatalf("gateway accepted route %q outside .localhost", host)
+		want := fmt.Sprintf("access route %q needs a host name under .localhost", strings.TrimSuffix(host, "."))
+		if err := server.Update(rejected); err == nil || err.Error() != want {
+			t.Errorf("reload with route %q = %v, want %q", host, err, want)
 		}
 	}
 	rejected.Routes = nil
 	rejected.Listen = netip.MustParseAddrPort("127.0.0.4:0")
-	if err := server.Update(rejected); err == nil {
-		t.Fatal("gateway accepted changes to the fixed listener address")
+	if err := server.Update(rejected); err == nil || !strings.Contains(err.Error(), "when the access listener opens") {
+		t.Errorf("reload with a different listener address = %v, want an explanation of when endpoints are set", err)
 	}
 	rejected = testConfig()
 	rejected.UserFacingSSH = true
