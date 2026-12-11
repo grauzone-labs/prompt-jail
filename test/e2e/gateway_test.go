@@ -76,6 +76,10 @@ type runningGateway struct {
 // the system chooses, with the given host names on its allow-list. A nil
 // allow-list starts it without the option. The test stops it.
 func startGateway(t *testing.T, allowed []string) *runningGateway {
+	return startGatewayWithOptions(t, allowed, 3)
+}
+
+func startGatewayWithOptions(t *testing.T, allowed []string, listenCount int, extra ...string) *runningGateway {
 	t.Helper()
 	if err := watchSources(); err != nil {
 		t.Fatal(err)
@@ -88,7 +92,7 @@ func startGateway(t *testing.T, allowed []string) *runningGateway {
 		}
 		args = append(args, "--allow-list", file)
 	}
-	process := exec.Command(filepath.Join(releaseBuild, fileName("prompt-jail-gateway")), args...)
+	process := exec.Command(filepath.Join(releaseBuild, fileName("prompt-jail-gateway")), append(args, extra...)...)
 	stdout, err := process.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +112,7 @@ func startGateway(t *testing.T, allowed []string) *runningGateway {
 	go func() {
 		line, err := g.rest.ReadString('\n')
 		g.firstLine = line
-		for err == nil && len(g.endpoints) < 3 {
+		for err == nil && len(g.endpoints) < listenCount {
 			if line, err = g.rest.ReadString('\n'); err == nil {
 				var service, address string
 				if _, err := fmt.Sscanf(line, "Listening for %s on %s\n", &service, &address); err != nil {

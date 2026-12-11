@@ -101,7 +101,7 @@ The gateway decides by host name what an agent may reach. It holds an allow-list
 | Asks for the address of a host name (a DNS query) | For a name on the allow-list, it answers with its own address, so that the connection comes to the gateway. For every other name, it answers that the name does not exist. It asks no other server for either, so the gateway passes no query on to the outside. |
 | Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name that the connection states at its beginning, before the encryption starts. If the allow-list holds that host, it connects to port 443 of the host and passes every byte on unchanged. Otherwise it refuses the connection. |
 | Sends a plain HTTP request | It reads the host name in the request's `Host` header. If the allow-list holds that host, it connects to port 80 of the host and passes every byte on unchanged. Otherwise it answers with an error that says why. |
-| Tries anything else | Nothing else passes. The gateway offers these three services only. |
+| Tries anything else | Nothing else passes through egress. |
 
 The gateway never decrypts TLS. It holds no key or certificate. Traffic encrypted between the agent container and an allowed host stays unreadable to the gateway.
 
@@ -165,6 +165,26 @@ When the gateway cannot reach an allowed host, it gives a reason in the HTTP res
 - **One name per line.** Upper and lower case make no difference. Empty lines and lines that start with `#` are skipped, so a comment goes on a line of its own.
 
 The gateway reads the allow-list once, when it starts. If a line holds no host name, the gateway does not start, and names the line and what is wrong with it.
+
+### Inbound access
+
+Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces. The configuration is a JSON object in a regular file readable and writable only by its owner. Keep it on a gateway-only memory mount in a sandbox. Use one concrete gateway address on the workstation-facing network and the agent container's address on the internal network. The backend must keep the inbound listener unreachable from the agent container and publish it on the workstation's loopback address.
+
+```json
+{
+  "listen": "10.89.1.2:7000",
+  "agent": "10.89.0.3",
+  "token": "<replace with a random per-sandbox token>",
+  "routes": {"editor.sandbox.localhost": 8080},
+  "ssh_listen_port": 2223,
+  "ssh_agent_port": 22,
+  "ssh_enabled": false
+}
+```
+
+Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. Pass it in the `Prompt-Jail-Access` request header. Every request needs the token, including on an existing HTTP connection. The gateway looks up the request's host name in `routes`, forwards to that port on `agent`, and removes its access header before forwarding. Each tool's service must listen on the agent container's internal address.
+
+To add or remove a route, rotate the token, or switch the SSH relay on or off, atomically replace the file and send the gateway `SIGHUP`. Rejected updates leave the last policy in effect and print a diagnostic. Addresses and SSH ports are fixed at startup. Route and token changes apply to new requests. The SSH ports may be omitted together when the relay is unused. When `ssh_enabled` is true, the gateway opens `ssh_listen_port` on the same address as the HTTP listener and relays TCP to `ssh_agent_port` on the agent container. Configure that port for the user-facing SSH server, which authenticates users. Switching off SSH closes the listener and existing relay connections. The helper's management endpoint uses its own port.
 
 ### What the gateway cannot do
 

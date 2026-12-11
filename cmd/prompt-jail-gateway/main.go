@@ -23,6 +23,7 @@ import (
 
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
 	"github.com/grauzone-labs/prompt-jail/internal/gateway"
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/access"
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 	"github.com/grauzone-labs/prompt-jail/internal/version"
 )
@@ -49,9 +50,11 @@ What the gateway does:
   - It forwards a TLS connection (HTTPS, for example) to port 443 of the host
     that the connection names when it begins, and a plain HTTP connection to
     port 80 of the host in its Host header, if the allow-list holds that
-    host. It refuses every other connection.
+    host. It refuses every other outbound connection.
   - It never decrypts TLS: it has no key and no certificate, and passes the
     encrypted bytes on unchanged.
+  - With --access-config, it serves tool web interfaces on one HTTP port
+    and can relay user-facing SSH. Send SIGHUP to reload the access policy.
 
 The allow-list is a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:
@@ -104,9 +107,10 @@ func main() {
 
 // options are what the command line says.
 type options struct {
-	listen    addresses
-	allowList string
-	ports     gateway.Ports
+	listen       addresses
+	allowList    string
+	accessConfig string
+	ports        gateway.Ports
 }
 
 // run executes the command line in args, without the program name, and
@@ -143,6 +147,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	// A name in backquotes is the word the help shows for the option's value.
 	flags.Var(&o.listen, "listen", "Listen on `address`, one this machine has (required)")
 	flags.StringVar(&o.allowList, "allow-list", "", "Allow the host names in `file`; without it, nothing")
+	flags.StringVar(&o.accessConfig, "access-config", "", "Read inbound access policy from a private `file`")
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
 	flags.Var((*port)(&o.ports.TLS), "tls-port", "Accept TLS connections on `port`")
 	flags.Var((*port)(&o.ports.HTTP), "http-port", "Accept plain HTTP connections on `port`")
@@ -172,6 +177,8 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		return usage("option --listen is missing: give the address on which the gateway listens, such as 127.0.0.1 on your workstation")
 	case flags.Changed("allow-list") && o.allowList == "":
 		return usage("option --allow-list has an empty value: give the path of the file, or leave the option out to allow nothing")
+	case flags.Changed("access-config") && o.accessConfig == "":
+		return usage("option --access-config needs the path of a private configuration file")
 	}
 	if first, second, shared := samePort(o.ports); shared != 0 {
 		return usage("options %s and %s name the same port %d: each service needs a port of its own", first, second, shared)
@@ -191,6 +198,27 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	}
 	defer g.Close()
 	panicStatus = stoppedMessage
+	var inbound *access.Server
+	var inboundDone <-chan struct{}
+	var reload <-chan os.Signal
+	var inboundOptions access.Options
+	if o.accessConfig != "" {
+		reloadSignal := make(chan os.Signal, 1)
+		signal.Notify(reloadSignal, syscall.SIGHUP)
+		defer signal.Stop(reloadSignal)
+		reload = reloadSignal
+		config, err := readAccessFile(o.accessConfig, o.listen)
+		if err != nil {
+			return fail("%s", err)
+		}
+		inboundOptions = config.Options
+		inbound, err = access.Start(inboundOptions, config.Policy)
+		if err != nil {
+			return fail("%s", err)
+		}
+		defer inbound.Close()
+		inboundDone = inbound.Done()
+	}
 
 	if err := writeOutput("Allowing %s.\n", count(allowList.Len())); err != nil {
 		return fail("%v", err)
@@ -200,11 +228,24 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			return fail("%v", err)
 		}
 	}
-	select {
-	case <-stop:
-		return commandline.ExitOK
-	case <-g.Failed():
-		return internalError(stderr, g.Err().Error())
+	if inbound != nil {
+		if err := writeOutput("Listening for access on %v\n", inbound.Address()); err != nil {
+			return fail("%v", err)
+		}
+	}
+	for {
+		select {
+		case <-stop:
+			return commandline.ExitOK
+		case <-reload:
+			if err := reloadAccess(o.accessConfig, o.listen, inboundOptions, inbound); err != nil {
+				fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s\n", terminal.Line(err.Error()))
+			}
+		case <-inboundDone:
+			return fail("inbound access stopped: %v", inbound.Err())
+		case <-g.Failed():
+			return internalError(stderr, g.Err().Error())
+		}
 	}
 }
 
