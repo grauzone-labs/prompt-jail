@@ -48,6 +48,10 @@ _Avoid_: Workload image, feature, layer
 Anything that can be installed into a sandbox: a module, an agent or a tool.
 _Avoid_: Package, plugin, extension
 
+**Service**:
+A program that a definition declares to run inside the agent container for as long as the sandbox runs, such as a tool's web interface or a database server. The helper starts it, stops it and reports its state. A workstation service is something else: it runs outside the sandbox.
+_Avoid_: Daemon, background job, unit
+
 **Definition**:
 The signed, declarative description of one component: typed install steps, services to supervise, and the hosts it needs while building and while running.
 _Avoid_: Recipe, manifest, spec, definition file
@@ -145,6 +149,14 @@ _Avoid_: Git broker, Git proxy, token proxy
 **Management channel**:
 The path the CLI uses to run commands in a sandbox, copy files in and hand over secrets: the runtime's native exec on the local backends, and SSH through the gateway on Proxmox.
 _Avoid_: Control channel, admin SSH, exec channel
+
+**Management endpoint**:
+The SSH server inside the helper at which the management channel ends on Proxmox. It accepts only the sandbox's management key.
+_Avoid_: Management SSH, admin port, control endpoint
+
+**Management key**:
+The per-sandbox SSH key pair with which the CLI proves itself to the management endpoint. The private half stays in the vault; the helper holds the public half.
+_Avoid_: Admin key, SSH key (unqualified)
 
 **User-facing SSH**:
 The SSH access a user switches on with `ssh enable` to connect an editor or a terminal, relayed by the gateway. Off by default and separate from the management channel.

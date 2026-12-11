@@ -1,0 +1,331 @@
+//go:build linux && !android && (amd64 || arm64)
+
+// Package helper is the prompt-jail helper: the program that runs as the
+// first process in the agent container of a sandbox (ADR 0006).
+//
+// The helper has three duties:
+//
+//   - It supervises services: the programs that the definitions of the
+//     installed components declare to run for as long as the sandbox runs.
+//     It starts them when it starts, each as the user its declaration
+//     names, stops and starts them on request, and reports their state.
+//     servicesfile.go reads the declarations, services.go holds the
+//     services, process.go and launch.go start a process.
+//   - It does what the first process of a Linux system must do. It cleans
+//     up every child process that has ended, its own and those whose parent
+//     ended before them, and it acts on the signals it receives: it stops
+//     the services and ends, or it passes the signal on to them. The loop
+//     at the end of runHelper, and cleanUp in services.go.
+//   - It serves the management endpoint: an SSH server that accepts the
+//     sandbox's management key only and answers requests about services.
+//     endpoint.go and requests.go.
+//
+// In a sandbox, the helper runs as root and agents run as ordinary users.
+// Agents can signal services that run as their own user and connect to the
+// management endpoint. The endpoint accepts requests only from clients
+// that prove they hold the management key.
+// For write protection of the services and management key files, see
+// readProtectedFile in files.go.
+// A service, whoever controls it, gets nothing of the helper's own: not its
+// environment, not its open files, not its output (output.go).
+//
+// The helper is built for Linux on amd64 and arm64.
+package helper
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"os"
+	"os/signal"
+	"runtime/debug"
+	"slices"
+	"strconv"
+	"syscall"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/unix"
+
+	"github.com/grauzone-labs/prompt-jail/internal/version"
+)
+
+// Exit codes of the helper. They mean what the exit codes of prompt-jail
+// mean.
+const (
+	exitOK      = 0
+	exitFailure = 1 // the helper could not start
+	exitUsage   = 2 // the command line was not understood; nothing ran
+)
+
+// issueTracker is where users report a bug in prompt-jail.
+const issueTracker = "https://github.com/grauzone-labs/prompt-jail/issues"
+
+// Main runs the helper with the command line in args, without the program
+// name, and returns the process exit code. It returns when the helper was
+// told to end and has stopped its services.
+func Main(args []string, stdout, stderr io.Writer) (code int) {
+	defer func() {
+		// A Go program that panics ends with exit code 2, which here means a
+		// command line that was not understood. A panic is a failure.
+		if cause := recover(); cause != nil {
+			fmt.Fprintf(stderr, "prompt-jail-helper: internal error: %s\nThis is a bug in prompt-jail. Please report it at %s with the lines below.\n%s",
+				harmlessLine(fmt.Sprint(cause)), issueTracker, debug.Stack())
+			code = exitFailure
+		}
+	}()
+	parsed, help, err := parseOptions(args)
+	var usage *usageError
+	switch {
+	case errors.As(err, &usage):
+		fmt.Fprintf(stderr, "prompt-jail-helper: %s\nRun \"prompt-jail-helper --help\" for usage.\n", harmlessLine(err.Error()))
+		return exitUsage
+	case parsed.help:
+		return exitCodeOfWrite(io.WriteString(stdout, help))
+	case parsed.version:
+		return exitCodeOfWrite(fmt.Fprintf(stdout, "prompt-jail-helper %s\n", harmlessLine(version.String())))
+	}
+
+	// From here on the helper works, and nothing writes to its output
+	// directly any more; output.go says why.
+	output := [2]*sink{newSink(stdout), newSink(stderr)}
+	log := func(format string, args ...any) {
+		fmt.Fprintln(output[1], "prompt-jail-helper: "+harmlessLine(fmt.Sprintf(format, args...)))
+	}
+	if err := runHelper(parsed, output, log); err != nil {
+		code = exitFailure
+	}
+	return code
+}
+
+// exitCodeOfWrite returns the exit code for help or version: whether it
+// could be written. It takes what a write returns.
+func exitCodeOfWrite(_ int, err error) int {
+	if err != nil {
+		return exitFailure
+	}
+	return exitOK
+}
+
+// runHelper starts the services and serves the management endpoint. During
+// startup the signal loop checks for queued signals before deciding on each
+// step. After startup it waits for signals. A stop signal ends the loop.
+// The SIGCHLD handler keeps cleaning up children while the services stop.
+// output are the helper's stdout and stderr.
+func runHelper(parsed options, output [2]*sink, log func(format string, args ...any)) (runErr error) {
+	var listener net.Listener
+	defer func() {
+		if runErr != nil {
+			log("%v", runErr)
+		}
+		for _, stream := range output {
+			stream.flush()
+		}
+		// Keep the address bound through service shutdown and output drain.
+		if listener != nil {
+			listener.Close()
+		}
+	}()
+
+	// Everything that can be wrong with the files and the address is found
+	// here, before the first service starts.
+	declarations, err := loadServices(parsed.servicesFile)
+	if err != nil {
+		return err
+	}
+	if err := keepOpenFilesFromServices(); err != nil {
+		return err
+	}
+	// The two pipes that the services write to. The helper copies what
+	// arrives to its own output until the last writer has closed a pipe.
+	var pipes [2]*os.File
+	var copied [2]chan struct{}
+	for i := range pipes {
+		reading, writing, err := os.Pipe()
+		if err != nil {
+			return err
+		}
+		pipes[i], copied[i] = writing, make(chan struct{})
+		go output[i].copyFrom(reading, copied[i])
+	}
+	defer func() {
+		// The services have ended. Close the helper's ends of the pipes and
+		// give what the services wrote last a moment to arrive.
+		for _, pipe := range pipes {
+			pipe.Close()
+		}
+		arrived := time.After(flushTime)
+		for _, done := range copied {
+			select {
+			case <-done:
+			case <-arrived:
+				return
+			}
+		}
+	}()
+
+	supervised := newServices(declarations, parsed.stopTimeout, pipes, log)
+	var management *endpoint
+	if parsed.managementListen != "" {
+		managementKey, err := loadManagementKey(parsed.managementKeyFile)
+		if err != nil {
+			return err
+		}
+		if management, err = newEndpoint(managementKey, supervised.answerRequest, log); err != nil {
+			return fmt.Errorf("management endpoint: %w", err)
+		}
+		if listener, err = net.Listen("tcp", parsed.managementListen); err != nil {
+			return fmt.Errorf("management endpoint: %w", err)
+		}
+	}
+	if err := adoptOrphans(); err != nil {
+		return err
+	}
+
+	// Linux sends a process the signal SIGCHLD when one of its child
+	// processes has ended. The helper asks for it, and for the signals
+	// below, before it starts the first process, so that it misses none.
+	//
+	// Go drops a signal when the channel for it is full. For SIGCHLD one
+	// place is enough: a waiting SIGCHLD makes the helper clean up every
+	// process that has ended by then, however many signals arrived. The
+	// other signals each count, so their channel has room for a burst.
+	childEnded := make(chan os.Signal, 1)
+	signal.Notify(childEnded, syscall.SIGCHLD)
+	received := make(chan os.Signal, 32)
+	signal.Notify(received, syscall.SIGPIPE)
+	for _, sig := range append(stopSignals, passedOnSignals...) {
+		signal.Notify(received, sig)
+	}
+	go func() {
+		for range childEnded {
+			supervised.cleanUp()
+		}
+	}()
+
+	if len(declarations) == 0 {
+		log("no service is declared")
+	}
+	starting := true
+	next := 0
+	for {
+		var receivedSignal os.Signal
+		if starting {
+			// Check the signal channel before deciding to start the next
+			// service or serve the management endpoint. If a stop signal
+			// is queued after this check, that step can go ahead. Shutdown
+			// stops any service started at that step that is still running.
+			select {
+			case receivedSignal = <-received:
+			default:
+				if next < len(declarations) {
+					supervised.startDeclared(next)
+					next++
+				} else {
+					starting = false
+					if listener != nil {
+						go management.serve(listener)
+						log("management endpoint listens on %v with host key %s", listener.Addr(), ssh.FingerprintSHA256(management.hostKey))
+					}
+				}
+				continue
+			}
+		} else {
+			receivedSignal = <-received
+		}
+		sig := receivedSignal.(syscall.Signal)
+		switch {
+		case sig == syscall.SIGPIPE:
+			// Whoever read the output of the helper is gone. Go would end
+			// the program for it; the first process of an agent container
+			// goes on without its output.
+		case slices.Contains(stopSignals, sig):
+			supervised.shutDown(sig)
+			// The helper ends now. Only the services got time to end. When
+			// the first process of a container ends, Linux kills every
+			// process that is left in the container at once: an agent, for
+			// example, or a process that a service left behind.
+			return nil
+		default:
+			supervised.passOn(sig)
+		}
+	}
+}
+
+// keepOpenFilesFromServices makes sure that a process the helper starts
+// gets no open file that the helper was started with, beyond stdin, stdout
+// and stderr. Whatever started the helper may have left files open that
+// are not meant for a service. Linux closes a file that is marked
+// "close on exec" when a process turns into another program; the files Go
+// opens itself are marked that way already.
+func keepOpenFilesFromServices() error {
+	const firstOther = 3 // the numbers 0 to 2 are stdin, stdout and stderr
+	if err := unix.CloseRange(firstOther, math.MaxUint32, unix.CLOSE_RANGE_CLOEXEC); err == nil {
+		return nil
+	}
+	// A Linux older than 5.11, or a container that does not allow the call.
+	return markOpenFilesCloseOnExec(firstOther)
+}
+
+// markOpenFilesCloseOnExec marks every open file with the number first or
+// a higher one as "close on exec", one by one.
+func markOpenFilesCloseOnExec(first int) error {
+	// The folder lists the open files of this process by their numbers.
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return fmt.Errorf("the open files of the helper cannot be listed: %w", err)
+	}
+	for _, entry := range entries {
+		number, err := strconv.Atoi(entry.Name())
+		if err != nil || number < first {
+			continue
+		}
+		// A file that is gone by now was the one that listed the folder.
+		if _, err := unix.FcntlInt(uintptr(number), unix.F_SETFD, unix.FD_CLOEXEC); err != nil && !errors.Is(err, unix.EBADF) {
+			return fmt.Errorf("open file %d cannot be kept from the services: %w", number, err)
+		}
+	}
+	return nil
+}
+
+var (
+	// stopSignals tell the helper to stop the services and to end. SIGTERM
+	// is what Podman sends to stop a container; SIGPWR is what LXC, the
+	// container technology of Proxmox, sends to shut one down, and SIGINT
+	// what it sends to restart one.
+	stopSignals = []syscall.Signal{syscall.SIGTERM, syscall.SIGINT, syscall.SIGPWR}
+	// passedOnSignals are the signals that the helper passes on to every
+	// running service as they are.
+	passedOnSignals = []syscall.Signal{syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2}
+)
+
+// adoptOrphans makes the helper the parent of every process below it whose
+// own parent has ended, so that it can clean them up. The first process of
+// a container, the one with the process ID 1, is that parent anyway. A
+// helper that is started in another place, as in the tests of this package,
+// asks Linux for the same role over the processes it started; Linux calls
+// that role "child subreaper".
+func adoptOrphans() error {
+	if os.Getpid() == 1 {
+		return nil
+	}
+	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
+		return fmt.Errorf("the helper is not the first process and could not take over its duties: prctl: %w", err)
+	}
+	return nil
+}
+
+// loadManagementKey reads the management key from its file.
+func loadManagementKey(path string) (ssh.PublicKey, error) {
+	content, err := readProtectedFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("management key: %w", err)
+	}
+	key, err := parseManagementKey(content)
+	if err != nil {
+		return nil, fmt.Errorf("management key %s: %w", path, err)
+	}
+	return key, nil
+}

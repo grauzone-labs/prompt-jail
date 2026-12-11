@@ -1,6 +1,7 @@
 // Package e2e tests the command-line interface end to end: it builds the
 // prompt-jail program, creates its alias pjail, and observes exit codes and
-// output under both names.
+// output under both names. For Linux amd64 and arm64 the build also writes
+// the helper, the program that runs inside a sandbox. helper_test.go runs it.
 package e2e
 
 import (
@@ -126,12 +127,8 @@ func build(dir string, flags ...string) error {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
-	args := append([]string{"build", "-o", dir + string(filepath.Separator)}, flags...)
-	args = append(args, "./cmd/...")
-	cmd := exec.Command("go", args...)
-	cmd.Dir = repositoryRoot
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("go %q: %w\n%s", args, err, out)
+	if err := buildPrograms(dir, nil, flags...); err != nil {
+		return err
 	}
 	alias := filepath.Join(dir, fileName("pjail"))
 	if _, err := os.Lstat(alias); err == nil {
@@ -140,6 +137,20 @@ func build(dir string, flags ...string) error {
 		return nil
 	}
 	return os.Symlink(fileName("prompt-jail"), alias)
+}
+
+// buildPrograms writes the commands built for the target into an existing
+// directory. A nil env inherits the test runner's environment.
+func buildPrograms(dir string, env []string, flags ...string) error {
+	args := append([]string{"build", "-o", dir + string(filepath.Separator)}, flags...)
+	args = append(args, "./cmd/...")
+	cmd := exec.Command("go", args...)
+	cmd.Dir = repositoryRoot
+	cmd.Env = env
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("go %q: %w\n%s", args, err, out)
+	}
+	return nil
 }
 
 // fileName returns the name of the file that name, the program or its alias,
