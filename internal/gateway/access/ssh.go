@@ -18,7 +18,7 @@ const userFacingSSHAuthority = "prompt-jail-ssh:22"
 func (s *Server) serveUserFacingSSH(w http.ResponseWriter, r *http.Request) {
 	upstream, err := s.dialAgentPort(r.Context(), s.endpoints.UserFacingSSHPort)
 	if err != nil {
-		http.Error(w, "The gateway could not reach user-facing SSH in the agent container.", http.StatusBadGateway)
+		accessError(w, "The gateway could not reach user-facing SSH in the agent container.", http.StatusBadGateway)
 		return
 	}
 	defer upstream.Close()

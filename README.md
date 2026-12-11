@@ -198,12 +198,12 @@ Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web inte
 | --- | --- | --- |
 | `listen` | Startup | The gateway's access listener IP address and port. |
 | `agent_container` | Startup | The agent container's IP address on its internal network. |
-| `user_facing_ssh_port` | Startup | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable SSH. |
+| `user_facing_ssh_port` | Startup | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable user-facing SSH. |
 | `token` | Reload | The per-sandbox token for inbound requests. |
 | `routes` | Reload | A map from each tool's host name to the port its service listens on in the agent container. |
 | `user_facing_ssh` | Reload | Whether the user-facing SSH relay is enabled. Defaults to `false`. |
 
-The access listener and agent container use different IP addresses, and neither can use an egress address given to `--listen`.
+Each complete access configuration requires `listen`, `agent_container` and `token`. The access listener and agent container use different IP addresses, and neither can use an egress address given to `--listen`.
 
 Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes its `Authorization` header before forwarding and replaces the tool's cache policy with `Cache-Control: no-store`. It issues the Basic challenge itself and suppresses authentication challenges from the tool. A tool can use its own session cookies for authentication.
 
@@ -211,7 +211,7 @@ Route names must have at least two labels. They match exactly, ignoring case and
 
 #### Try inbound access directly on Linux
 
-Use separate loopback addresses for egress, access and the service. In one terminal, start a sample service that serves only a disposable directory.
+This example uses Python 3, OpenSSL and curl. Use separate loopback addresses for egress, access and the service. In one terminal, start a sample service that serves only a disposable directory.
 
 ```sh
 demo_site=$(mktemp -d)
@@ -219,7 +219,7 @@ printf 'Editor demo\n' > "$demo_site/index.html"
 python3 -m http.server 8080 --bind 127.0.0.3 --directory "$demo_site"
 ```
 
-In a second terminal, create an owner-only config and start the gateway. Keep the printed config path for the next terminal.
+In a second terminal, create an owner-only access configuration and start the gateway. Keep the printed path for the next terminal.
 
 ```sh
 demo_access=$(mktemp -d)
@@ -242,33 +242,32 @@ Startup prints `Allowing 0 host names.` and the egress listener addresses with t
 Listening for access on 127.0.0.2:7000
 ```
 
-In a third terminal, read the `token` field from the private file at the printed path. The first request returns 401. Enter the demo token when the second request prompts for a password. It returns `Editor demo`.
+In a third terminal, open the private access configuration at the printed path and read its `token` field. The first request returns 401. Enter the demo token when the second request prompts for a password. It returns `Editor demo`.
 
 ```sh
-jq -r '.token' /printed/path/access.json
 curl --noproxy '*' --resolve editor.sandbox.localhost:7000:127.0.0.2 -i \
   http://editor.sandbox.localhost:7000/
 curl --noproxy '*' --resolve editor.sandbox.localhost:7000:127.0.0.2 -i \
   --user prompt-jail http://editor.sandbox.localhost:7000/
 ```
 
-Stop both programs with Ctrl+C when finished. Remove the sample directory with `rm -r -- "$demo_site"` in the first terminal and the private config directory with `rm -r -- "$demo_access"` in the second.
+Stop both programs with Ctrl+C when finished. Remove the sample directory with `rm -r -- "$demo_site"` in the first terminal and the private access configuration directory with `rm -r -- "$demo_access"` in the second.
 
 #### User-facing SSH and live updates
 
-User-facing SSH uses the same published port. An SSH `ProxyCommand` needs a client that speaks HTTP CONNECT. The client sends `CONNECT prompt-jail-ssh:22` over HTTP/1.x and supplies the same Basic credentials in `Proxy-Authorization`. A missing or invalid token yields a `407 Proxy Authentication Required` challenge. OpenSSH's user-facing SSH configuration is part of the [SSH commands work](https://github.com/grauzone-labs/prompt-jail/issues/32).
+User-facing SSH uses the same published port. OpenSSH can use a `ProxyCommand` client that speaks HTTP CONNECT. The client sends `CONNECT prompt-jail-ssh:22` over HTTP/1.x and supplies the same Basic credentials in `Proxy-Authorization`. A missing or invalid token yields a `407 Proxy Authentication Required` challenge. OpenSSH's user-facing SSH configuration is part of the [user-facing SSH commands](https://github.com/grauzone-labs/prompt-jail/issues/32).
 
-The gateway returns `200 Connection Established` only when `user_facing_ssh` is enabled and it can reach `user_facing_ssh_port` on the agent container. Configure that port for the user-facing SSH server, which authenticates the SSH user. The helper's management endpoint uses its own port. Omit `user_facing_ssh_port` if the sandbox will never enable user-facing SSH.
+The gateway returns `200 Connection Established` when the relay is enabled and its target is reachable. A valid token with the relay disabled gets 404. An unreachable target gets 502. Configure `user_facing_ssh_port` for the user-facing SSH server, which authenticates the connecting user. The helper's management endpoint uses its own port.
 
-To add or remove a route, rotate the token, or switch user-facing SSH on or off, write a new mode-0600 file in the same directory and move it over the old file. Send the gateway `SIGHUP` after startup prints the egress listeners. A successful reload is silent when the access listener is already open. Rejected updates leave the last access policy in effect and print a diagnostic. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests, including SSH tunnels. Disabling user-facing SSH closes its tunnels.
+To add or remove a route, rotate the token, or switch user-facing SSH on or off, write a new mode-0600 file in the same directory and move it over the old file. Send the gateway `SIGHUP` after startup prints the egress listeners. A successful reload is silent when the access listener is already open. Rejected updates leave the last access policy in effect and print a diagnostic. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests, including user-facing SSH tunnels. Disabling user-facing SSH closes its tunnels.
 
-If the file is absent or invalid when the gateway starts, DNS and egress still start. Supply a valid file and send `SIGHUP` to open inbound access. The gateway prints `Listening for access on …` when it opens that listener. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
+If the file is absent or invalid when the gateway starts, DNS and egress still start. A failure of the access listener while running also leaves egress available. Supply a valid file and send `SIGHUP` to open inbound access. The gateway prints `Listening for access on …` when it opens that listener. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
 
 #### Browser and local access limits
 
 The access listener uses plain HTTP on the published loopback port. For remote use, carry that port inside an encrypted tunnel such as SSH port forwarding and keep the browser URL on `http://`. An HTTPS front end needs its own origin handling. The gateway refuses cross-origin and same-site browser requests identified by `Origin` or `Sec-Fetch-Site`, including requests between two tool host names. This check depends on the browser sending those headers.
 
-Tools serve content from the agent container. The gateway's Content Security Policy limits resource loads, WebSockets and form submissions to the tool's origin, with allowances for embedded data and inline scripts. Tools that load assets from a CDN need to serve those assets from their own origin. Browser navigation can still reach other origins using the workstation's network. A program on the workstation can also temporarily use all 512 inbound connection slots by keeping connections open.
+Tools serve content from the agent container. The gateway's Content Security Policy limits resource loads, WebSockets and form submissions to the tool's origin, with allowances for embedded data, blob URLs for tool resources and inline or dynamically evaluated scripts. Tools that load assets from a CDN need to serve those assets from their own origin. Browser navigation can still reach other origins using the workstation's network. A program on the workstation can also temporarily use all 512 inbound connection slots by keeping connections open.
 
 ## Test
 
@@ -285,9 +284,13 @@ The tests in and below `internal/backend` need none of the real backends. They r
 
 The tests in `internal/gateway` send DNS queries, TLS handshakes and HTTP requests to a gateway listening on loopback with ports chosen by the system. The DNS and forwarding tests use local fakes to record lookups and connection attempts. A loopback DNS server also exercises the gateway's default resolver.
 
+The tests in `internal/gateway/access` check the access listener, resource limits, HTTP proxy and user-facing SSH relay against local fakes.
+
 The tests in `internal/helper` start the helper as a process of its own, with small test programs as its services, and a few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
 
 Three tests in `internal/gateway` are fuzz tests of the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, let Go search for new inputs that break it, until you stop it with Ctrl+C.
+
+Two fuzz tests in `internal/gateway/access` cover requests from the workstation. Run `go test -run '^$' -fuzz '^FuzzAccessRequestTarget$' ./internal/gateway/access` for request targets, or replace `FuzzAccessRequestTarget` with `FuzzAccessBrowserOrigin` for browser origins.
 
 Go reuses the result of an earlier run when nothing has changed, and marks it `(cached)`. The tests in `test/e2e` register every file of the repository with Go, so after a change `go test` runs them again instead of reusing the result. One test checks exactly that by running `go test` itself, which takes about two seconds; `go test -short ./...` skips it.
 
