@@ -33,6 +33,8 @@ The `id` identifies the provider in management commands. Use 1 to 63 lower-case 
 
 To enable the broker, supply the provider file, management socket and audit file together. Using any broker option without all three is a usage error (exit code 2).
 
+Set `--listen` to an address on the sandbox's internal network. Keep the Git port on that network so only the agent container can reach it.
+
 ```sh
 prompt-jail-gateway --listen 10.89.0.2 \
   --broker-providers /etc/prompt-jail/git-providers.json \
@@ -50,7 +52,7 @@ http://10.89.0.2:8081/git/example-team.visualstudio.com/Project%20Name/_git/Repo
 http://10.89.0.2:8081/git/example-team.visualstudio.com/DefaultCollection/Project%20Name/_git/Repo
 ```
 
-The endpoint serves Git smart HTTP clone, fetch and push. Each request can run for up to 30 minutes. The provider has one minute to start replying after the gateway sends the request.
+The endpoint serves Git smart HTTP clone, fetch and push. Git LFS and SSH remotes are unsupported. Each request can run for up to 30 minutes. The provider has one minute to start replying after the gateway sends the request.
 
 GitHub repository names can use up to 100 ASCII letters, digits, periods, hyphens or underscores, with an optional `.git` URL suffix. Azure DevOps project and repository names can use up to 64 UTF-16 code units each. [GitHub repository names](https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-new-repository) · [Azure DevOps naming restrictions](https://learn.microsoft.com/en-us/azure/devops/organizations/settings/naming-restrictions)
 
@@ -76,13 +78,13 @@ podman exec example-gateway \
   prompt-jail-gateway broker delete /run/prompt-jail/credentials.sock github-work
 ```
 
-The first `put` hands the token over. A subsequent `put` replaces it, and `delete` withdraws it. A request that already acquired the previous token may finish with it. Status returns the ID and token presence of every connected provider, sorted by ID. With the example configuration, after a restart the response shows all four providers awaiting handover.
+The first `put` hands the token over. A subsequent `put` replaces it, and `delete` withdraws it. A request that already acquired the previous token may finish with it. Status reports token presence in the `providers` array, sorted by ID. The `audit` object shows bytes already written, the ceiling for each event type, and whether individual refusals are being suppressed. A fresh gateway with the example configuration and an empty audit file reports the following.
 
 ```json
-[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}]
+{"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"refusalBytes":0,"refusalLimit":4194304,"credentialUseBytes":0,"credentialUseLimit":12582912,"refusalsSuppressed":false}}
 ```
 
-Git receives 400 for an unsupported request, 403 for a host or organisation outside the configured scope, and 503 when the gateway holds no token. A 404 means the provider could not find the repository. A 502 means the provider refused the request, could not be reached, or did not return a Git response. An expired token or insufficient repository permissions can cause a provider refusal. `broker status` reports token presence only. Use `broker put` with a replacement token if the provider rejects the current one.
+Git receives 400 for an unsupported request and 403 for a host or organisation outside the configured scope. A 503 means the gateway holds no token or could not write a required event to its audit file. A 404 means the provider could not find the repository or the token cannot see it. A 502 means the provider refused the request, could not be reached, or did not return a Git response. An expired token or insufficient repository permissions can cause a provider refusal. `broker status` reports whether a token is present. Use `broker put` with a replacement token if the provider rejects the current one. [Audit file](#audit-file) · [GitHub clone errors](https://docs.github.com/en/repositories/creating-and-managing-repositories/troubleshooting-cloning-errors) · [Azure Repos checkout errors](https://learn.microsoft.com/en-us/azure/devops/pipelines/repos/azure-repos-git#failing-checkout)
 
 ## Audit file
 
@@ -94,8 +96,9 @@ The gateway appends Git events as JSON lines. Each event has a UTC timestamp (`a
 | `git-refused-destination` | Host or organisation is outside the configured scope | `destination`, `operation` |
 | `git-refused-missing-token` | Connected provider has no token | `provider`, `destination`, `operation` |
 | `git-refused-invalid` | Request does not match the Git endpoint | `host`, if the host name could be validated |
-| `git-refusals-suppressed` | The gateway reached the refusal logging ceiling | None |
+| `git-refusals-suppressed` | The gateway reached the refusal logging ceiling | `host`, if the host name could be validated |
+| `git-refusals-summary` | The gateway shuts down after withholding refusal events and there is room left in the allowance | `count`, `first` and `last` UTC timestamps, and a sample of up to three validated `hosts` |
 
-The audit file contains no authorization headers or request bodies. Refusals have a 4 MiB allowance, including space for a suppression marker. The gateway writes the marker when the allowance runs out and continues refusing requests without individual audit entries. Credential-use events have a separate 12 MiB allowance. Restarting the gateway preserves both allowances' usage and any existing suppression marker.
+The audit file contains no authorization headers or request bodies. Refusals have a 4 MiB allowance, including space for a suppression marker and shutdown summary. At the refusal ceiling the gateway writes the marker, continues refusing requests, and counts them in memory for that run. An orderly shutdown records the summary if space remains. Credential-use events have a separate 12 MiB allowance. Restarting the gateway preserves both allowances' usage and any existing suppression marker. An abrupt stop may lose the in-memory summary.
 
-Each file holds up to 16 MiB in total. If the gateway cannot record credential use, it returns 503 before contacting the provider. To reset the two allowances, stop the gateway and move the audit file aside. When the gateway restarts it creates a new file at the configured path with mode `0600`. The management channel must hand over tokens again after restart.
+Each file holds up to 16 MiB in total. If the gateway cannot record a required event, it returns 503 before contacting the provider. Use `broker status` to see how much of each allowance remains. To reset the two allowances, stop the gateway and move the audit file aside. When the gateway restarts it creates a new file at the configured path with mode `0600`. The management channel must hand over tokens again after restart.

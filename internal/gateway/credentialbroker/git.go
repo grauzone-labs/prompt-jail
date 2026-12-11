@@ -29,7 +29,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	address := dest.address()
-	event := auditEvent{Destination: address.String(), Operation: dest.operation}
+	event := auditEvent{Destination: address.String(), Operation: dest.operation, destinationHost: dest.host}
 	provider, ok := b.providers.forDestination(dest.scope)
 	if !ok {
 		event.Event = "git-refused-destination"
@@ -96,7 +96,7 @@ func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusNotFound {
-			http.Error(w, "the Git provider could not find this repository", http.StatusNotFound)
+			http.Error(w, "the Git provider could not find this repository or the token cannot access it", http.StatusNotFound)
 			return
 		}
 		http.Error(w, "the Git provider refused this request", http.StatusBadGateway)

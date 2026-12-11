@@ -21,6 +21,12 @@ type ProviderStatus struct {
 	HasToken bool   `json:"hasToken"`
 }
 
+// BrokerStatus reports token presence and audit file usage.
+type BrokerStatus struct {
+	Providers []ProviderStatus `json:"providers"`
+	Audit     AuditStatus      `json:"audit"`
+}
+
 func (b *Broker) serveManagement(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.IsAbs() || r.URL.RawQuery != "" || r.URL.ForceQuery {
@@ -59,7 +65,7 @@ func (b *Broker) writeStatus(w http.ResponseWriter) {
 	}
 	b.mu.RUnlock()
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(status)
+	json.NewEncoder(w).Encode(BrokerStatus{Providers: status, Audit: b.audit.status()})
 }
 
 func (b *Broker) putToken(w http.ResponseWriter, r *http.Request, id string) {

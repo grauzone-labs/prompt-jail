@@ -132,12 +132,10 @@ func TestCredentialBrokerReportsMissingTokenAfterRestart(t *testing.T) {
 	}
 	assertStatus := func(want bool) {
 		t.Helper()
-		var status []struct {
-			ID       string
-			HasToken bool
-		}
+		var status credentialbroker.BrokerStatus
 		output := manage("", "status", socket)
-		if err := json.Unmarshal(output, &status); err != nil || len(status) != 1 || status[0].ID != "work" || status[0].HasToken != want {
+		if err := json.Unmarshal(output, &status); err != nil || len(status.Providers) != 1 ||
+			status.Providers[0].ID != "work" || status.Providers[0].HasToken != want || status.Audit.RefusalsSuppressed {
 			t.Fatalf("unexpected provider token status (want presence %v)", want)
 		}
 	}

@@ -238,7 +238,11 @@ func runWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) (cod
 		if err != nil {
 			return fail("%v", err)
 		}
-		defer audit.Close()
+		defer func() {
+			if err := audit.Close(); err != nil && code == commandline.ExitOK {
+				code = fail("cannot finish writing the credential broker audit file")
+			}
+		}()
 		broker, err = credentialbroker.Start(credentialbroker.Config{
 			Providers: providers, Addresses: o.listen, Port: o.broker.port,
 			Socket: o.broker.socket, Audit: audit, Reach: g.ReachGitHost,

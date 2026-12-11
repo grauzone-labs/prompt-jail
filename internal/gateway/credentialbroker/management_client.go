@@ -31,16 +31,16 @@ func NewManagementClient(socket string) *ManagementClient {
 	}}
 }
 
-// Status returns the ID and token presence of each connected provider.
-func (m *ManagementClient) Status(ctx context.Context) ([]ProviderStatus, error) {
+// Status returns connected providers and usage of the audit allowances.
+func (m *ManagementClient) Status(ctx context.Context) (BrokerStatus, error) {
+	var status BrokerStatus
 	body, err := m.request(ctx, http.MethodGet, providersPath, nil, http.StatusOK)
 	if err != nil {
-		return nil, err
+		return status, err
 	}
 	defer body.Close()
-	var status []ProviderStatus
 	if err := json.NewDecoder(body).Decode(&status); err != nil {
-		return nil, errors.New("cannot read credential broker status")
+		return BrokerStatus{}, errors.New("cannot read credential broker status")
 	}
 	return status, nil
 }

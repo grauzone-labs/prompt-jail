@@ -44,6 +44,10 @@ func TestAuditFileKeepsSuppressionAfterAnInterruptedAppend(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { audit.Close() })
+	status := audit.status()
+	if !status.RefusalsSuppressed || status.RefusalBytes != int64(len(marker)) {
+		t.Errorf("audit status did not recover the marker: %+v", status)
+	}
 	if err := audit.record(auditEvent{Event: "git-refused-invalid"}); err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +64,46 @@ func TestAuditFileKeepsSuppressionAfterAnInterruptedAppend(t *testing.T) {
 	events, ok := strings.CutPrefix(string(saved), marker)
 	if !ok || !strings.Contains(events, `"event":"git-credential-use"`) {
 		t.Error("credential-use audit did not resume after recovery")
+	}
+}
+
+func TestAuditFileSummarizesSuppressedRefusalsOnClose(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	const marker = "{\"event\":\"git-refusals-suppressed\"}\n"
+	if err := os.WriteFile(path, []byte(marker), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	audit, err := OpenAudit(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { audit.Close() })
+	for _, host := range []string{"one.example", "one.example", "two.example", "three.example", "four.example"} {
+		if err := audit.record(auditEvent{Event: "git-refused-invalid", Host: host}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := audit.Close(); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, ok := strings.CutPrefix(string(lines), marker)
+	if !ok {
+		t.Fatal("the original suppression marker was changed")
+	}
+	for _, want := range []string{
+		`"event":"git-refusals-summary"`,
+		`"count":5`,
+		`"first":`,
+		`"last":`,
+		`"hosts":["one.example","two.example","three.example"]`,
+	} {
+		if !strings.Contains(result, want) {
+			t.Errorf("suppression summary is missing %s", want)
+		}
 	}
 }
 

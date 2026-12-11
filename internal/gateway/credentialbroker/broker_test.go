@@ -233,6 +233,16 @@ func TestBrokerReservesAuditSpaceForCredentialUse(t *testing.T) {
 	if status != http.StatusOK {
 		t.Errorf("brokered Git returned %d after the refusal ceiling, want 200", status)
 	}
+	management, err := b.management.Status(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := management.Audit
+	if !usage.RefusalsSuppressed || usage.RefusalLimit != credentialbroker.AuditRefusalLimit ||
+		usage.CredentialUseLimit != credentialbroker.AuditCredentialUseLimit ||
+		usage.RefusalBytes <= int64(startSize) || usage.CredentialUseBytes <= 0 {
+		t.Errorf("unexpected audit usage after suppression: %+v", usage)
+	}
 	events, err := os.ReadFile(audit)
 	if err != nil {
 		t.Fatal(err)
@@ -344,9 +354,10 @@ func TestEveryProviderNeedsAnOrganisation(t *testing.T) {
 }
 
 type brokerFixture struct {
-	gitURL string
-	client *http.Client
-	socket *http.Client
+	gitURL     string
+	client     *http.Client
+	socket     *http.Client
+	management *credentialbroker.ManagementClient
 }
 
 func seedAudit(t *testing.T, event string, size int) (string, int) {
@@ -435,7 +446,8 @@ func startBroker(t *testing.T, provider credentialbroker.Provider, certificateHo
 		client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
-		socket: &http.Client{Timeout: 5 * time.Second, Transport: management},
+		socket:     &http.Client{Timeout: 5 * time.Second, Transport: management},
+		management: credentialbroker.NewManagementClient(socketPath),
 	}
 }
 
