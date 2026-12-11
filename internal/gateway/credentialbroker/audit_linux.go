@@ -38,8 +38,17 @@ func OpenAudit(path string) (*AuditFile, error) {
 		destination: auditAllowance{name: destinationRefusals, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditDestinationRefusalLimit}},
 		other:       auditAllowance{name: otherRefusals, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditOtherRefusalLimit}},
 	}
-	audit.unreadable = info.Size() > AuditFileLimit || audit.readUsage() != nil
+	audit.unreadable = info.Size() > AuditFileLimit || audit.readUsage() != nil || syncAuditDirectory(path) != nil
 	return audit, nil
+}
+
+func syncAuditDirectory(path string) error {
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 func rotateAuditFile(current *os.File, path string) (_ *os.File, _ string, rotationErr error) {
@@ -48,10 +57,8 @@ func rotateAuditFile(current *os.File, path string) (_ *os.File, _ string, rotat
 			rotationErr = errAuditDirectoryReadOnly
 		}
 	}()
-	info, err := os.Lstat(path)
-	opened, statErr := current.Stat()
-	if err != nil || statErr != nil || !os.SameFile(info, opened) {
-		return nil, "", errors.New("the credential broker audit file has moved")
+	if !auditPathMatches(current, path) {
+		return nil, "", errAuditMoved
 	}
 	if err := current.Sync(); err != nil {
 		return nil, "", err

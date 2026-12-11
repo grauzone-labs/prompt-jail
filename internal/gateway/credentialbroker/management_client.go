@@ -45,18 +45,18 @@ func (m *ManagementClient) Status(ctx context.Context) (BrokerStatus, error) {
 	return status, nil
 }
 
-// RotateAudit starts a fresh audit file and returns the previous file's path.
-func (m *ManagementClient) RotateAudit(ctx context.Context) (string, error) {
+// RotateAudit starts a fresh audit file and reports the result.
+func (m *ManagementClient) RotateAudit(ctx context.Context) (AuditRotation, error) {
+	var rotation AuditRotation
 	body, err := m.request(ctx, http.MethodPost, auditRotationPath, nil, http.StatusOK)
 	if err != nil {
-		return "", err
+		return rotation, err
 	}
 	defer body.Close()
-	var rotation auditRotation
 	if err := json.NewDecoder(body).Decode(&rotation); err != nil || rotation.Archive == "" {
-		return "", errors.New("cannot read the credential broker audit archive path")
+		return AuditRotation{}, errors.New("cannot read the credential broker audit archive path")
 	}
-	return rotation.Archive, nil
+	return rotation, nil
 }
 
 // Put hands over or replaces the provider's token. The caller owns token.
@@ -105,6 +105,9 @@ func (m *ManagementClient) request(ctx context.Context, method, path string, bod
 		}
 		if res.StatusCode == http.StatusForbidden {
 			return nil, errAuditDirectoryReadOnly
+		}
+		if res.StatusCode == http.StatusPreconditionFailed {
+			return nil, errAuditMoved
 		}
 		return nil, errors.New("cannot rotate the credential broker audit file")
 	}

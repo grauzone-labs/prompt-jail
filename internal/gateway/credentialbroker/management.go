@@ -36,8 +36,11 @@ type BrokerStatus struct {
 	Audit     AuditStatus      `json:"audit"`
 }
 
-type auditRotation struct {
+// AuditRotation reports the previous audit file's path and whether the
+// gateway confirmed that the directory change was durable.
+type AuditRotation struct {
 	Archive string `json:"archive"`
+	Durable bool   `json:"durable"`
 }
 
 func (b *Broker) serveManagement(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +87,11 @@ func (b *Broker) rotateAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	archive, err := b.audit.rotate()
+	if archive != "" {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(AuditRotation{Archive: archive, Durable: err == nil})
+		return
+	}
 	if errors.Is(err, errAuditArchiveExists) {
 		http.Error(w, errAuditArchiveExists.Error(), http.StatusConflict)
 		return
@@ -92,12 +100,11 @@ func (b *Broker) rotateAudit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, errAuditDirectoryReadOnly.Error(), http.StatusForbidden)
 		return
 	}
-	if err != nil {
-		http.Error(w, "cannot rotate the credential broker audit file", http.StatusServiceUnavailable)
+	if errors.Is(err, errAuditMoved) {
+		http.Error(w, errAuditMoved.Error(), http.StatusPreconditionFailed)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(auditRotation{Archive: archive})
+	http.Error(w, "cannot rotate the credential broker audit file", http.StatusServiceUnavailable)
 }
 
 func (b *Broker) writeStatus(w http.ResponseWriter) {

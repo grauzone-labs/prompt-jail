@@ -2,11 +2,72 @@ package credentialbroker
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+type auditAppendFault struct {
+	partialWrite bool
+	failedRepair bool
+	failedSync   bool
+	synced       bool
+}
+
+func (f *auditAppendFault) Write(line []byte) (int, error) {
+	if f.partialWrite {
+		return len(line) - 1, io.ErrShortWrite
+	}
+	return len(line), nil
+}
+
+func (f *auditAppendFault) Truncate(int64) error {
+	if f.failedRepair {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func (f *auditAppendFault) Sync() error {
+	f.synced = true
+	if f.failedSync {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func TestAuditFileStopsAfterUnrepairableWrites(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		fault auditAppendFault
+	}{
+		{name: "sync failed", fault: auditAppendFault{failedSync: true}},
+		{name: "partial write and repair failed", fault: auditAppendFault{partialWrite: true, failedRepair: true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "audit.jsonl")
+			audit, err := OpenAudit(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { audit.Close() })
+			if err := audit.appendLine(&tt.fault, []byte("{}\n"), &audit.credential); err == nil {
+				t.Fatal("broken audit append was accepted")
+			}
+			if tt.fault.failedSync && !tt.fault.synced {
+				t.Fatal("append did not sync the audit event")
+			}
+			if err := audit.record(auditEvent{Event: auditCredentialUse}); !errors.Is(err, errAuditUnreadable) {
+				t.Fatalf("audit still accepted events after a failed append: %v", err)
+			}
+			if !audit.status().Unreadable {
+				t.Fatal("failed audit file was not reported in status")
+			}
+		})
+	}
+}
 
 func TestAuditFileKeepsExhaustionAfterAnInterruptedAppend(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
@@ -106,5 +167,31 @@ func TestAuditFileExplainsWhyRotationNeedsDirectoryWriteAccess(t *testing.T) {
 	}
 	if err := audit.record(auditEvent{Event: auditCredentialUse}); err != nil {
 		t.Fatalf("rotation failure disturbed the active audit file: %v", err)
+	}
+}
+
+func TestAuditFileDetectsMovedActiveFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	audit, err := OpenAudit(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { audit.Close() })
+	moved := path + ".moved"
+	if err := os.Rename(path, moved); err != nil {
+		t.Fatal(err)
+	}
+	event := auditEvent{Event: auditCredentialUse}
+	if err := audit.record(event); !errors.Is(err, errAuditMoved) || !audit.status().Moved {
+		t.Fatalf("moved audit file went undetected: %v", err)
+	}
+	if _, err := audit.rotate(); !errors.Is(err, errAuditMoved) {
+		t.Fatalf("rotation did not identify the moved file: %v", err)
+	}
+	if err := os.Rename(moved, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.record(event); err != nil || audit.status().Moved {
+		t.Fatalf("restoring the audit file did not recover it: %v", err)
 	}
 }

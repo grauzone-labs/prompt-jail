@@ -117,7 +117,7 @@ podman exec example-gateway \
 The first `put` hands the token over. A subsequent `put` replaces it, and `delete` withdraws it. A request that already acquired the previous token may finish with it. Status reports token presence in the `providers` array, sorted by ID. The `audit` object shows usage and allowances in bytes. When an event cannot fit in its allowance, `broker status` reports `exhausted: true` for that allowance and prints a warning to standard error. A fresh gateway with the example configuration and an empty audit file reports the following.
 
 ```json
-{"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"unreadable":false,"credentialUse":{"bytes":0,"limit":12582912,"exhausted":false},"destinationRefusals":{"bytes":0,"limit":3145728,"exhausted":false},"otherRefusals":{"bytes":0,"limit":1048576,"exhausted":false}}}
+{"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"moved":false,"unreadable":false,"credentialUse":{"bytes":0,"limit":12582912,"exhausted":false},"destinationRefusals":{"bytes":0,"limit":3145728,"exhausted":false},"otherRefusals":{"bytes":0,"limit":1048576,"exhausted":false}}}
 ```
 
 Tokens live only in memory. After the gateway stops or restarts, `broker status` shows `hasToken: false`, and Git receives 503 until you hand the token over again with `broker put`.
@@ -150,13 +150,13 @@ The gateway appends Git events as JSON lines. Each event has a schema `version` 
 
 The audit file contains no authorization headers or request bodies. Out-of-scope destinations have a 3 MiB allowance (`destination-refusals`). Malformed requests and requests made before token handover have a separate 1 MiB allowance (`other-refusals`). Credential use has a 12 MiB allowance (`credential-use`). When an event cannot fit, the gateway uses reserved space to record the full allowance and returns 503 for affected requests until rotation. Other allowances can continue to record events. Restarting the gateway preserves usage and recorded exhaustion.
 
-Each file holds up to 16 MiB in total. If Git reports a 503 for an audit write failure, the gateway has stopped that request before contacting the provider. Check `broker status` for an exhausted allowance or `unreadable: true`. An unreadable audit file blocks Git while DNS and forwarding continue. To preserve that file and start a fresh one while keeping the tokens in memory, run `broker rotate-audit` through the management channel.
+Each file holds up to 16 MiB in total. The gateway syncs audit records to disk before contacting a provider. If Git reports a 503 for an audit write failure, check `broker status` for an exhausted allowance, `unreadable: true`, or `moved: true`. If the file was moved, restore the original file to its configured path. An unreadable audit file blocks Git while DNS and forwarding continue. To preserve an unreadable or full file and start a fresh one while keeping the tokens in memory, run `broker rotate-audit` through the management channel.
 
 ```sh
 podman exec example-gateway \
   prompt-jail-gateway broker rotate-audit /run/prompt-jail/credentials.sock
 ```
 
-The command prints the previous file's path, with `.previous` appended. Before rotating again, have the workstation or server administrator collect the previous file from the audit volume and move it to storage outside that volume. The gateway records new events at the configured path with fresh allowances.
+The command prints the previous file's path, with `.previous` appended. Before rotating again, have the workstation or server administrator collect the previous file from the audit volume and move it to storage outside that volume. The gateway records new events at the configured path with fresh allowances. If the gateway has replaced the file but cannot confirm the directory change reached disk, the command still prints the archive path and warns on standard error.
 
 The audit volume uses a separate file for each runtime event source. The workstation CLI will collect from those files into its audit log and record operator actions, including token handover, replacement, withdrawal and audit rotation. Archive acknowledgement through the management channel belongs to that collection work. [Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14) · [ADR 0010](adr/0010-audit-log-from-two-sources.md)

@@ -101,6 +101,9 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if status.Audit.Unreadable {
 			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the Git audit file cannot be read. Run broker rotate-audit to preserve it and resume.")
 		}
+		if status.Audit.Moved {
+			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the Git audit file has moved. Restore it to the configured path before rotating.")
+		}
 		for _, allowance := range []struct {
 			name  string
 			usage credentialbroker.AuditAllowanceStatus
@@ -114,11 +117,14 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			}
 		}
 	case len(args) == 2 && args[0] == "rotate-audit":
-		archive, err := client.RotateAudit(context.Background())
+		rotation, err := client.RotateAudit(context.Background())
 		if err != nil {
 			return commandline.ExitFailure, err
 		}
-		if _, err := fmt.Fprintln(stdout, archive); err != nil {
+		if !rotation.Durable {
+			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the audit file was rotated, but the directory change could not be synced to disk.")
+		}
+		if _, err := fmt.Fprintln(stdout, rotation.Archive); err != nil {
 			return commandline.ExitFailure, errors.New("cannot write the credential broker audit archive path")
 		}
 	case len(args) == 3 && args[0] == "put":
