@@ -173,18 +173,21 @@ Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web inte
 ```json
 {
   "listen": "10.89.1.2:7000",
-  "agent": "10.89.0.3",
+  "agent_container": "10.89.0.3",
   "token": "<replace with a random per-sandbox token>",
   "routes": {"editor.sandbox.localhost": 8080},
-  "ssh_listen_port": 2223,
-  "ssh_agent_port": 22,
-  "ssh_enabled": false
+  "user_facing_ssh_port": 22,
+  "user_facing_ssh": false
 }
 ```
 
-Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. Pass it in the `Prompt-Jail-Access` request header. Every request needs the token, including on an existing HTTP connection. The gateway looks up the request's host name in `routes`, forwards to that port on `agent`, and removes its access header before forwarding. Each tool's service must listen on the agent container's internal address.
+Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes its `Authorization` header before forwarding and marks responses `Cache-Control: no-store`. Each tool's service must listen on the agent container's internal address.
 
-To add or remove a route, rotate the token, or switch the SSH relay on or off, atomically replace the file and send the gateway `SIGHUP`. Rejected updates leave the last policy in effect and print a diagnostic. Addresses and SSH ports are fixed at startup. Route and token changes apply to new requests. The SSH ports may be omitted together when the relay is unused. When `ssh_enabled` is true, the gateway opens `ssh_listen_port` on the same address as the HTTP listener and relays TCP to `ssh_agent_port` on the agent container. Configure that port for the user-facing SSH server, which authenticates users. Switching off SSH closes the listener and existing relay connections. The helper's management endpoint uses its own port.
+User-facing SSH uses the same published port. An SSH `ProxyCommand` can open a tunnel by sending an HTTP/1.1 `CONNECT prompt-jail-ssh:22` request with the same Basic credentials. The gateway returns `200 Connection Established` only when `user_facing_ssh` is enabled and it can reach `user_facing_ssh_port` on the agent container. Configure that port for the user-facing SSH server, which authenticates the SSH user. The helper's management endpoint uses its own port. Omit `user_facing_ssh_port` if the sandbox will never enable user-facing SSH.
+
+To add or remove a route, rotate the token, or switch user-facing SSH on or off, atomically replace the file and send the gateway `SIGHUP`. Rejected updates leave the last access policy in effect and print a diagnostic. The listener and upstream addresses and the user-facing SSH port are fixed when the listener opens. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests. Disabling user-facing SSH closes its tunnels.
+
+If the file is absent or invalid when the gateway starts, DNS and egress still start. Supply a valid file and send `SIGHUP` to open inbound access. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
 
 ### What the gateway cannot do
 

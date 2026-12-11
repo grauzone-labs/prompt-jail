@@ -86,7 +86,7 @@ func ParseAllowList(r io.Reader) (*AllowList, error) {
 // what to write. It reads as the end of a sentence that begins with the
 // line.
 func entry(line string) (string, error) {
-	name, err := hostName(line)
+	name, err := NormalizeHostName(line)
 	if err == nil || errors.Is(err, errIsAddress) {
 		return name, err
 	}
@@ -120,10 +120,10 @@ func (l *AllowList) Len() int {
 }
 
 // allowed returns the host that a DNS query, a TLS handshake or an HTTP
-// request named, in the form hostName gives it, and whether the list holds
+// request named, in the form NormalizeHostName gives it, and whether the list holds
 // it. Text that is not a host name is never allowed.
 func (l *AllowList) allowed(named string) (string, bool) {
-	name, err := hostName(named)
+	name, err := NormalizeHostName(named)
 	if err != nil || l == nil {
 		return "", false
 	}
@@ -139,7 +139,7 @@ const (
 
 var errIsAddress = errors.New("is an address, not a host name")
 
-// hostName returns name in the form the gateway compares host names in:
+// NormalizeHostName returns name in the form the gateway compares host names in:
 // lower case, without the dot that may end a name in DNS. The error says why
 // name is not a host name; it reads as the end of a sentence that begins
 // with the name.
@@ -153,7 +153,7 @@ var errIsAddress = errors.New("is an address, not a host name")
 // changed: Go's general lower-casing turns a few characters outside ASCII,
 // such as the Kelvin sign, into ASCII letters, and a name with such a
 // character must not become an allowed one.
-func hostName(name string) (string, error) {
+func NormalizeHostName(name string) (string, error) {
 	if name == "." {
 		return "", errors.New("is a dot alone and names no host")
 	}

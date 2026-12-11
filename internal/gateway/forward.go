@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"time"
+
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/relay"
 )
 
 // A protocol is one of the two kinds of connection the gateway forwards. In
@@ -164,25 +166,10 @@ func (g *Gateway) relay(a, b net.Conn) {
 	done := make(chan struct{})
 	g.run(func() {
 		defer close(done)
-		pass(a, b)
+		relay.CopyDirection(a, b)
 	})
-	pass(b, a)
+	relay.CopyDirection(b, a)
 	<-done
-}
-
-// pass copies what from sends to to. When from has finished sending, it
-// tells to so and leaves the other direction open: a program may send its
-// request, say that it is done, and then read the reply. After any other end
-// it closes both connections, which also ends the other direction.
-func pass(to, from net.Conn) {
-	_, err := io.Copy(to, from)
-	if sending, ok := to.(halfCloser); ok && err == nil {
-		if sending.CloseWrite() == nil {
-			return
-		}
-	}
-	to.Close()
-	from.Close()
 }
 
 // accept takes connections from listener and runs handle for each. A service

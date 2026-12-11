@@ -13,24 +13,19 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/gateway/access"
 )
 
-type accessFile struct {
-	access.Options
-	access.Policy
-}
-
-func reloadAccess(path string, internal []netip.Addr, options access.Options, inbound *access.Server) error {
-	config, err := readAccessFile(path, internal)
+func loadAccess(path string, egressAddresses []netip.Addr, inbound *access.Server) (*access.Server, error) {
+	config, err := readAccessFile(path, egressAddresses)
 	if err != nil {
-		return err
+		return inbound, err
 	}
-	if config.Options != options {
-		return errors.New("the access listener and agent container addresses can change only at startup")
+	if inbound == nil {
+		return access.Start(config)
 	}
-	return inbound.SetPolicy(config.Policy)
+	return inbound, inbound.Update(config)
 }
 
-func readAccessFile(path string, internal []netip.Addr) (accessFile, error) {
-	var config accessFile
+func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, error) {
+	var config access.Config
 	file, err := os.Open(path)
 	if err != nil {
 		return config, fmt.Errorf("cannot open access configuration %q: %w", path, withoutPath(err))
@@ -59,7 +54,7 @@ func readAccessFile(path string, internal []netip.Addr) (accessFile, error) {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return config, errors.New("the access configuration must contain one JSON object")
 	}
-	if slices.Contains(internal, config.Listen.Addr().Unmap()) || slices.Contains(internal, config.Agent.Unmap()) {
+	if slices.Contains(egressAddresses, config.Listen.Addr().Unmap()) || slices.Contains(egressAddresses, config.AgentContainer.Unmap()) {
 		return config, errors.New("the access listener and agent container cannot use a gateway egress address")
 	}
 	return config, nil
