@@ -55,7 +55,8 @@ What the gateway does:
   - It never decrypts TLS: it has no key and no certificate, and passes the
     encrypted bytes on unchanged.
   - With --access-config, it serves tool web interfaces on one HTTP port
-    and can relay user-facing SSH. Send SIGHUP to reload the access policy.
+    and can relay user-facing SSH. The file is private JSON. See "Inbound
+    access" in the README. Send SIGHUP to reload the access policy.
 
 Write the allow-list in a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:
@@ -104,7 +105,7 @@ In that case, each write to stderr, including diagnostics, has a one-second
 deadline. If an event write fails or times out, the gateway exits with code 1.
 On Unix, a closed pipe can instead terminate the gateway with SIGPIPE.
 Stop it with Ctrl+C or SIGTERM.
-A gateway started without --access-config also stops on SIGHUP.
+Without --access-config, SIGHUP ends the process by signal.
 
 Exit codes:
   0  the gateway was stopped
@@ -248,7 +249,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	case flags.Changed("audit-events") && o.auditEvents == "":
 		return usage("option --audit-events has an empty value: give the path of a file")
 	case flags.Changed("access-config") && o.accessConfig == "":
-		return usage("option --access-config needs the path of a private configuration file")
+		return usage("option --access-config has an empty value: give the path of the private configuration file or leave the option out")
 	}
 	if first, second, shared := samePort(o.ports); shared != 0 {
 		return usage("options %s and %s name the same port %d: each service needs a port of its own", first, second, shared)

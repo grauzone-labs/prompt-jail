@@ -192,7 +192,7 @@ func TestGatewayRelaysUserFacingSSHOnTheAccessPortOnlyWhileEnabled(t *testing.T)
 		conn := g.connect(t, "access")
 		head := request
 		if token != "" {
-			head += "Authorization: " + basicAccess(token) + "\r\n"
+			head += "Proxy-Authorization: " + basicAccess(token) + "\r\n"
 		}
 		status, buffered := readAccessResponse(t, conn, head+"\r\n"+payload, http.MethodConnect)
 		return status, buffered
@@ -220,9 +220,9 @@ func TestGatewayRelaysUserFacingSSHOnTheAccessPortOnlyWhileEnabled(t *testing.T)
 		time.Sleep(10 * time.Millisecond)
 	}
 	defer client.Close()
-	if status, conn := connect("", ""); status != http.StatusUnauthorized {
+	if status, conn := connect("", ""); status != http.StatusProxyAuthRequired {
 		conn.Close()
-		t.Fatalf("tokenless user-facing SSH returned %d, want 401", status)
+		t.Fatalf("tokenless user-facing SSH returned %d, want 407", status)
 	} else {
 		conn.Close()
 	}

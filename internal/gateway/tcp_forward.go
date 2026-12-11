@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/hostname"
 )
 
 // TCPForward opens one dedicated gateway port for a named TCP destination.
@@ -46,7 +48,7 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 		return nil
 	}
 	for _, entry := range cfg.TCPForwards {
-		host, err := NormalizeHostName(entry.Host)
+		host, err := hostname.Normalize(entry.Host)
 		if err != nil {
 			return fmt.Errorf("TCP forward host %q %w: use a DNS host name for the destination", entry.Host, err)
 		}

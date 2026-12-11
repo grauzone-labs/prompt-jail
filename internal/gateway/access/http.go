@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/grauzone-labs/prompt-jail/internal/gateway"
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/hostname"
 )
 
 func (s *Server) proxy(port uint16) *httputil.ReverseProxy {
@@ -26,12 +26,22 @@ func (s *Server) proxy(port uint16) *httputil.ReverseProxy {
 		},
 		ModifyResponse: func(response *http.Response) error {
 			response.Header.Del("Cache-Control")
+			// Only the gateway can issue an HTTP authentication challenge.
+			response.Header.Del("WWW-Authenticate")
+			// Keep the tool's own policy. Bound the workstation browser's
+			// requests while allowing tool scripts and same-origin WebSockets.
+			response.Header.Add("Content-Security-Policy", "default-src 'self'; "+
+				"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "+
+				"img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; "+
+				"connect-src 'self' ws://"+response.Request.Host+"; "+
+				"form-action 'self'; frame-ancestors 'self'; base-uri 'self'; object-src 'none'")
 			return nil
 		},
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.Out.Host = r.In.Host
 			r.Out.Header.Del("Authorization")
+			r.Out.Header.Del("Proxy-Authorization")
 			r.Out.Trailer = nil
 			r.SetXForwarded()
 		},
@@ -61,7 +71,12 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Cross-origin tool requests are refused.", http.StatusForbidden)
 		return
 	}
-	user, token, basic := r.BasicAuth()
+	credentialHeader, challengeHeader, unauthorized := "Authorization", "WWW-Authenticate", http.StatusUnauthorized
+	if r.Method == http.MethodConnect {
+		credentialHeader, challengeHeader, unauthorized = "Proxy-Authorization", "Proxy-Authenticate", http.StatusProxyAuthRequired
+	}
+	credentials := r.Header.Values(credentialHeader)
+	user, token, basic := (&http.Request{Header: http.Header{"Authorization": credentials}}).BasicAuth()
 	digest := sha256.Sum256([]byte(token))
 	s.mu.Lock()
 	if s.closed {
@@ -69,12 +84,12 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Inbound access is closed.", http.StatusServiceUnavailable)
 		return
 	}
-	if !basic || user != authUser || len(r.Header.Values("Authorization")) != 1 ||
+	if !basic || user != authUser || len(credentials) != 1 ||
 		subtle.ConstantTimeCompare(digest[:], s.policy.token[:]) != 1 {
 		s.mu.Unlock()
 		w.Header().Set("Connection", "close")
-		w.Header().Set("WWW-Authenticate", `Basic realm="prompt-jail"`)
-		http.Error(w, "The per-sandbox access token is required.", http.StatusUnauthorized)
+		w.Header().Set(challengeHeader, `Basic realm="prompt-jail"`)
+		http.Error(w, "The per-sandbox access token is required.", unauthorized)
 		return
 	}
 	target := s.policy.routeFor(host)
@@ -119,7 +134,7 @@ func routeHost(r *http.Request) (string, error) {
 			return "", errors.New("the Host header has an invalid port")
 		}
 	}
-	name, err := gateway.NormalizeHostName(host)
+	name, err := hostname.Normalize(host)
 	if err != nil {
 		return "", errors.New("the Host header needs a host name")
 	}

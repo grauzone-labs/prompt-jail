@@ -3,13 +3,14 @@ package access
 import (
 	"errors"
 	"net"
+	"net/netip"
 	"testing"
 	"testing/synctest"
 )
 
 func TestAccessConnectionLimitReleasesOnlyClosedConnections(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		listener := limitConnections(pipeListener{})
+		listener := limitConnections(pipeListener{}, netip.Addr{})
 		defer listener.Close()
 		const wantedLimit = 512
 		accepted := make([]net.Conn, 0, wantedLimit)

@@ -9,7 +9,8 @@
 //
 // The listener serves up to 512 connections across both protocols. It
 // allows 10 seconds to send a request header and 10 seconds to dial an
-// upstream. Request and response headers have a nominal 64 KiB limit.
+// upstream. Request and response headers are limited to about 64 KiB,
+// including a small parsing allowance in Go's HTTP server.
 package access
 
 import (
@@ -23,10 +24,11 @@ import (
 	"net/http"
 	"net/netip"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/grauzone-labs/prompt-jail/internal/gateway"
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/hostname"
 )
 
 const (
@@ -104,7 +106,7 @@ type activeRequest struct {
 type accessConnKey struct{}
 
 // Start opens a concrete address on the gateway's workstation-facing
-// interface. The backend keeps that interface unreachable from the agent
+// interface. The backend must keep that interface unreachable from the agent
 // container.
 func Start(config Config) (*Server, error) {
 	s, err := newServer(config)
@@ -115,7 +117,7 @@ func Start(config Config) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot listen for inbound access: %w", err)
 	}
-	s.listener = limitConnections(listener)
+	s.listener = limitConnections(listener, s.agentContainer)
 	go func() {
 		defer close(s.done)
 		if err := s.http.Serve(s.listener); !errors.Is(err, http.ErrServerClosed) {
@@ -127,8 +129,14 @@ func Start(config Config) (*Server, error) {
 
 func newServer(config Config) (*Server, error) {
 	fixed := config.endpoints()
-	if listen := fixed.listen.Addr(); !validAddress(listen) || !validAddress(fixed.agentContainer) || listen == fixed.agentContainer {
-		return nil, errors.New("inbound access needs distinct concrete listener and agent container addresses")
+	if !validAddress(fixed.listen.Addr()) {
+		return nil, errors.New("listen needs a loopback or unicast IP address, without a zone or link-local address")
+	}
+	if !validAddress(fixed.agentContainer) {
+		return nil, errors.New("agent_container needs a loopback or unicast IP address, without a zone or link-local address")
+	}
+	if fixed.listen.Addr() == fixed.agentContainer {
+		return nil, errors.New("listen and agent_container need different IP addresses")
 	}
 	s := &Server{
 		endpoints:   fixed,
@@ -213,9 +221,9 @@ func (s *Server) Update(config Config) error {
 		routes: make(map[string]route, len(config.Routes)),
 	}
 	for host, port := range config.Routes {
-		name, err := gateway.NormalizeHostName(host)
-		if err != nil || port == 0 {
-			return fmt.Errorf("access route %q needs a host name and a nonzero port", host)
+		name, err := hostname.Normalize(host)
+		if err != nil || !strings.Contains(name, ".") || port == 0 {
+			return fmt.Errorf("access route %q needs a host name with at least two labels and a nonzero port", host)
 		}
 		if _, present := next.routes[name]; present {
 			return fmt.Errorf("access route %q names a host already configured", host)
@@ -224,7 +232,7 @@ func (s *Server) Update(config Config) error {
 	}
 	if config.UserFacingSSH {
 		if s.userFacingSSHPort == 0 {
-			return errors.New("configure the agent container port before enabling user-facing SSH")
+			return errors.New("set user_facing_ssh_port before enabling user_facing_ssh")
 		}
 		next.userFacingSSH = route{s.userFacingSSHPort, http.HandlerFunc(s.serveUserFacingSSH)}
 	}

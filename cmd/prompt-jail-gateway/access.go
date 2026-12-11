@@ -27,17 +27,25 @@ func loadAccess(path string, egressAddresses []netip.Addr, inbound *access.Serve
 
 func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, error) {
 	var config access.Config
+	// Check before opening so an accidental FIFO cannot block the gateway.
+	info, err := os.Stat(path)
+	if err != nil {
+		return config, fmt.Errorf("cannot inspect access configuration %q: %w", path, withoutPath(err))
+	}
+	if err := checkAccessFileMode(path, info.Mode()); err != nil {
+		return config, err
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return config, fmt.Errorf("cannot open access configuration %q: %w", path, withoutPath(err))
 	}
 	defer file.Close()
-	info, err := file.Stat()
+	info, err = file.Stat()
 	if err != nil {
 		return config, fmt.Errorf("cannot inspect access configuration %q: %w", path, withoutPath(err))
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
-		return config, errors.New("the access configuration must be a regular file accessible only to its owner")
+	if err := checkAccessFileMode(path, info.Mode()); err != nil {
+		return config, err
 	}
 	const maxAccessFile = 64 << 10
 	data, err := io.ReadAll(io.LimitReader(file, maxAccessFile+1))
@@ -49,7 +57,14 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&config); err != nil {
+	// Decode the addresses as strings so their errors can name the field
+	// without echoing a private configuration value.
+	document := struct {
+		*access.Config
+		Listen         string `json:"listen"`
+		AgentContainer string `json:"agent_container"`
+	}{Config: &config}
+	if err := decoder.Decode(&document); err != nil {
 		var syntax *json.SyntaxError
 		var wrongType *json.UnmarshalTypeError
 		switch {
@@ -58,7 +73,7 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 		case errors.As(err, &wrongType):
 			return config, fmt.Errorf("invalid JSON value at byte %d in the access configuration", wrongType.Offset)
 		case strings.HasPrefix(err.Error(), "json: unknown field "):
-			return config, errors.New("the access configuration has an unknown field")
+			return config, errors.New("the access configuration has an unknown field: use listen, agent_container, token, routes, user_facing_ssh_port and user_facing_ssh")
 		default:
 			return config, errors.New("invalid access configuration JSON")
 		}
@@ -66,8 +81,23 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return config, errors.New("the access configuration must contain one JSON object")
 	}
+	config.Listen, err = netip.ParseAddrPort(document.Listen)
+	if err != nil {
+		return config, errors.New("listen needs an IP address and port, such as 127.0.0.2:7000")
+	}
+	config.AgentContainer, err = netip.ParseAddr(document.AgentContainer)
+	if err != nil {
+		return config, errors.New("agent_container needs an IP address, such as 127.0.0.3")
+	}
 	if slices.Contains(egressAddresses, config.Listen.Addr().Unmap()) || slices.Contains(egressAddresses, config.AgentContainer.Unmap()) {
 		return config, errors.New("the access listener and agent container cannot use a gateway egress address")
 	}
 	return config, nil
+}
+
+func checkAccessFileMode(path string, mode os.FileMode) error {
+	if !mode.IsRegular() || mode.Perm()&0o077 != 0 {
+		return fmt.Errorf("access configuration %q must be a regular file accessible only to its owner (use mode 0600)", path)
+	}
+	return nil
 }

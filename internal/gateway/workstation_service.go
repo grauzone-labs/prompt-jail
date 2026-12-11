@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/hostname"
 )
 
 const workstationDomain = "workstation.internal"
@@ -53,7 +55,7 @@ func (outbound outboundAccess) isWorkstationAddress(address netip.Addr) bool {
 }
 
 func (g *Gateway) workstationForward(service WorkstationService, own []netip.Addr) (dedicatedPort, netip.Addr, error) {
-	name, err := NormalizeHostName(service.Name)
+	name, err := hostname.Normalize(service.Name)
 	if err != nil || strings.Contains(name, ".") {
 		return dedicatedPort{}, netip.Addr{}, fmt.Errorf("workstation service name %q must be one DNS label, such as model", service.Name)
 	}
