@@ -3,6 +3,7 @@ package credentialbroker
 import (
 	"errors"
 	"os"
+	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
@@ -29,10 +30,64 @@ func OpenAudit(path string) (*AuditFile, error) {
 		file.Close()
 		return nil, errors.New("the credential broker audit file exceeds its size limit or cannot be read")
 	}
-	audit := &AuditFile{file: file}
+	audit := &AuditFile{
+		file:        file,
+		path:        path,
+		credential:  auditAllowance{limit: AuditCredentialUseLimit},
+		destination: auditAllowance{name: destinationRefusals, limit: AuditDestinationRefusalLimit},
+		other:       auditAllowance{name: otherRefusals, limit: AuditOtherRefusalLimit},
+	}
 	if err := audit.readUsage(); err != nil {
 		file.Close()
 		return nil, errors.New("cannot read the credential broker audit file")
 	}
 	return audit, nil
+}
+
+func rotateAuditFile(current *os.File, path string) (*os.File, string, error) {
+	info, err := os.Lstat(path)
+	opened, statErr := current.Stat()
+	if err != nil || statErr != nil || !os.SameFile(info, opened) {
+		return nil, "", errors.New("the credential broker audit file has moved")
+	}
+	if err := current.Sync(); err != nil {
+		return nil, "", err
+	}
+
+	next, err := os.CreateTemp(filepath.Dir(path), ".broker-audit-*")
+	if err != nil {
+		return nil, "", err
+	}
+	installed := false
+	defer func() {
+		if !installed {
+			next.Close()
+			os.Remove(next.Name())
+		}
+	}()
+	flags, err := unix.FcntlInt(next.Fd(), unix.F_GETFL, 0)
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := unix.FcntlInt(next.Fd(), unix.F_SETFL, flags|unix.O_APPEND); err != nil {
+		return nil, "", err
+	}
+	if err := unix.Flock(int(next.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return nil, "", err
+	}
+
+	// Keep the old contents at the archive path before replacing the
+	// active path. An existing archive must be collected or moved first.
+	archive := path + ".previous"
+	if err := os.Link(path, archive); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			err = errAuditArchiveExists
+		}
+		return nil, "", err
+	}
+	if err := os.Rename(next.Name(), path); err != nil {
+		return nil, "", errors.Join(err, os.Remove(archive))
+	}
+	installed = true
+	return next, archive, nil
 }

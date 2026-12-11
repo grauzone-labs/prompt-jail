@@ -12,6 +12,7 @@ import (
 const MaxTokenBytes = 4096
 
 const providersPath = "/providers"
+const auditRotationPath = "/audit/rotate"
 
 var errInvalidToken = errors.New("the token must be nonempty visible ASCII within the size limit")
 
@@ -27,6 +28,10 @@ type BrokerStatus struct {
 	Audit     AuditStatus      `json:"audit"`
 }
 
+type auditRotation struct {
+	Archive string `json:"archive"`
+}
+
 func (b *Broker) serveManagement(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.IsAbs() || r.URL.RawQuery != "" || r.URL.ForceQuery {
@@ -34,6 +39,10 @@ func (b *Broker) serveManagement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.EscapedPath()
+	if path == auditRotationPath {
+		b.rotateAudit(w, r)
+		return
+	}
 	if path == providersPath && r.Method == http.MethodGet {
 		b.writeStatus(w)
 		return
@@ -55,6 +64,25 @@ func (b *Broker) serveManagement(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Allow", "PUT, DELETE")
 		http.Error(w, "use PUT or DELETE for a connected Git provider", http.StatusMethodNotAllowed)
 	}
+}
+
+func (b *Broker) rotateAudit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "use POST to rotate the audit file", http.StatusMethodNotAllowed)
+		return
+	}
+	archive, err := b.audit.rotate()
+	if errors.Is(err, errAuditArchiveExists) {
+		http.Error(w, errAuditArchiveExists.Error(), http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, "cannot rotate the credential broker audit file", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(auditRotation{Archive: archive})
 }
 
 func (b *Broker) writeStatus(w http.ResponseWriter) {

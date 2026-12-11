@@ -14,6 +14,15 @@ import (
 var discardHTTPLog = log.New(io.Discard, "", 0)
 
 const gitRequestTimeout = 30 * time.Minute
+const auditUnavailable = "the gateway could not write the credential broker audit event"
+
+func (b *Broker) recordAuditOrRefuse(w http.ResponseWriter, event auditEvent) bool {
+	if err := b.audit.record(event); err != nil {
+		http.Error(w, auditUnavailable, http.StatusServiceUnavailable)
+		return false
+	}
+	return true
+}
 
 func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -29,10 +38,13 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	address := dest.address()
-	event := auditEvent{Destination: address.String(), Operation: dest.operation, destinationHost: dest.host}
+	event := auditEvent{
+		Destination: address.String(), Operation: dest.operation,
+		sampleScope: refusalScope{Host: dest.host, Organisation: dest.organisation},
+	}
 	provider, ok := b.providers.forDestination(dest.scope)
 	if !ok {
-		event.Event = "git-refused-destination"
+		event.Event = auditDestinationRefusal
 		if b.recordAuditOrRefuse(w, event) {
 			http.Error(w, "the Git host or organisation is not connected", http.StatusForbidden)
 		}

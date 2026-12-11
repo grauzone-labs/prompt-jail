@@ -45,7 +45,8 @@ func TestAuditFileKeepsSuppressionAfterAnInterruptedAppend(t *testing.T) {
 	}
 	t.Cleanup(func() { audit.Close() })
 	status := audit.status()
-	if !status.RefusalsSuppressed || status.RefusalBytes != int64(len(marker)) {
+	if !status.OtherRefusals.Suppressed || status.DestinationRefusals.Suppressed ||
+		status.RefusalBytes != int64(len(marker)) {
 		t.Errorf("audit status did not recover the marker: %+v", status)
 	}
 	if err := audit.record(auditEvent{Event: "git-refused-invalid"}); err != nil {
@@ -69,7 +70,7 @@ func TestAuditFileKeepsSuppressionAfterAnInterruptedAppend(t *testing.T) {
 
 func TestAuditFileSummarizesSuppressedRefusalsOnClose(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	const marker = "{\"event\":\"git-refusals-suppressed\"}\n"
+	const marker = "{\"version\":1,\"event\":\"git-refusals-suppressed\",\"allowance\":\"destination-refusals\"}\n"
 	if err := os.WriteFile(path, []byte(marker), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -78,8 +79,14 @@ func TestAuditFileSummarizesSuppressedRefusalsOnClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { audit.Close() })
-	for _, host := range []string{"one.example", "one.example", "two.example", "three.example", "four.example"} {
-		if err := audit.record(auditEvent{Event: "git-refused-invalid", Host: host}); err != nil {
+	for _, scope := range []refusalScope{
+		{Host: "one.example", Organisation: "alpha"},
+		{Host: "one.example", Organisation: "beta"},
+		{Host: "two.example", Organisation: "alpha"},
+		{Host: "three.example", Organisation: "alpha"},
+		{Host: "one.example", Organisation: "beta"},
+	} {
+		if err := audit.record(auditEvent{Event: auditDestinationRefusal, sampleScope: scope}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -96,10 +103,12 @@ func TestAuditFileSummarizesSuppressedRefusalsOnClose(t *testing.T) {
 	}
 	for _, want := range []string{
 		`"event":"git-refusals-summary"`,
+		`"version":1`,
+		`"allowance":"destination-refusals"`,
 		`"count":5`,
 		`"first":`,
 		`"last":`,
-		`"hosts":["one.example","two.example","three.example"]`,
+		`"scopes":[{"host":"two.example","organisation":"alpha"},{"host":"three.example","organisation":"alpha"},{"host":"one.example","organisation":"beta"}]`,
 	} {
 		if !strings.Contains(result, want) {
 			t.Errorf("suppression summary is missing %s", want)

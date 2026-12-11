@@ -170,10 +170,64 @@ func TestCredentialBrokerStatusWarnsAboutRefusalSuppression(t *testing.T) {
 
 	got := gatewayProgram(t, "broker", "status", socket)
 	var status credentialbroker.BrokerStatus
-	if err := json.Unmarshal([]byte(got.stdout), &status); err != nil || !status.Audit.RefusalsSuppressed {
+	if err := json.Unmarshal([]byte(got.stdout), &status); err != nil || !status.Audit.RefusalsSuppressed ||
+		!status.Audit.OtherRefusals.Suppressed || status.Audit.DestinationRefusals.Suppressed {
 		t.Errorf("status did not report persisted suppression in JSON: %v", err)
 	}
 	if got.exitCode != 0 || !strings.Contains(got.stderr, "individual Git refusal events are suppressed") {
 		t.Errorf("status did not warn about refusal suppression: %s", got)
+	}
+}
+
+func TestCredentialBrokerRotatesAuditWithoutDroppingToken(t *testing.T) {
+	options, audit, socket := brokerOptions(t)
+	const history = "{\"event\":\"git-refusals-suppressed\"}\n"
+	if err := os.WriteFile(audit, []byte(history), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := startGateway(t, nil, options...)
+	var fake [24]byte
+	rand.Read(fake[:])
+	cmd := exec.CommandContext(t.Context(), filepath.Join(releaseBuild, fileName("prompt-jail-gateway")), "broker", "put", socket, "work")
+	cmd.Stdin = strings.NewReader(hex.EncodeToString(fake[:]))
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("put token: %v", err)
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	refuse := func() {
+		t.Helper()
+		res, err := client.Get("http://" + g.endpoints["Git"] + "/git/github.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusBadRequest {
+			t.Fatalf("malformed Git request returned %d, want 400", res.StatusCode)
+		}
+	}
+	refuse()
+
+	rotated := gatewayProgram(t, "broker", "rotate-audit", socket)
+	if rotated.exitCode != 0 || strings.TrimSpace(rotated.stdout) != audit+".previous" {
+		t.Fatalf("could not rotate the audit file: %s", rotated)
+	}
+	status := gatewayProgram(t, "broker", "status", socket)
+	var got credentialbroker.BrokerStatus
+	if status.exitCode != 0 || status.stderr != "" || json.Unmarshal([]byte(status.stdout), &got) != nil ||
+		len(got.Providers) != 1 || !got.Providers[0].HasToken || got.Audit.RefusalsSuppressed || got.Audit.RefusalBytes != 0 {
+		t.Fatal("rotation did not reset the audit allowance with the token still present")
+	}
+	blocked := gatewayProgram(t, "broker", "rotate-audit", socket)
+	if blocked.exitCode != 1 || !strings.Contains(blocked.stderr, "move the previous credential broker audit file aside") {
+		t.Fatalf("rotation did not report the outstanding archive: %s", blocked)
+	}
+	archive, err := os.ReadFile(audit + ".previous")
+	if err != nil || !strings.HasPrefix(string(archive), history) || !strings.Contains(string(archive), "git-refusals-summary") {
+		t.Fatalf("previous audit file is missing history or a refusal summary: %v", err)
+	}
+	refuse()
+	active, err := os.ReadFile(audit)
+	if err != nil || strings.Contains(string(active), "git-refusals-suppressed") || !strings.Contains(string(active), "git-refused-invalid") {
+		t.Fatalf("active audit file did not resume individual refusal logging: %v", err)
 	}
 }

@@ -214,22 +214,26 @@ func TestBrokerRefusesToUseATokenWithoutAnAuditEvent(t *testing.T) {
 	}
 }
 
-func TestBrokerReservesAuditSpaceForCredentialUse(t *testing.T) {
+func TestBrokerReservesAuditSpaceForScopeRefusalsAndCredentialUse(t *testing.T) {
 	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
-	audit, startSize := seedAudit(t, "git-refused-invalid", credentialbroker.AuditRefusalLimit-128)
+	audit, startSize := seedAudit(t, "git-refused-invalid", credentialbroker.AuditOtherRefusalLimit-1024)
 	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
 	}), audit)
 	b.manage(t, http.MethodPut, provider.ID, fakePAT())
 
 	const gitRefs = "/project.git/info/refs?service=git-upload-pack"
-	for _, owner := range []string{"other", "different"} {
-		_, status := b.request(t, http.MethodGet, b.gitURL+"/git/github.com/"+owner+gitRefs, nil)
-		if status != http.StatusForbidden {
-			t.Errorf("refusal returned %d, want 403", status)
+	for _, host := range []string{"github.com", "different.example"} {
+		_, status := b.request(t, http.MethodGet, b.gitURL+"/git/"+host, nil)
+		if status != http.StatusBadRequest {
+			t.Errorf("malformed request returned %d, want 400", status)
 		}
 	}
-	_, status := b.request(t, http.MethodGet, b.gitURL+"/git/github.com/team"+gitRefs, nil)
+	_, status := b.request(t, http.MethodGet, b.gitURL+"/git/github.com/other"+gitRefs, nil)
+	if status != http.StatusForbidden {
+		t.Errorf("scope refusal returned %d, want 403", status)
+	}
+	_, status = b.request(t, http.MethodGet, b.gitURL+"/git/github.com/team"+gitRefs, nil)
 	if status != http.StatusOK {
 		t.Errorf("brokered Git returned %d after the refusal ceiling, want 200", status)
 	}
@@ -240,7 +244,8 @@ func TestBrokerReservesAuditSpaceForCredentialUse(t *testing.T) {
 	usage := management.Audit
 	if !usage.RefusalsSuppressed || usage.RefusalLimit != credentialbroker.AuditRefusalLimit ||
 		usage.CredentialUseLimit != credentialbroker.AuditCredentialUseLimit ||
-		usage.RefusalBytes <= int64(startSize) || usage.CredentialUseBytes <= 0 {
+		usage.RefusalBytes <= int64(startSize) || usage.CredentialUseBytes <= 0 ||
+		usage.DestinationRefusals.Suppressed || !usage.OtherRefusals.Suppressed {
 		t.Errorf("unexpected audit usage after suppression: %+v", usage)
 	}
 	events, err := os.ReadFile(audit)
@@ -249,7 +254,8 @@ func TestBrokerReservesAuditSpaceForCredentialUse(t *testing.T) {
 	}
 	added := string(events[min(len(events), startSize):])
 	if strings.Count(added, `"event":"git-refusals-suppressed"`) != 1 ||
-		strings.Contains(added, `"event":"git-refused-destination"`) ||
+		strings.Contains(added, `"event":"git-refused-invalid"`) ||
+		!strings.Contains(added, `"event":"git-refused-destination"`) ||
 		!strings.Contains(added, `"event":"git-credential-use"`) {
 		t.Errorf("unexpected audit events after the refusal ceiling: %q", added)
 	}
@@ -280,6 +286,28 @@ func TestBrokerAuditsRefusalsAfterCredentialUseHistory(t *testing.T) {
 	if !ok || !strings.Contains(added, `"event":"git-refused-destination"`) ||
 		!strings.Contains(added, `"destination":"https://github.com/other/project.git"`) {
 		t.Error("credential-use history consumed the refusal's audit allowance")
+	}
+}
+
+func TestBrokerAuditsScopeRefusalsAfterInvalidRequestHistory(t *testing.T) {
+	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
+	path, previousSize := seedAudit(t, "git-refused-invalid", credentialbroker.AuditRefusalLimit)
+	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("unconnected organisation reached the provider")
+	}), path)
+	_, status := b.request(t, http.MethodGet,
+		b.gitURL+"/git/github.com/other/project.git/info/refs?service=git-upload-pack", nil)
+	if status != http.StatusForbidden {
+		t.Errorf("refusal returned %d, want 403", status)
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := string(file[min(len(file), previousSize):])
+	if !strings.Contains(added, `"event":"git-refused-destination"`) ||
+		!strings.Contains(added, `"destination":"https://github.com/other/project.git"`) {
+		t.Error("invalid requests consumed the out-of-scope refusal's audit allowance")
 	}
 }
 

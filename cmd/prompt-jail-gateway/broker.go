@@ -63,6 +63,7 @@ const brokerUsage = `Usage:
   prompt-jail-gateway broker status <socket>
   prompt-jail-gateway broker put <socket> <provider-id>
   prompt-jail-gateway broker delete <socket> <provider-id>
+  prompt-jail-gateway broker rotate-audit <socket>
 
 Use put for handover or rotation. It reads the token from standard input.
 `
@@ -86,8 +87,16 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			return commandline.ExitFailure, errors.New("cannot write credential broker status")
 		}
 		if status.Audit.RefusalsSuppressed {
-			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: individual Git refusal events are suppressed. "+
-				"To resume logging, stop the gateway, archive the audit file and restart.")
+			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: individual Git refusal events are suppressed in one or more allowances. "+
+				"Run broker rotate-audit to resume individual logging.")
+		}
+	case len(args) == 2 && args[0] == "rotate-audit":
+		archive, err := client.RotateAudit(context.Background())
+		if err != nil {
+			return commandline.ExitFailure, err
+		}
+		if _, err := fmt.Fprintln(stdout, archive); err != nil {
+			return commandline.ExitFailure, errors.New("cannot write the credential broker audit archive path")
 		}
 	case len(args) == 3 && args[0] == "put":
 		if err := putBrokerToken(client, args[2], stdin); err != nil {

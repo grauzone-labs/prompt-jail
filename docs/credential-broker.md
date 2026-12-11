@@ -2,7 +2,7 @@
 
 A connected Git provider gives Git in the agent container access to a host and organisation using a brokered secret. The Git remote points to a dedicated HTTP endpoint on the gateway's internal network. The gateway checks each Git request against the connected provider and authenticates a separate HTTPS request using the token. Provider certificates are verified using the gateway's system trust store. Git receives the provider's Git protocol response. For a provider using a private certificate authority, include its public CA certificate in the gateway's trust store. `SSL_CERT_FILE` can point the gateway process at a CA bundle that includes that certificate.
 
-The credential broker options and `broker` management commands require Linux. Run the gateway binary directly to try the broker. Starting the sandbox and gateway from the workstation CLI is part of the planned Podman lifecycle. [Issue #22](https://github.com/grauzone-labs/prompt-jail/issues/22)
+The credential broker options and `broker` management commands require Linux. You can try the gateway binary on a Linux workstation. Starting the sandbox and gateway from the workstation CLI is part of the planned Podman lifecycle. [Issue #22](https://github.com/grauzone-labs/prompt-jail/issues/22)
 
 The project glossary and ADRs describe the gateway, explicit Git endpoint, and token handover. [Glossary](../CONTEXT.md) · [ADR 0002](adr/0002-dns-steered-egress-filtered-by-host-name.md) · [ADR 0009](adr/0009-brokered-secrets-pushed-at-start-in-memory-only.md)
 
@@ -60,9 +60,37 @@ For Azure names, the broker accepts Unicode letters, numbers and marks, ASCII sp
 
 Use the repository's current clone URL because the gateway refuses provider redirects. Set the remote URL explicitly when using the gateway binary. Workstation Git commands and sandbox creation from a repository are tracked in [issue #28](https://github.com/grauzone-labs/prompt-jail/issues/28).
 
+## Try on a Linux workstation
+
+From the repository root, build the binary as described in the [README](../README.md#build). The commands below start the gateway on loopback with unprivileged ports. The provider definition is an example, so you can check status without handing over a token.
+
+```sh
+broker_dir="$(mktemp -d)"
+install -d -m 0700 "$broker_dir/management"
+cat > "$broker_dir/providers.json" <<'JSON'
+[{"id":"github-work","kind":"github","host":"github.com","organisation":"example-team"}]
+JSON
+
+bin/prompt-jail-gateway --listen 127.0.0.1 \
+  --dns-port 0 --tls-port 0 --http-port 0 --broker-port 8081 \
+  --broker-providers "$broker_dir/providers.json" \
+  --broker-socket "$broker_dir/management/credentials.sock" \
+  --broker-audit "$broker_dir/git.jsonl" &
+gateway_pid=$!
+```
+
+In the same shell, wait until the gateway prints its Git endpoint. Check that the provider shows `hasToken: false`, then send a Git discovery request. The gateway returns 503 and records a missing-token event.
+
+```sh
+bin/prompt-jail-gateway broker status "$broker_dir/management/credentials.sock"
+curl -i 'http://127.0.0.1:8081/git/github.com/example-team/project.git/info/refs?service=git-upload-pack'
+kill "$gateway_pid"
+wait "$gateway_pid"
+```
+
 ## Manage tokens in a running gateway
 
-Run the gateway binary through the management channel. Pipe a personal access token of 1–4096 visible ASCII characters to `put`. The command removes one final line ending and refuses terminal input. Keep the token out of the provider file, command arguments and environment.
+Run the `prompt-jail-gateway broker` commands in the gateway container through the management channel. Pipe a personal access token of 1–4096 visible ASCII characters to `put`. The command removes one final line ending and refuses terminal input. Keep the token out of the provider file, command arguments and environment.
 
 ```bash
 # On Podman, replace example-gateway with the name of the gateway container.
@@ -78,17 +106,17 @@ podman exec example-gateway \
   prompt-jail-gateway broker delete /run/prompt-jail/credentials.sock github-work
 ```
 
-The first `put` hands the token over. A subsequent `put` replaces it, and `delete` withdraws it. A request that already acquired the previous token may finish with it. Status reports token presence in the `providers` array, sorted by ID. The `audit` object shows how many bytes each allowance has used, the size of each allowance, and whether individual refusals are being suppressed. When suppression is active, `broker status` also prints a warning to standard error. A fresh gateway with the example configuration and an empty audit file reports the following.
+The first `put` hands the token over. A subsequent `put` replaces it, and `delete` withdraws it. A request that already acquired the previous token may finish with it. Status reports token presence in the `providers` array, sorted by ID. The `audit` object shows usage and allowances in bytes. Its `destinationRefusals` and `otherRefusals` fields show which refusals are being suppressed. When either allowance is suppressing events, `broker status` sets `refusalsSuppressed` and prints a warning to standard error. A fresh gateway with the example configuration and an empty audit file reports the following.
 
 ```json
-{"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"refusalBytes":0,"refusalLimit":4194304,"credentialUseBytes":0,"credentialUseLimit":12582912,"refusalsSuppressed":false}}
+{"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"refusalBytes":0,"refusalLimit":4194304,"credentialUseBytes":0,"credentialUseLimit":12582912,"refusalsSuppressed":false,"destinationRefusals":{"bytes":0,"limit":3145728,"suppressed":false},"otherRefusals":{"bytes":0,"limit":1048576,"suppressed":false}}}
 ```
 
 Git receives 400 for an unsupported request and 403 for a host or organisation outside the configured scope. A 503 means the gateway holds no token or could not write a required event to its audit file. A 404 means the provider could not find the repository or the token cannot see it. A 502 means the provider refused the request, could not be reached, or did not return a Git response. An expired token or insufficient repository permissions can cause a provider refusal. `broker status` reports whether a token is present. Use `broker put` with a replacement token if the provider rejects the current one. [Audit file](#audit-file) · [GitHub clone errors](https://docs.github.com/en/repositories/creating-and-managing-repositories/troubleshooting-cloning-errors) · [Azure Repos checkout errors](https://learn.microsoft.com/en-us/azure/devops/pipelines/repos/azure-repos-git#failing-checkout)
 
 ## Audit file
 
-The gateway appends Git events as JSON lines. Each event has a UTC timestamp (`at`) and an `event` name. The validated repository URL is `destination`, and `operation` is `info/refs`, `git-upload-pack` or `git-receive-pack`.
+The gateway appends Git events as JSON lines. Each event has a schema `version` (currently 1), a UTC timestamp (`at`) and an `event` name. The validated repository URL is `destination`, and `operation` is `info/refs`, `git-upload-pack` or `git-receive-pack`.
 
 | Event | When it is written | Additional fields |
 | --- | --- | --- |
@@ -96,11 +124,16 @@ The gateway appends Git events as JSON lines. Each event has a UTC timestamp (`a
 | `git-refused-destination` | Host or organisation is outside the configured scope | `destination`, `operation` |
 | `git-refused-missing-token` | Connected provider has no token | `provider`, `destination`, `operation` |
 | `git-refused-invalid` | Request does not match the Git endpoint | `host`, if the host name could be validated |
-| `git-refusals-suppressed` | The refusal allowance no longer has space for individual events | `host`, if the host name could be validated |
-| `git-refusals-summary` | The gateway shuts down after withholding refusal events and there is room left in the allowance | `count`, `first` and `last` UTC timestamps, and a sample of up to three validated `hosts` |
+| `git-refusals-suppressed` | The refusal allowance no longer has space for individual events | `allowance`, plus `host` and `organisation` when validated |
+| `git-refusals-summary` | The gateway rotates the audit file or shuts down after withholding refusal events, with space left in the allowance | `allowance`, `count`, `first` and `last` UTC timestamps, and up to three recently refused `scopes` with `host` and, when available, `organisation` |
 
-The audit file contains no authorization headers or request bodies. Refusals have a 4 MiB allowance, including space for a suppression marker and shutdown summary. When this allowance runs out of space for individual events, the gateway writes the marker, continues refusing requests, and counts them in memory for that run. An orderly shutdown records the summary if space remains. Credential-use events have a separate 12 MiB allowance. Restarting the gateway preserves both allowances' usage and any existing suppression marker. An abrupt stop may lose the in-memory summary.
+The audit file contains no authorization headers or request bodies. Out-of-scope destinations have a 3 MiB allowance (`destination-refusals`). Other refusals, such as malformed requests and requests made before token handover, have a separate 1 MiB allowance (`other-refusals`). Each allowance includes space for a suppression marker and a summary. When an allowance runs out of space for individual events, the gateway writes its marker and counts subsequent refusals in memory. An out-of-scope request still gets 403, and the gateway never contacts its provider. Each summary retains the most recent three distinct scopes when available. Credential-use events have a separate 12 MiB allowance. Restarting the gateway preserves usage and existing suppression markers. An abrupt stop may lose the in-memory counts.
 
-Each file holds up to 16 MiB in total. If the gateway cannot record a required event, it returns 503 before contacting the provider. Use `broker status` to see how much of each allowance remains. To reset the two allowances, stop the gateway and move the audit file aside. When the gateway restarts it creates a new file at the configured path with mode `0600`. The management channel must hand over tokens again after restart.
+Each file holds up to 16 MiB in total. If the gateway cannot record a required event, it returns 503 before contacting the provider. Use `broker status` to see how much of each allowance remains. To start a fresh audit file while keeping the tokens in memory, run `broker rotate-audit` through the management channel.
 
-Runtime collection needs to reclaim acknowledged events while the gateway runs. The collector can read complete events and acknowledge an offset through the management channel. Rotation must coordinate with the audit writer to preserve unacknowledged events, reset the allowances, and resume individual refusal logging while the gateway keeps its tokens in memory. [Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14)
+```sh
+podman exec example-gateway \
+  prompt-jail-gateway broker rotate-audit /run/prompt-jail/credentials.sock
+```
+
+The command prints the previous file's path, with `.previous` appended. Keep that file for collection and move it aside before rotating again. The gateway records new events at the configured path with fresh allowances. Automatic collection and acknowledgement of runtime events are tracked separately. [Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14)

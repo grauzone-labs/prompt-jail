@@ -45,6 +45,20 @@ func (m *ManagementClient) Status(ctx context.Context) (BrokerStatus, error) {
 	return status, nil
 }
 
+// RotateAudit starts a fresh audit file and returns the previous file's path.
+func (m *ManagementClient) RotateAudit(ctx context.Context) (string, error) {
+	body, err := m.request(ctx, http.MethodPost, auditRotationPath, nil, http.StatusOK)
+	if err != nil {
+		return "", err
+	}
+	defer body.Close()
+	var rotation auditRotation
+	if err := json.NewDecoder(body).Decode(&rotation); err != nil || rotation.Archive == "" {
+		return "", errors.New("cannot read the credential broker audit archive path")
+	}
+	return rotation.Archive, nil
+}
+
 // Put hands over or replaces the provider's token. The caller owns token.
 func (m *ManagementClient) Put(ctx context.Context, id string, token []byte) error {
 	if !validToken(token) {
@@ -82,6 +96,12 @@ func (m *ManagementClient) request(ctx context.Context, method, path string, bod
 		return res.Body, nil
 	}
 	res.Body.Close()
+	if path == auditRotationPath {
+		if res.StatusCode == http.StatusConflict {
+			return nil, errAuditArchiveExists
+		}
+		return nil, errors.New("cannot rotate the credential broker audit file")
+	}
 	switch res.StatusCode {
 	case http.StatusNotFound:
 		return nil, errors.New("the credential broker does not recognise this provider ID")

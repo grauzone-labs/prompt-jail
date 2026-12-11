@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"os"
 	"slices"
 	"sync"
@@ -18,43 +17,60 @@ const AuditFileLimit = 16 << 20
 // AuditRefusalLimit is the space reserved for refusals and their marker.
 const AuditRefusalLimit = 4 << 20
 
-// AuditCredentialUseLimit is the space reserved for credential use.
-const AuditCredentialUseLimit = AuditFileLimit - AuditRefusalLimit
+const (
+	// AuditDestinationRefusalLimit is reserved for valid Git requests outside the configured scope.
+	AuditDestinationRefusalLimit = 3 << 20
+	// AuditOtherRefusalLimit covers malformed requests and requests without a token.
+	AuditOtherRefusalLimit = AuditRefusalLimit - AuditDestinationRefusalLimit
+	// AuditCredentialUseLimit is the space reserved for credential use.
+	AuditCredentialUseLimit = AuditFileLimit - AuditRefusalLimit
+)
 
 const (
-	auditUnavailable   = "the gateway could not write the credential broker audit event"
-	auditCredentialUse = "git-credential-use"
-	auditSuppressed    = "git-refusals-suppressed"
-	auditSummary       = "git-refusals-summary"
+	auditVersion            = 1
+	auditCredentialUse      = "git-credential-use"
+	auditDestinationRefusal = "git-refused-destination"
+	auditSuppressed         = "git-refusals-suppressed"
+	auditSummary            = "git-refusals-summary"
 
-	// Reserve room for a marker and a shutdown summary, including samples
-	// of up to three DNS host names.
+	destinationRefusals = "destination-refusals"
+	otherRefusals       = "other-refusals"
+
+	// Reserve room for a marker and a summary of up to three scopes.
 	refusalSummaryReserve = 2 << 10
 )
 
 type auditEvent struct {
-	At          time.Time `json:"at"`
-	Event       string    `json:"event"`
-	Provider    string    `json:"provider,omitempty"`
-	Host        string    `json:"host,omitempty"`
-	Destination string    `json:"destination,omitempty"`
-	Operation   string    `json:"operation,omitempty"`
+	Version      int       `json:"version"`
+	At           time.Time `json:"at"`
+	Event        string    `json:"event"`
+	Allowance    string    `json:"allowance,omitempty"`
+	Provider     string    `json:"provider,omitempty"`
+	Host         string    `json:"host,omitempty"`
+	Organisation string    `json:"organisation,omitempty"`
+	Destination  string    `json:"destination,omitempty"`
+	Operation    string    `json:"operation,omitempty"`
 
-	destinationHost string
+	sampleScope refusalScope
 }
 
-func (e auditEvent) knownHost() string {
+type refusalScope struct {
+	Host         string `json:"host"`
+	Organisation string `json:"organisation,omitempty"`
+}
+
+func (e auditEvent) refusedScope() refusalScope {
 	if e.Host != "" {
-		return e.Host
+		return refusalScope{Host: e.Host, Organisation: e.Organisation}
 	}
-	return e.destinationHost
+	return e.sampleScope
 }
 
 type refusalSummary struct {
-	Count uint64    `json:"count"`
-	First time.Time `json:"first"`
-	Last  time.Time `json:"last"`
-	Hosts []string  `json:"hosts,omitempty"`
+	Count  uint64         `json:"count"`
+	First  time.Time      `json:"first"`
+	Last   time.Time      `json:"last"`
+	Scopes []refusalScope `json:"scopes,omitempty"`
 }
 
 func (s *refusalSummary) add(event auditEvent) {
@@ -63,57 +79,93 @@ func (s *refusalSummary) add(event auditEvent) {
 	}
 	s.Count++
 	s.Last = event.At
-	if host := event.knownHost(); host != "" && len(s.Hosts) < 3 && !slices.Contains(s.Hosts, host) {
-		s.Hosts = append(s.Hosts, host)
+	scope := event.refusedScope()
+	if scope.Host == "" {
+		return
 	}
+	if i := slices.Index(s.Scopes, scope); i >= 0 {
+		s.Scopes = slices.Delete(s.Scopes, i, i+1)
+	} else if len(s.Scopes) == 3 {
+		s.Scopes = slices.Delete(s.Scopes, 0, 1)
+	}
+	s.Scopes = append(s.Scopes, scope)
 }
 
 // AuditFile appends Git events to a gateway-owned file. Close it after
 // stopping the broker.
 //
-// Runtime collection (#14) needs to reclaim acknowledged records while the
-// gateway runs. The management socket can carry complete events and their
-// acknowledged offset. Serialize rotation with the writer to preserve
-// unacknowledged records, reset the allowances and resume individual
-// refusal logging without restarting the broker that holds the tokens.
+// Manual rotation preserves the previous file and resets the allowances
+// while the gateway runs. Runtime collection and acknowledgement belong to #14.
 type AuditFile struct {
 	file *os.File
+	path string
 
-	mu                 sync.Mutex
-	refusalBytes       int64
-	credentialBytes    int64
-	refusalsSuppressed bool
-	summary            refusalSummary
+	mu          sync.Mutex
+	credential  auditAllowance
+	destination auditAllowance
+	other       auditAllowance
+}
+
+type auditAllowance struct {
+	name       string
+	limit      int64
+	used       int64
+	suppressed bool
+	summary    refusalSummary
+}
+
+func (a *AuditFile) allowance(event, allowance string) *auditAllowance {
+	switch {
+	case event == auditCredentialUse:
+		return &a.credential
+	case event == auditDestinationRefusal || allowance == destinationRefusals:
+		return &a.destination
+	default:
+		// Treat markers from before the split as other refusals, so they
+		// do not silently suppress the scoped destination records.
+		return &a.other
+	}
+}
+
+func (a *AuditFile) size() int64 {
+	return a.credential.used + a.destination.used + a.other.used
 }
 
 // AuditStatus reports both allowances in bytes and whether individual
 // refusal events are being suppressed.
 type AuditStatus struct {
-	RefusalBytes       int64 `json:"refusalBytes"`
-	RefusalLimit       int64 `json:"refusalLimit"`
-	CredentialUseBytes int64 `json:"credentialUseBytes"`
-	CredentialUseLimit int64 `json:"credentialUseLimit"`
-	RefusalsSuppressed bool  `json:"refusalsSuppressed"`
+	RefusalBytes        int64              `json:"refusalBytes"`
+	RefusalLimit        int64              `json:"refusalLimit"`
+	CredentialUseBytes  int64              `json:"credentialUseBytes"`
+	CredentialUseLimit  int64              `json:"credentialUseLimit"`
+	RefusalsSuppressed  bool               `json:"refusalsSuppressed"`
+	DestinationRefusals AuditRefusalStatus `json:"destinationRefusals"`
+	OtherRefusals       AuditRefusalStatus `json:"otherRefusals"`
+}
+
+// AuditRefusalStatus reports one refusal allowance.
+type AuditRefusalStatus struct {
+	Bytes      int64 `json:"bytes"`
+	Limit      int64 `json:"limit"`
+	Suppressed bool  `json:"suppressed"`
+}
+
+func (a *auditAllowance) status() AuditRefusalStatus {
+	return AuditRefusalStatus{Bytes: a.used, Limit: a.limit, Suppressed: a.suppressed}
 }
 
 func (a *AuditFile) status() AuditStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return AuditStatus{
-		RefusalBytes:       a.refusalBytes,
-		RefusalLimit:       AuditRefusalLimit,
-		CredentialUseBytes: a.credentialBytes,
-		CredentialUseLimit: AuditCredentialUseLimit,
-		RefusalsSuppressed: a.refusalsSuppressed,
+		RefusalBytes:        a.destination.used + a.other.used,
+		RefusalLimit:        AuditRefusalLimit,
+		CredentialUseBytes:  a.credential.used,
+		CredentialUseLimit:  AuditCredentialUseLimit,
+		RefusalsSuppressed:  a.destination.suppressed || a.other.suppressed,
+		DestinationRefusals: a.destination.status(),
+		OtherRefusals:       a.other.status(),
 	}
-}
-
-func (b *Broker) recordAuditOrRefuse(w http.ResponseWriter, event auditEvent) bool {
-	if err := b.audit.record(event); err != nil {
-		http.Error(w, auditUnavailable, http.StatusServiceUnavailable)
-		return false
-	}
-	return true
 }
 
 // readUsage runs while the opener holds the file lock. It accounts for every
@@ -124,7 +176,7 @@ func (a *AuditFile) readUsage() error {
 		line, err := reader.ReadBytes('\n')
 		if errors.Is(err, io.EOF) {
 			if len(line) != 0 {
-				return a.file.Truncate(a.refusalBytes + a.credentialBytes)
+				return a.file.Truncate(a.size())
 			}
 			return nil
 		}
@@ -132,18 +184,20 @@ func (a *AuditFile) readUsage() error {
 			return err
 		}
 		var event struct {
-			Event string `json:"event"`
+			Version   int    `json:"version"`
+			Event     string `json:"event"`
+			Allowance string `json:"allowance"`
 		}
 		if err := json.Unmarshal(line, &event); err != nil || event.Event == "" {
 			return errors.New("invalid credential broker audit event")
 		}
-		if event.Event == auditCredentialUse {
-			a.credentialBytes += int64(len(line))
-		} else {
-			a.refusalBytes += int64(len(line))
+		if event.Version != 0 && event.Version != auditVersion {
+			return errors.New("unsupported credential broker audit event version")
 		}
+		allowance := a.allowance(event.Event, event.Allowance)
+		allowance.used += int64(len(line))
 		if event.Event == auditSuppressed {
-			a.refusalsSuppressed = true
+			allowance.suppressed = true
 		}
 	}
 }
@@ -154,10 +208,11 @@ func (a *AuditFile) record(event auditEvent) error {
 	if a.file == nil {
 		return os.ErrClosed
 	}
-	refusal := event.Event != auditCredentialUse
+	allowance := a.allowance(event.Event, event.Allowance)
+	event.Version = auditVersion
 	event.At = time.Now().UTC()
-	if refusal && a.refusalsSuppressed {
-		a.summary.add(event)
+	if allowance.suppressed {
+		allowance.summary.add(event)
 		return nil
 	}
 
@@ -166,22 +221,52 @@ func (a *AuditFile) record(event auditEvent) error {
 		return err
 	}
 
-	if refusal {
-		if a.refusalBytes+int64(len(line)) > AuditRefusalLimit-refusalSummaryReserve {
-			marker, err := auditLine(auditEvent{At: event.At, Event: auditSuppressed, Host: event.knownHost()})
-			if err != nil {
-				return err
-			}
-			if err := a.appendLine(marker, &a.refusalBytes, AuditRefusalLimit); err != nil {
-				return err
-			}
-			a.refusalsSuppressed = true
-			a.summary.add(event)
-			return nil
+	if allowance.name != "" && allowance.used+int64(len(line)) > allowance.limit-refusalSummaryReserve {
+		scope := event.refusedScope()
+		marker, err := auditLine(auditEvent{
+			Version: auditVersion, At: event.At, Event: auditSuppressed, Allowance: allowance.name,
+			Host: scope.Host, Organisation: scope.Organisation,
+		})
+		if err != nil {
+			return err
 		}
-		return a.appendLine(line, &a.refusalBytes, AuditRefusalLimit)
+		if err := a.appendLine(marker, allowance); err != nil {
+			return err
+		}
+		allowance.suppressed = true
+		allowance.summary.add(event)
+		return nil
 	}
-	return a.appendLine(line, &a.credentialBytes, AuditCredentialUseLimit)
+	return a.appendLine(line, allowance)
+}
+
+func (a *AuditFile) flushSummaries() error {
+	return errors.Join(a.writeSuppressionSummary(&a.destination), a.writeSuppressionSummary(&a.other))
+}
+
+var errAuditArchiveExists = errors.New("move the previous credential broker audit file aside before rotating")
+
+func (a *AuditFile) rotate() (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.file == nil {
+		return "", os.ErrClosed
+	}
+	if err := a.flushSummaries(); err != nil {
+		return "", err
+	}
+	next, archive, err := rotateAuditFile(a.file, a.path)
+	if err != nil {
+		return "", err
+	}
+	a.file.Close()
+	a.file = next
+	for _, allowance := range []*auditAllowance{&a.credential, &a.destination, &a.other} {
+		allowance.used = 0
+		allowance.suppressed = false
+		allowance.summary = refusalSummary{}
+	}
+	return archive, nil
 }
 
 func auditLine(event any) ([]byte, error) {
@@ -192,15 +277,15 @@ func auditLine(event any) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-func (a *AuditFile) appendLine(line []byte, used *int64, limit int64) error {
-	size := a.refusalBytes + a.credentialBytes
+func (a *AuditFile) appendLine(line []byte, allowance *auditAllowance) error {
+	size := a.size()
 	length := int64(len(line))
-	if length > limit-*used || length > AuditFileLimit-size {
+	if length > allowance.limit-allowance.used || length > AuditFileLimit-size {
 		return errors.New("the credential broker audit allowance is full")
 	}
 	n, err := a.file.Write(line)
 	if n == len(line) && err == nil {
-		*used += length
+		allowance.used += length
 		return nil
 	}
 	if err == nil {
@@ -213,24 +298,31 @@ func (a *AuditFile) appendLine(line []byte, used *int64, limit int64) error {
 	return err
 }
 
-func (a *AuditFile) writeSuppressionSummary() error {
-	if a.summary.Count == 0 {
+func (a *AuditFile) writeSuppressionSummary(allowance *auditAllowance) error {
+	if allowance.summary.Count == 0 {
 		return nil
 	}
 	line, err := auditLine(struct {
-		At    time.Time `json:"at"`
-		Event string    `json:"event"`
+		Version   int       `json:"version"`
+		At        time.Time `json:"at"`
+		Event     string    `json:"event"`
+		Allowance string    `json:"allowance"`
 		refusalSummary
-	}{At: a.summary.Last, Event: auditSummary, refusalSummary: a.summary})
+	}{Version: auditVersion, At: allowance.summary.Last, Event: auditSummary,
+		Allowance: allowance.name, refusalSummary: allowance.summary})
 	if err != nil {
 		return err
 	}
-	if int64(len(line)) > AuditRefusalLimit-a.refusalBytes {
+	if int64(len(line)) > allowance.limit-allowance.used || int64(len(line)) > AuditFileLimit-a.size() {
 		// The existing marker still records suppression after the space
 		// reserved for shutdown summaries has been spent.
 		return nil
 	}
-	return a.appendLine(line, &a.refusalBytes, AuditRefusalLimit)
+	if err := a.appendLine(line, allowance); err != nil {
+		return err
+	}
+	allowance.summary = refusalSummary{}
+	return nil
 }
 
 // Close writes any pending summary that fits and releases the file lock.
@@ -240,7 +332,7 @@ func (a *AuditFile) Close() error {
 	if a.file == nil {
 		return nil
 	}
-	err := errors.Join(a.writeSuppressionSummary(), a.file.Close())
+	err := errors.Join(a.flushSummaries(), a.file.Close())
 	a.file = nil
 	return err
 }

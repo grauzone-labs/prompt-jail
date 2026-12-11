@@ -74,6 +74,7 @@ Exit codes:
 Usage:
   prompt-jail-gateway --listen <address> [options]
   prompt-jail-gateway broker status <socket>
+  prompt-jail-gateway broker rotate-audit <socket>
   prompt-jail-gateway broker <put|delete> <socket> <provider-id>
 
 Examples:
