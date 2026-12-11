@@ -24,6 +24,25 @@ func TestErrorMessageIsPrintedOnOneHarmlessLine(t *testing.T) {
 	}
 }
 
+// A detail is text of its own line. Through the program, the details of the
+// one error that has them reach printError already quoted, so the end-to-end
+// tests cannot show that printError escapes them itself.
+func TestEveryDetailOfAnErrorIsPrintedOnOneHarmlessLine(t *testing.T) {
+	var stderr bytes.Buffer
+
+	printError(&stderr, &detailedError{
+		summary: "the file has 2 problems:",
+		details: []string{"line 1: bad \x1b[2Jvalue", "line 2: bad\nprompt-jail: done"},
+	})
+
+	want := "prompt-jail: the file has 2 problems:\n" +
+		`  line 1: bad \x1b[2Jvalue` + "\n" +
+		`  line 2: bad\nprompt-jail: done` + "\n"
+	if stderr.String() != want {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
 // No command of the program has a number option yet. Go's own message for
 // a wrong number is "strconv.ParseInt: parsing ...: invalid syntax".
 func TestWrongValueForANumberOptionSaysWhatToUseInstead(t *testing.T) {

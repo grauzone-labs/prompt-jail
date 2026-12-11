@@ -32,6 +32,16 @@ func newUsageError(cmd *cobra.Command, format string, args ...any) error {
 	}
 }
 
+// detailedError is a failure that takes more than one line to report, such
+// as a file with several problems: printError writes the summary and, below
+// it, every detail on a line of its own.
+type detailedError struct {
+	summary string
+	details []string
+}
+
+func (e *detailedError) Error() string { return e.summary }
+
 // optionError words an option the command line got wrong. cobra passes the
 // error of pflag, its option parser, whose messages speak of "flags" and
 // "shorthands"; prompt-jail calls them options.
@@ -93,13 +103,20 @@ func isCommandOf(parent *cobra.Command, name string) bool {
 	return false
 }
 
-// printError writes err, if any, to stderr, and for a command line that was
+// printError writes err, if any, to stderr: its message on one line, the
+// details of a detailedError on a line each, and for a command line that was
 // not understood the help that applies.
 func printError(stderr io.Writer, err error) {
 	if err == nil {
 		return
 	}
 	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(err.Error()))
+	var detailed *detailedError
+	if errors.As(err, &detailed) {
+		for _, detail := range detailed.details {
+			fmt.Fprintf(stderr, "  %s\n", terminal.Line(detail))
+		}
+	}
 	var usage *usageError
 	if errors.As(err, &usage) {
 		fmt.Fprintf(stderr, "Run %q for usage.\n", usage.helpCommand)

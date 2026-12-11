@@ -96,6 +96,7 @@ Exit codes:
 	root.AddCommand(newBackendCommand(options, declarations))
 	root.AddCommand(newDoctorCommand(options, registry))
 	root.AddCommand(newSetupCommand(options, registry, canPrompt))
+	root.AddCommand(newDefinitionCommand(options))
 	root.SetHelpCommand(newHelpCommand())
 	return root
 }
