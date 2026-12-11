@@ -121,20 +121,22 @@ func expectEgressEvents(t *testing.T, content []byte, hosts ...string) {
 	}
 }
 
-func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing.T) {
+func TestNetworkModeFullRequiresAnExplicitGrantForNonPublicDestinations(t *testing.T) {
 	world := &outside{}
 	host := startHTTPHost(t)
-	for _, address := range []string{"10.0.2.2", "100.64.1.1", "198.18.1.1", "fc00::1"} {
+	for _, address := range []string{"10.0.2.2", "100.64.1.1", "198.18.1.1", "fc00::1", "4000::1"} {
 		world.serve(netip.AddrPortFrom(netip.MustParseAddr(address), 80).String(), host)
 	}
 	world.resolvesTo("unlisted.example",
 		"10.0.2.2", "100.64.1.1", "168.63.129.16", "198.18.1.1", "fc00::1",
 		"192.0.2.1", "198.51.100.1", "203.0.113.1", "2001:db8::1", "3fff::1",
 		"100::1", "100:0:0:1::1", "2001:2::1", "2001:10::1", "2001:20::1", "5f00::1",
+		"4000::1", "1000::1", "e000::1", "::1:0:0:1",
 	)
 	world.resolvesTo("granted.example", "10.0.2.2")
+	world.resolvesTo("granted-v6.example", "4000::1")
 	g := startConfiguredGateway(t, world, Config{Mode: ModeFull, EgressAudit: io.Discard,
-		AllowList: allowList(t, "granted.example"),
+		AllowList: allowList(t, "granted.example", "granted-v6.example"),
 	})
 	var privateRefusal string
 	for _, tc := range []struct {
@@ -144,6 +146,7 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 		{"unlisted.example", http.StatusBadGateway},
 		{"missing.example", http.StatusBadGateway},
 		{"granted.example", http.StatusOK},
+		{"granted-v6.example", http.StatusOK},
 	} {
 		status, body := request(t, g, "GET / HTTP/1.1\r\nHost: "+tc.host+"\r\n\r\n")
 		if status != tc.want {
@@ -161,7 +164,9 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 			}
 		}
 	}
-	world.expectReached(t, "lookup unlisted.example.", "lookup missing.example.", "lookup granted.example.", "connect 10.0.2.2:80")
+	world.expectReached(t, "lookup unlisted.example.", "lookup missing.example.",
+		"lookup granted.example.", "connect 10.0.2.2:80",
+		"lookup granted-v6.example.", "connect [4000::1]:80")
 }
 
 func TestContainerRuntimeAliasesAreReserved(t *testing.T) {
@@ -258,14 +263,15 @@ func TestOutboundAccessKeepsOnlyPermittedDestinations(t *testing.T) {
 	workstation := netip.MustParseAddr("10.0.0.1")
 	private := netip.MustParseAddr("10.0.0.2")
 	public := netip.MustParseAddr("93.184.216.34")
+	publicV6 := netip.MustParseAddr("2606:4700::1")
 	outbound := outboundAccess{workstationAddresses: map[netip.Addr]struct{}{workstation: {}}}
-	found := []netip.Addr{workstation, loopback, private, public}
+	found := []netip.Addr{workstation, loopback, private, public, publicV6}
 	for _, tc := range []struct {
 		access hostAccess
 		want   []netip.Addr
 	}{
-		{hostExplicitlyAllowed, []netip.Addr{private, public}},
-		{hostPublicOnly, []netip.Addr{public}},
+		{hostExplicitlyAllowed, []netip.Addr{private, public, publicV6}},
+		{hostPublicOnly, []netip.Addr{public, publicV6}},
 	} {
 		got, err := outbound.destinations(found, nil, tc.access)
 		if err != nil || !slices.Equal(got, tc.want) {

@@ -105,6 +105,7 @@ func (outbound outboundAccess) destinations(found, own []netip.Addr, access host
 }
 
 var (
+	publicIPv6     = netip.MustParsePrefix("2000::/3") // IANA's assignable IPv6 global unicast space.
 	wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
 	sixToFour      = netip.MustParsePrefix("2002::/16")
 	ipv4Translated = netip.MustParsePrefix("::ffff:0:0:0/96")
@@ -112,8 +113,8 @@ var (
 )
 
 // The IANA special-purpose registries identify documentation, testing and
-// other ranges that are unsuitable for automatic public access. Known
-// transition ranges also need an explicit grant.
+// other ranges that are unsuitable for automatic public access. The IPv6
+// entries here are within the assignable range checked by publicAddress.
 var nonPublicNetworks = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
@@ -125,11 +126,6 @@ var nonPublicNetworks = []netip.Prefix{
 	netip.MustParsePrefix("198.51.100.0/24"),
 	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
-	ipv4Compatible,
-	wellKnownNAT64,
-	netip.MustParsePrefix("64:ff9b:1::/48"),
-	netip.MustParsePrefix("100::/64"),
-	netip.MustParsePrefix("100:0:0:1::/64"),
 	netip.MustParsePrefix("2001::/32"),
 	netip.MustParsePrefix("2001:2::/48"),
 	netip.MustParsePrefix("2001:10::/28"),
@@ -137,12 +133,12 @@ var nonPublicNetworks = []netip.Prefix{
 	netip.MustParsePrefix("2001:db8::/32"),
 	sixToFour,
 	netip.MustParsePrefix("3fff::/20"),
-	netip.MustParsePrefix("5f00::/16"),
-	ipv4Translated,
-	netip.MustParsePrefix("fec0::/10"),
 }
 
 func publicAddress(address netip.Addr) bool {
+	if address.Is6() && !publicIPv6.Contains(address) {
+		return false
+	}
 	if !address.IsGlobalUnicast() || address.IsPrivate() {
 		return false
 	}
@@ -214,27 +210,24 @@ func (g *Gateway) dialOutside(ctx context.Context, outside []netip.Addr, port ui
 	return nil, result
 }
 
-// outsideAddress returns the normalized destination for an allowed host.
-// It returns an invalid address for a refused destination. An allowed name
-// can resolve to the gateway's own machine through a DNS mistake or a
-// compromised name server. This check keeps that connection from opening.
+// outsideAddress normalizes a permitted destination or returns an invalid
+// address when it refuses it. It checks resolved name-based destinations
+// and is also used to validate workstation service addresses at startup.
 //
 // It refuses:
 //
 //   - the loopback addresses, on which services of the gateway's own
 //     machine listen;
-//   - own, the addresses the gateway listens on. reach also checks the
+//   - own, the addresses the caller supplies. dialOutside also checks the
 //     current interface addresses before dialing and before forwarding;
 //   - link-local addresses, which reach neighbours on the same network and,
 //     at 169.254.169.254, the metadata service of several cloud providers;
 //   - the unspecified and the multicast addresses.
 //
-// This is a short list, not a border. It does not refuse private addresses
-// such as 10.0.0.1: a host in a company network is one a user may allow by
-// name. The workstation, other sandboxes and a metadata service at another
-// address can therefore lie behind a name whose name server is in the wrong
-// hands. Keeping those out of reach is the task of the network that a
-// backend builds around the gateway.
+// Private addresses can be reached through explicit grants. For unlisted
+// names in full mode, publicAddress applies an additional check. The
+// surrounding backend network must isolate the workstation, other
+// sandboxes and platform services from destinations granted by name.
 func outsideAddress(to netip.Addr, own []netip.Addr) netip.Addr {
 	// Judge IPv4-mapped addresses as IPv4.
 	to = to.Unmap().WithZone("")
