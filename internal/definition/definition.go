@@ -290,9 +290,9 @@ const longestDescription = 200
 func (r *reader) schema(node *yaml.Node, fields map[string]*yaml.Node) bool {
 	value := fields["schema"]
 	if value != nil {
-		if tag, tagged := r.tag(value); tagged {
+		if tag, tagged := r.quotedTag(value); tagged {
 			r.problems = nil
-			r.problem(value, `field "schema" has the YAML tag %s. Remove the tag from the schema version`, quoted(tag))
+			r.problem(value, `field "schema" has the YAML tag %s. Remove the tag from the schema version`, tag)
 			return false
 		}
 	}

@@ -71,14 +71,14 @@ func (r *reader) plainYAML(node *yaml.Node) {
 	case node.Anchor != "":
 		r.problem(node, "the YAML anchor %s names a value so that an alias can repeat it; remove the anchor", quoted("&"+node.Anchor))
 	}
-	if tag, tagged := r.tag(node); tagged && !r.tagReported(node) {
+	if tag, tagged := r.quotedTag(node); tagged && !r.tagReported(node) {
 		if r.tagsAt == nil {
 			r.tagsAt = map[[2]int]bool{}
 		}
 		// A set of fields starts where its first field starts, so the two
 		// share a tag that stands there.
 		r.tagsAt[[2]int{node.Line, node.Column}] = true
-		r.problem(node, "the YAML tag %s changes what a value is read as; remove the tag", quoted(tag))
+		r.problem(node, "the YAML tag %s changes what a value is read as; remove the tag", tag)
 	}
 	for _, child := range node.Content {
 		r.plainYAML(child)
@@ -90,19 +90,37 @@ func (r *reader) tagReported(node *yaml.Node) bool {
 	return r.tagsAt[[2]int{node.Line, node.Column}]
 }
 
-// tag returns the tag that the file gives node, if it gives one. The YAML
-// library notes every tag on its node but the tag "!" alone. A node starts
-// at its tag, and nothing but a tag starts with "!", so the file itself
-// says whether there is one.
-func (r *reader) tag(node *yaml.Node) (string, bool) {
-	if line := r.characters(node.Line); node.Column >= 1 && node.Column <= len(line) && line[node.Column-1] == '!' {
-		// The tag ends at the next space; the longest that is shown is cut
-		// off first, so that a line of many tags costs no more for each.
-		rest := line[node.Column-1:]
-		tag, _, _ := strings.Cut(string(rest[:min(len(rest), longestValueShown+1)]), " ")
-		return tag, true
+// quotedTag returns a quoted YAML tag or a marker if it could contain
+// credentials. The boolean reports whether the node has an explicit tag,
+// including a bare "!" that the decoder omits.
+func (r *reader) quotedTag(node *yaml.Node) (shown string, hasTag bool) {
+	// An untagged block mapping can start at the tag of its first key.
+	// Read that key's full decoded tag before reporting this position.
+	if node.Kind == yaml.MappingNode && node.Style&yaml.TaggedStyle == 0 && len(node.Content) > 0 {
+		key := node.Content[0]
+		if key.Line == node.Line && key.Column == node.Column {
+			node = key
+		}
 	}
-	return node.Tag, node.Style&yaml.TaggedStyle != 0
+	tagged := node.Style&yaml.TaggedStyle != 0
+	// The full tag can be an address. Check it before cutting the spelling
+	// from the source line, which could cut off the "@".
+	if tagged && couldContainAddressCredentials(node.Tag) {
+		return omittedValue, true
+	}
+	if line := r.characters(node.Line); node.Column >= 1 && node.Column <= len(line) && line[node.Column-1] == '!' {
+		// A space or tab separates the tag from its value. Screen the
+		// whole token before quoted applies the display limit.
+		tag := line[node.Column-1:]
+		if end := slices.IndexFunc(tag, func(char rune) bool { return char == ' ' || char == '\t' }); end >= 0 {
+			tag = tag[:end]
+		}
+		return quoted(string(tag)), true
+	}
+	if tagged {
+		return quoted(node.Tag), true
+	}
+	return "", false
 }
 
 // characters returns the characters of a line of the file, counted from 1,
@@ -357,21 +375,54 @@ func (r *reader) text(node *yaml.Node, what string, rule textRule) (string, bool
 	if rule.lines {
 		return value, r.textLines(node, what, rule)
 	}
-	switch wrong := wrongCharacter(value); {
-	case strings.Contains(value, "\n") || node.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
+	if strings.Contains(value, "\n") || node.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
 		// With ">" or "|" in front, a value keeps its line breaks or has
 		// them joined; either way the file shows several lines for one.
 		r.problem(node, `%s must be one line; write the value on one line, without ">" or "|" in front`, what)
-	case wrong != "":
-		r.problem(node, "%s %s", what, wrong)
-	case rule.singleSpaces && (strings.Contains(value, "  ") || strings.HasPrefix(value, " ") || strings.HasSuffix(value, " ")):
-		r.problem(node, "%s must hold single spaces between its words and none at its start or end. Check %s", what, quoted(value))
-	case rule.limit > 0 && len([]rune(value)) > rule.limit:
-		r.problem(node, "%s is %d characters long; the limit is %d", what, len([]rune(value)), rule.limit)
-	default:
-		return value, true
+		return "", false
 	}
-	return "", false
+	if wrong := wrongCharacter(value); wrong != "" {
+		r.problem(node, "%s %s", what, wrong)
+		return "", false
+	}
+	if rule.singleSpaces {
+		if advice := spacingAdvice(value); advice != "" {
+			r.problem(node, "%s must hold single spaces between its words and none at its start or end. %s", what, advice)
+			return "", false
+		}
+	}
+	if rule.limit > 0 && len([]rune(value)) > rule.limit {
+		r.problem(node, "%s is %d characters long; the limit is %d", what, len([]rune(value)), rule.limit)
+		return "", false
+	}
+	return value, true
+}
+
+// spacingAdvice returns "" for correct spacing. Otherwise it shows the
+// value to check or names every repair when the value must be hidden.
+func spacingAdvice(value string) string {
+	leading := strings.HasPrefix(value, " ")
+	trailing := strings.HasSuffix(value, " ")
+	repeated := strings.Contains(strings.Trim(value, " "), "  ")
+	if !leading && !trailing && !repeated {
+		return ""
+	}
+	if shown, hidden := quotedValue(value); !hidden {
+		return "Check " + shown
+	}
+	var advice []string
+	switch {
+	case leading && trailing:
+		advice = append(advice, "Remove spaces from both ends of the value")
+	case leading:
+		advice = append(advice, "Remove spaces from the start of the value")
+	case trailing:
+		advice = append(advice, "Remove spaces from the end of the value")
+	}
+	if repeated {
+		advice = append(advice, "Replace consecutive spaces with a single space")
+	}
+	return strings.Join(advice, ". ")
 }
 
 // readAsText reports whether YAML itself reads the single value in node,

@@ -576,9 +576,15 @@ func quoteClosesOnLine(start []rune) bool {
 
 // downloadAddress reads the address of a download.
 func (r *reader) downloadAddress(node *yaml.Node) string {
-	return r.textWithForm(node, field("url"), func(value string) string {
+	const what = `field "url" of a download step`
+	return r.textWithForm(node, what, func(value string) string {
 		if _, wrong := downloadHost(value); wrong != "" {
-			r.problem(node, `field "url" must be the https address of a file, such as https://example.com/downloads/tool, but %s %s`, quoted(value), wrong)
+			shown, hidden := quotedAddress(value)
+			intro := what + " must be the https address of a file, such as https://example.com/downloads/tool, but"
+			if hidden {
+				intro = what + ":"
+			}
+			r.problem(node, "%s %s %s", intro, shown, wrong)
 			return ""
 		}
 		return value
@@ -591,23 +597,33 @@ func (r *reader) downloadAddress(node *yaml.Node) string {
 func downloadHost(address string) (string, string) {
 	rest, isHTTPS := strings.CutPrefix(address, "https://")
 	if !isHTTPS {
+		if strings.HasPrefix(address, " ") {
+			return "", `has leading spaces. Remove leading spaces and start the address with "https://"`
+		}
 		return "", `does not start with "https://"`
 	}
-	host, path, hasPath := strings.Cut(rest, "/")
+	host, suffix := rest, ""
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		host, suffix = rest[:end], rest[end:]
+	}
+	path, hasPath := strings.CutPrefix(suffix, "/")
 	file, _, _ := strings.Cut(path, "?")
 	switch {
 	case strings.HasPrefix(host, "["):
-		return "", "names an IP address in place of a host; a host is given by its name"
+		return "", "names an IP address in place of a host. Use the host name"
 	case strings.Contains(host, "@"):
-		return "", `holds a user name or a password before the host name; remove everything up to the "@"`
+		return "", `holds a user name or a password before the host name. Put the host name directly after "https://" without credentials`
 	case strings.Contains(host, ":"):
-		return "", `holds a port behind the host name; remove the ":" and the number`
+		if strings.ContainsRune(suffix, '@') {
+			return "", `has an invalid part before the path. Remove any user name, password or port and put the host name directly after "https://"`
+		}
+		return "", `holds a port behind the host name. Remove the ":" and the port number`
 	case host == "":
 		return "", `names no host behind "https://"`
 	case !hasPath || file == "":
-		return "", `has no path behind the host name: it must name a file, such as "/downloads/tool"`
+		return "", `has no file path directly after the host name. Put a path that names a file, such as "/downloads/tool", before any "?" or "#"`
 	case strings.Contains(path, "#"):
-		return "", `holds a part behind "#", which is never sent to the server; remove it`
+		return "", `holds a part behind "#", which is never sent to the server. Remove it`
 	}
 	name, wrong := hostName(host)
 	if wrong != "" {
@@ -624,13 +640,13 @@ func downloadHost(address string) (string, string) {
 	if badEscape.MatchString(path) {
 		return "", `holds a "%" that does not start an escape for a printable ASCII character. Use escapes from %20 to %7E`
 	}
-	const allowed = "behind the host name, an address in a definition holds letters from a to z, digits, " +
+	const allowed = "Behind the host name, an address in a definition holds letters from a to z, digits, " +
 		`the characters / . _ ~ - + , : @ = & ? and escapes from %20 to %7E`
 	char, _ := utf8.DecodeRuneInString(strings.TrimLeft(path, addressCharacters))
 	if char == ' ' {
-		return "", "holds a space, which an address writes as %20; " + allowed
+		return "", "holds a space, which an address writes as %20. " + allowed
 	}
-	return "", fmt.Sprintf("holds the character %s, which it cannot hold; %s", quoted(string(char)), allowed)
+	return "", fmt.Sprintf("holds the character %s, which it cannot hold. %s", quoted(string(char)), allowed)
 }
 
 // addressCharacters are the characters of the path and the query of an

@@ -106,36 +106,33 @@ func TestUnknownFieldInAStepIsRejected(t *testing.T) {
 // Each mistake gets the sentence that names it.
 func TestDownloadAddressThatIsNotAPlainHTTPSAddressIsRejected(t *testing.T) {
 	const (
-		noHTTPS    = `does not start with "https://"`
-		badEscape  = `holds a "%" that does not start an escape for a printable ASCII character. Use escapes from %20 to %7E`
-		allowed    = `; behind the host name, an address in a definition holds letters from a to z, digits, the characters / . _ ~ - + , : @ = & ? and escapes from %20 to %7E`
-		noPath     = `has no path behind the host name: it must name a file, such as "/downloads/tool"`
-		noFile     = `has no file name at the end of its path. Use a path such as "/downloads/tool"`
-		aFragment  = `holds a part behind "#", which is never sent to the server; remove it`
-		userOrPass = `holds a user name or a password before the host name; remove everything up to the "@"`
-		anAddress  = `names an IP address in place of a host; a host is given by its name`
+		noHTTPS   = `does not start with "https://"`
+		badEscape = `holds a "%" that does not start an escape for a printable ASCII character. Use escapes from %20 to %7E`
+		allowed   = `. Behind the host name, an address in a definition holds letters from a to z, digits, the characters / . _ ~ - + , : @ = & ? and escapes from %20 to %7E`
+		noPath    = `has no file path directly after the host name. Put a path that names a file, such as "/downloads/tool", before any "?" or "#"`
+		noFile    = `has no file name at the end of its path. Use a path such as "/downloads/tool"`
+		aFragment = `holds a part behind "#", which is never sent to the server. Remove it`
+		anAddress = `names an IP address in place of a host. Use the host name`
 	)
 	badChar := func(char string) string { return `holds the character "` + char + `", which it cannot hold` + allowed }
 	for url, wrong := range map[string]string{
-		"http://example.com/uv":              noHTTPS,
-		"ftp://example.com/uv":               noHTTPS,
-		"example.com/uv":                     noHTTPS,
-		"HTTPS://example.com/uv":             noHTTPS,
-		"https://user:secret@example.com/uv": userOrPass,
-		"https://token@example.com/uv":       userOrPass,
-		"https://example.com:8443/uv":        `holds a port behind the host name; remove the ":" and the number`,
-		"https://[::1]/uv":                   anAddress,
-		"https://[::1]:8443/uv":              anAddress,
-		"https://example.com":                noPath,
-		"https://example.com/":               noPath,
-		"https://example.com/?token=1":       noPath,
-		"https://example.com//?token=1":      noFile,
-		"https://example.com/./?token=1":     noFile,
-		"https://example.com/%2F?x=1":        noFile,
-		"https://example.com/tool/%2e%2E":    noFile,
-		"https:///uv":                        `names no host behind "https://"`,
-		"https://example.com/uv#sha256=abc":  aFragment,
-		"https://example.com/a b":            `holds a space, which an address writes as %20` + allowed,
+		"http://example.com/uv":             noHTTPS,
+		"ftp://example.com/uv":              noHTTPS,
+		"example.com/uv":                    noHTTPS,
+		"HTTPS://example.com/uv":            noHTTPS,
+		"https://example.com:8443/uv":       `holds a port behind the host name. Remove the ":" and the port number`,
+		"https://[::1]/uv":                  anAddress,
+		"https://[::1]:8443/uv":             anAddress,
+		"https://example.com":               noPath,
+		"https://example.com/":              noPath,
+		"https://example.com/?token=1":      noPath,
+		"https://example.com//?token=1":     noFile,
+		"https://example.com/./?token=1":    noFile,
+		"https://example.com/%2F?x=1":       noFile,
+		"https://example.com/tool/%2e%2E":   noFile,
+		"https:///uv":                       `names no host behind "https://"`,
+		"https://example.com/uv#sha256=abc": aFragment,
+		"https://example.com/a b":           `holds a space, which an address writes as %20` + allowed,
 		// Characters that mean something to a shell, and a letter from
 		// beyond a to z.
 		"https://example.com/;sh":         badChar(";"),
@@ -160,7 +157,7 @@ func TestDownloadAddressThatIsNotAPlainHTTPSAddressIsRejected(t *testing.T) {
       url: "`+url+`"
       sha256: `+checksum+`
       to: /usr/local/bin/uv
-`), `line 8: field "url" must be the https address of a file, such as https://example.com/downloads/tool, but "`+url+`" `+wrong)
+`), `line 8: field "url" of a download step must be the https address of a file, such as https://example.com/downloads/tool, but "`+url+`" `+wrong)
 		})
 	}
 }
@@ -170,7 +167,73 @@ func TestDownloadAddressThatLooksLikeABooleanGetsTheAddressRule(t *testing.T) {
       url: true
       sha256: `+checksum+`
       to: /usr/local/bin/uv
-`), `line 8: field "url" must be the https address of a file, such as https://example.com/downloads/tool, but "true" does not start with "https://"`)
+`), `line 8: field "url" of a download step must be the https address of a file, such as https://example.com/downloads/tool, but "true" does not start with "https://"`)
+}
+
+func TestDownloadProblemsKeepAddressCredentialsPrivate(t *testing.T) {
+	const user = "private-user"
+	const password = "private-password"
+	const address = "https://" + user + ":" + password + "@example.com/uv"
+	for _, tc := range []struct {
+		name, value, want string
+	}{
+		{"user and password", address, "holds a user name or a password"},
+		{"user only", "https://" + user + "@example.com/uv", "holds a user name or a password"},
+		{"slash in password", "https://" + user + ":private/word@example.com/uv", "has an invalid part before the path. Remove any user name, password or port"},
+		{"leading spaces", `"  ` + address + `"`, "Remove leading spaces and start the address with"},
+		{"query without a path", "https://example.com?token=" + user + ":" + password + "@other.example", `before any "?" or "#"`},
+		{"fragment without a path", "https://example.com#" + user + ":" + password + "@other.example/uv", `before any "?" or "#"`},
+		{"wrong scheme", "http://" + user + ":" + password + "@example.com/uv", `does not start with "https://"`},
+		{"missing scheme", user + ":" + password + "@example.com/uv", `does not start with "https://"`},
+		{"long password", "https://" + user + ":" + password + strings.Repeat("x", 100) + "@example.com/uv", "holds a user name or a password"},
+		{"mapping", `{address: "` + address + `"}`, "not a set of fields"},
+		{"sequence", `["` + address + `"]`, "not a list"},
+		{"literal block", "|\n        " + address, "must be one line"},
+		{"tag and tab", "!!str\t" + address, "remove the tag"},
+		{"verbatim tag", "!<" + address + "> value", "remove the tag"},
+		{"long verbatim tag", "!<https://" + user + ":" + password + strings.Repeat("x", 100) + "@example.com/uv> value", "remove the tag"},
+		{"unclosed sequence", `["` + address + `"`, "the file is not valid YAML"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := Parse([]byte(withSteps("  - download:\n      url: " + tc.value +
+				"\n      sha256: " + checksum + "\n      to: /usr/local/bin/uv\n")))
+			if parsed != nil || err == nil {
+				t.Fatal("Parse must reject the download")
+			}
+			message := err.Error()
+			for _, secret := range []string{user, password, "private/word"} {
+				if strings.Contains(message, secret) {
+					t.Error("Parse exposed an address credential")
+				}
+			}
+			if !strings.Contains(message, tc.want) {
+				t.Errorf("Parse did not report %q", tc.want)
+			}
+		})
+	}
+}
+
+func TestAddressInAnotherFieldDoesNotExposeCredentials(t *testing.T) {
+	const address = "https://private-user:private-password@example.com/uv"
+	for _, tc := range []struct{ name, fields, want string }{
+		{"host", "hosts:\n  build: [" + address + "]\n", `a host under "build"`},
+		{"host with credentials and no scheme", "hosts:\n  build: [private-user:private-password@example.com]\n", "without a scheme, user name, password, port or path"},
+		{"unknown download field", "steps:\n  - download:\n      \"" + address + "\": true\n", "unknown field"},
+		{"destination", "steps:\n  - download:\n      to: " + address + "\n", `field "to"`},
+		{"destination with no scheme", "steps:\n  - download:\n      to: private-user:private-password@example.com/uv\n", `field "to"`},
+		{"destination with a malformed scheme", "steps:\n  - download:\n      to: https:/private-user:private-password@example.com/uv\n", `field "to"`},
+		{"tag with no scheme", "steps:\n  - download:\n      url: !<private-user:private-password@example.com/uv> value\n", "remove the tag"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(minimal + tc.fields))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Parse must refuse the misplaced address and report %q", tc.want)
+			}
+			if strings.Contains(err.Error(), "private-user") || strings.Contains(err.Error(), "private-password") {
+				t.Error("Parse exposed an address credential")
+			}
+		})
+	}
 }
 
 func TestDownloadAddressWithAQueryAndEscapesIsRead(t *testing.T) {
@@ -193,6 +256,7 @@ func TestDownloadWithoutAValidAddressNamesNoHost(t *testing.T) {
 		"https://example.com/?token=1", "https://example.com//?token=1",
 		"https://example.com/./?token=1", "https://example.com/%2F?x=1",
 		"https://example.com/tool/%2e%2E",
+		"https://example.com?token=a@b/uv", "https://example.com#part@b/uv",
 	} {
 		if host, named := (DownloadStep{URL: url}).Host(); named || host != "" {
 			t.Errorf("the host of %q = %q, %v; want none", url, host, named)
@@ -215,7 +279,7 @@ func TestDownloadFromAHostWithoutAFullNameIsRejected(t *testing.T) {
       sha256: `+checksum+`
       to: /usr/local/bin/uv
 `),
-				`line 8: field "url" must be the https address of a file, such as https://example.com/downloads/tool, but "https://`+host+`/uv" names a host that `+wrong)
+				`line 8: field "url" of a download step must be the https address of a file, such as https://example.com/downloads/tool, but "https://`+host+`/uv" names a host that `+wrong)
 		})
 	}
 }

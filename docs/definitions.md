@@ -220,6 +220,7 @@ prompt-jail: "broken.yaml" is not a valid definition (3 problems reported):
 What to know about these messages:
 
 - When a file has more than 20 problems, the command lists the first 20 and counts the rest.
+- An error shows `[value omitted to protect credentials]` in place of a rejected download address or host entry that contains `@`. Other diagnostics use the same marker for text with a colon anywhere before an `@`, including field names and YAML tags. Use the reported location to find the rejected text in the definition. The preview shows an accepted download address in full, including its query.
 - A problem with the `schema` field is reported alone. Put it right first; the command then reports the other problems of the file.
 - If the file contains a character YAML cannot read, such as a literal NUL byte, the error gives its line number and Unicode code point when prompt-jail can locate it. For example, `line 5: YAML cannot read the character U+0000. Remove it`. Use your editor's option to show invisible characters or search for the reported code point.
 - Replace tabs used for indentation with spaces. Check the reported line and the lines that follow it. The parser can point to the start of a value that spans several lines. If the error also suggests checking the token after a tab, look for a value that needs quotes, such as one that starts with `@` or a backtick.

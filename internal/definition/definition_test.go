@@ -65,6 +65,48 @@ func TestDefinitionIsReadFromYAML(t *testing.T) {
 	}
 }
 
+func TestSpacingProblemGivesARepairWithoutShowingPossibleCredentials(t *testing.T) {
+	for _, tc := range []struct{ name, description, repair string }{
+		{"leading space", " Maintainer: team@example.com", "Remove spaces from the start of the value"},
+		{"trailing spaces", "Maintainer: team@example.com  ", "Remove spaces from the end of the value"},
+		{"spaces between words", "Maintainer:  team@example.com", "Replace consecutive spaces with a single space"},
+		{"leading and repeated spaces", " Maintainer:  team@example.com", "Remove spaces from the start of the value. Replace consecutive spaces with a single space"},
+		{"spaces at both ends", " Maintainer: team@example.com ", "Remove spaces from both ends of the value"},
+		{"all three spacing faults", " Maintainer:  team@example.com ", "Remove spaces from both ends of the value. Replace consecutive spaces with a single space"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := strings.Replace(minimal, "description: Python with pip and virtual environments", `description: "`+tc.description+`"`, 1)
+			wantProblems(t, source, `line 5: field "description" must hold single spaces between its words and none at its start or end. `+tc.repair)
+		})
+	}
+}
+
+func TestLongTagOnFirstMappingKeyDoesNotExposeCredentials(t *testing.T) {
+	const user = "private-user"
+	const password = "private-password"
+	tag := "!<https://" + user + ":" + password + strings.Repeat("x", 100) + "@example.com/uv> "
+	for _, tc := range []struct{ name, source string }{
+		{"top level", tag + minimal},
+		{"download field", withSteps("  - download:\n      " + tag + "url: https://example.com/uv\n")},
+		{"step type", withSteps("  - " + tag + "download:\n      url: https://example.com/uv\n")},
+		{"escaped separator", strings.Replace(tag, "@", "%40", 1) + minimal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.source))
+			if err == nil {
+				t.Fatal("Parse must reject the tagged key")
+			}
+			message := err.Error()
+			if strings.Contains(message, user) || strings.Contains(message, password) {
+				t.Error("Parse exposed an address credential")
+			}
+			if !strings.Contains(message, "the YAML tag [value omitted to protect credentials]") {
+				t.Error("Parse did not identify the tag and explain its omission")
+			}
+		})
+	}
+}
+
 func TestEveryKindOfComponentHasADefinition(t *testing.T) {
 	for _, kind := range []Kind{KindModule, KindAgent, KindTool} {
 		got := mustParse(t, strings.Replace(minimal, "kind: module", "kind: "+string(kind), 1))

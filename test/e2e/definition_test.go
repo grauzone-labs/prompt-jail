@@ -353,6 +353,53 @@ steps:
 	}
 }
 
+func TestPreviewKeepsRejectedDownloadCredentialsOffBothStreams(t *testing.T) {
+	const urlField = "      url: "
+	for _, tc := range []struct{ name, source, subject, want string }{
+		{"userinfo", urlField + "https://private-user:private-password@example.com/uv", `field "url" of a download step: [value omitted to protect credentials]`, "Put the host name directly after"},
+		{"slash in password", urlField + "https://private-user:private/word@example.com/uv", `field "url"`, "Remove any user name, password or port"},
+		{"query without a path", urlField + "https://example.com?token=private-user:private-password@other.example", `field "url" of a download step: [value omitted to protect credentials]`, `before any "?" or "#"`},
+		{"mapping", urlField + "{address: https://private-user:private-password@example.com/uv}", `field "url"`, "not a set of fields"},
+		{"sequence", urlField + "[https://private-user:private-password@example.com/uv]", `field "url"`, "not a list"},
+		{"tag and tab", urlField + "!!str\thttps://private-user:private-password@example.com/uv", `field "url"`, "remove the tag"},
+		{"long tag on key", "      !<https://private-user:private-password" + strings.Repeat("x", 100) +
+			"@example.com/uv> url: https://example.com/uv", "the YAML tag", "[value omitted to protect credentials]"},
+	} {
+		for _, format := range []string{"text", "json"} {
+			t.Run(tc.name+"/"+format, func(t *testing.T) {
+				file := writeDefinition(t, "invalid-address.yaml", typedOnly+"  - download:\n"+tc.source+
+					"\n      sha256: "+emptyFileChecksum+"\n      to: /usr/local/bin/uv\n")
+				got := promptJail(t, "definition", "preview", file, "--output", format)
+				for _, secret := range []string{"private-user", "private-password", "private/word"} {
+					if strings.Contains(got.stdout, secret) || strings.Contains(got.stderr, secret) {
+						t.Error("preview exposed an address credential")
+					}
+				}
+				if got.exitCode != 1 || got.stdout != "" || !strings.Contains(got.stderr, "line 11: "+tc.subject) {
+					t.Error("preview must exit 1, leave stdout empty and report the problem on the right line")
+				}
+				if !strings.Contains(got.stderr, tc.want) {
+					t.Errorf("preview did not report %q", tc.want)
+				}
+			})
+		}
+	}
+}
+
+func TestPreviewKeepsThePathAndQueryOfAnAcceptedAddress(t *testing.T) {
+	const address = "https://example.com/a@b?token=example@sample"
+	file := writeDefinition(t, "query.yaml", typedOnly+"  - download:\n      url: "+address+
+		"\n      sha256: "+emptyFileChecksum+"\n      to: /usr/local/bin/uv\n")
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			got := promptJail(t, "definition", "preview", file, "--output", format)
+			if got.exitCode != 0 || got.stderr != "" || !strings.Contains(got.stdout, address) {
+				t.Errorf("preview did not show the full accepted address: %v", got)
+			}
+		})
+	}
+}
+
 func TestPreviewCountsOnlyTheProblemsReportedForANewerSchema(t *testing.T) {
 	file := writeDefinition(t, "newer.yaml", "schema: 7\nunknown: true\n")
 

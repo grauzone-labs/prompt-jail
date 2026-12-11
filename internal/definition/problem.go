@@ -11,9 +11,8 @@ type Problem struct {
 	// Line is the reported file line, counted from 1, or 0 when no
 	// line can be identified.
 	Line int
-	// Message says what is wrong and, where there is one way to put it
-	// right, how. Text taken from the file stands in it the way quoted
-	// returns it.
+	// Message says what is wrong and how to put it right when possible.
+	// It may quote text from the file or omit text that could hold credentials.
 	Message string
 }
 
@@ -21,15 +20,46 @@ type Problem struct {
 // message shows.
 const longestValueShown = 80
 
-// quoted returns text from the file the way a message shows it: in quotes,
-// with every character escaped that a terminal could obey, and cut after
-// its first longestValueShown characters, so that a long value does not
-// bury the message.
-func quoted(text string) string {
-	if characters := []rune(text); len(characters) > longestValueShown {
-		return fmt.Sprintf("%s and %d more characters", strconv.Quote(string(characters[:longestValueShown])), len(characters)-longestValueShown)
+// omittedValue stands in place of text that might contain credentials.
+const omittedValue = "[value omitted to protect credentials]"
+
+// couldContainAddressCredentials recognises text with a colon anywhere
+// before an "@", even without a scheme. An "@" alone is also used in
+// package names and paths.
+func couldContainAddressCredentials(text string) bool {
+	_, afterColon, _ := strings.Cut(text, ":")
+	return strings.ContainsRune(afterColon, '@')
+}
+
+// quotedAddress hides a rejected address containing an "@", even without a
+// scheme or after an apparent path separator. A malformed address can put a
+// separator inside its credentials, so splitting it might expose them.
+// The boolean reports whether the address was omitted.
+func quotedAddress(address string) (shown string, hidden bool) {
+	if strings.ContainsRune(address, '@') {
+		return omittedValue, true
 	}
-	return strconv.Quote(text)
+	return quoted(address), false
+}
+
+// quoted formats a value for a diagnostic. It hides possible address
+// credentials before applying the display limit. Other text is quoted
+// and escaped, and long values are cut after longestValueShown
+// characters so they do not bury the message.
+func quoted(text string) string {
+	shown, _ := quotedValue(text)
+	return shown
+}
+
+// quotedValue also reports whether the value was hidden.
+func quotedValue(text string) (shown string, hidden bool) {
+	if couldContainAddressCredentials(text) {
+		return omittedValue, true
+	}
+	if characters := []rune(text); len(characters) > longestValueShown {
+		return fmt.Sprintf("%s and %d more characters", strconv.Quote(string(characters[:longestValueShown])), len(characters)-longestValueShown), false
+	}
+	return strconv.Quote(text), false
 }
 
 // String returns the problem as "line N: message" when a line is available.
