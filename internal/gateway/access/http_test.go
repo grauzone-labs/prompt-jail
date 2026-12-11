@@ -1,0 +1,269 @@
+package access
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const testToken = "unused-test-token-at-least-32-characters"
+
+const requestHostName = "editor.sandbox.localhost"
+
+func testConfig() Config {
+	return Config{
+		Listen:         netip.MustParseAddrPort("127.0.0.2:0"),
+		AgentContainer: netip.MustParseAddr("127.0.0.1"),
+		Token:          testToken,
+	}
+}
+
+func listenAccess(t *testing.T, config Config) *Server {
+	t.Helper()
+	server, err := Start(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestAccessTokenLengthBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		length int
+		accept bool
+	}{{31, false}, {32, true}, {256, true}, {257, false}} {
+		t.Run(fmt.Sprint(tc.length), func(t *testing.T) {
+			config := testConfig()
+			config.Token = strings.Repeat("a", tc.length)
+			server, err := Start(config)
+			if server != nil {
+				t.Cleanup(server.Close)
+			}
+			if (err == nil) != tc.accept {
+				t.Fatalf("Start accepted a token of %d characters = %v, want %v", tc.length, err == nil, tc.accept)
+			}
+		})
+	}
+}
+
+func TestAccessRefusesMalformedRequests(t *testing.T) {
+	server := listenAccess(t, testConfig())
+	for _, tc := range []struct {
+		name    string
+		request string
+		want    int
+	}{
+		{"absolute-form target", "GET http://elsewhere.localhost/ HTTP/1.1\r\nHost: elsewhere.localhost", 400},
+		{"IPv4 host", "GET / HTTP/1.1\r\nHost: 127.0.0.3:8000", 400},
+		{"IPv6 host", "GET / HTTP/1.1\r\nHost: [::1]:8000", 400},
+		{"other CONNECT authority", "CONNECT elsewhere.localhost:22 HTTP/1.1\r\nHost: elsewhere.localhost:22", 400},
+		{"CONNECT with body", "CONNECT prompt-jail-ssh:22 HTTP/1.1\r\nHost: prompt-jail-ssh:22\r\nContent-Length: 1", 400},
+		{"chunked CONNECT", "CONNECT prompt-jail-ssh:22 HTTP/1.1\r\nHost: prompt-jail-ssh:22\r\nTransfer-Encoding: chunked", 400},
+		{"same-site other origin", "GET / HTTP/1.1\r\nHost: editor.sandbox.localhost\r\nSec-Fetch-Site: same-site", 403},
+		{"different origin", "GET / HTTP/1.1\r\nHost: editor.sandbox.localhost\r\nOrigin: http://different.sandbox.localhost", 403},
+		{"different origin port", "GET / HTTP/1.1\r\nHost: editor.sandbox.localhost:7000\r\nOrigin: http://editor.sandbox.localhost:7100", 403},
+		{"opaque origin", "GET / HTTP/1.1\r\nHost: editor.sandbox.localhost\r\nOrigin: null", 403},
+		{"no token", "GET / HTTP/1.1\r\nHost: editor.sandbox.localhost", 401},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn := accessConn(t, server, 5*time.Second)
+			if _, err := io.WriteString(conn, tc.request+"\r\n\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != tc.want {
+				t.Errorf("status = %d, want %d", response.StatusCode, tc.want)
+			}
+			if tc.want == 401 && !response.Close {
+				t.Error("the gateway kept an unauthenticated connection open")
+			}
+		})
+	}
+}
+
+func TestAccessLimitsRequestAndResponseHeaders(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/large-response" {
+			w.Header().Set("X-Rule-Test", strings.Repeat("b", 72<<10))
+		} else {
+			w.Header().Set("X-Rule-Test", strings.Repeat("b", 60<<10))
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(upstream.Close)
+	server := proxyAccessTo(t, upstream)
+	for _, tc := range []struct {
+		name, path string
+		requestPad int
+		want       int
+	}{
+		{"within request and response limits", "/", 60 << 10, 204},
+		{"over request limit", "/", 72 << 10, 431},
+		{"over response limit", "/large-response", 0, 502},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := newToolRequest(t, server, tc.path)
+			if tc.requestPad > 0 {
+				req.Header.Set("X-Rule-Test", strings.Repeat("a", tc.requestPad))
+			}
+			client := &http.Client{Timeout: 5 * time.Second}
+			defer client.CloseIdleConnections()
+			response, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != tc.want {
+				t.Errorf("status = %d, want %d", response.StatusCode, tc.want)
+			}
+		})
+	}
+}
+
+func TestAccessClosesAnIncompleteRequestHeader(t *testing.T) {
+	t.Parallel()
+	server := listenAccess(t, testConfig())
+	conn := accessConn(t, server, 18*time.Second)
+	start := time.Now()
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: "); err != nil {
+		t.Fatal(err)
+	}
+	_, err := io.ReadAll(conn)
+	if err != nil {
+		t.Fatalf("gateway did not close the incomplete request: %v", err)
+	}
+	assertTenSecondTimeout(t, start)
+}
+
+func TestAccessTimesOutBeforeReceivingUpstreamHeaders(t *testing.T) {
+	t.Parallel()
+	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(upstream.Close)
+	server := proxyAccessTo(t, upstream)
+	client := &http.Client{Timeout: 18 * time.Second}
+	defer client.CloseIdleConnections()
+	start := time.Now()
+	response, err := client.Do(newToolRequest(t, server, "/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusBadGateway {
+		t.Errorf("status = %d, want 502", response.StatusCode)
+	}
+	assertTenSecondTimeout(t, start)
+}
+
+func assertTenSecondTimeout(t *testing.T, start time.Time) {
+	t.Helper()
+	if duration := time.Since(start); duration < 9*time.Second || duration > 16*time.Second {
+		t.Errorf("gateway timed out after %v, want about 10 seconds", duration)
+	}
+}
+
+func proxyAccessTo(t *testing.T, upstream *httptest.Server) *Server {
+	t.Helper()
+	config := testConfig()
+	config.Routes = map[string]uint16{requestHostName: upstream.Listener.Addr().(*net.TCPAddr).AddrPort().Port()}
+	return listenAccess(t, config)
+}
+
+func accessConn(t *testing.T, server *Server, timeout time.Duration) net.Conn {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", server.Address().String(), timeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func newToolRequest(t *testing.T, server *Server, path string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+server.Address().String()+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = requestHostName
+	req.SetBasicAuth("prompt-jail", testToken)
+	return req
+}
+
+func TestAccessBoundsDialTime(t *testing.T) {
+	server, err := newServer(testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	observedDial := errors.New("stop before connecting")
+	server.agentDialer.ControlContext = func(ctx context.Context, _, _ string, _ syscall.RawConn) error {
+		deadline, ok := ctx.Deadline()
+		if !ok || deadline.Before(start.Add(10*time.Second)) || deadline.After(time.Now().Add(10*time.Second)) {
+			t.Errorf("dial deadline = %v, want a deadline 10 seconds after dialing started", deadline)
+		}
+		return observedDial
+	}
+	_, err = server.dialHTTP(t.Context(), "tcp", "127.0.0.1:8080")
+	if !errors.Is(err, observedDial) {
+		t.Fatalf("dial error = %v, want the error from the socket control hook", err)
+	}
+}
+
+func TestAccessBoundsIdleConnections(t *testing.T) {
+	server, err := newServer(testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// These are the budgets handed to net/http. Verify them without keeping
+	// the suite waiting for the one-minute idle deadlines to expire.
+	if server.http.IdleTimeout != time.Minute {
+		t.Errorf("downstream idle timeout = %v, want 1 minute", server.http.IdleTimeout)
+	}
+	if server.transport.IdleConnTimeout != time.Minute || server.transport.MaxIdleConns != 32 {
+		t.Errorf("upstream idle timeout and pool size = %v and %d, want 1 minute and 32", server.transport.IdleConnTimeout, server.transport.MaxIdleConns)
+	}
+}
+
+func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(upstream.Close)
+	server := proxyAccessTo(t, upstream)
+	rejected := testConfig()
+	rejected.Token = "replacement-token-that-would-close-old-access"
+	rejected.Routes = map[string]uint16{"127.0.0.1": 8080}
+	if err := server.Update(rejected); err == nil {
+		t.Fatal("gateway accepted an IP address route")
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	response, err := client.Do(newToolRequest(t, server, "/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Errorf("last good route returned %d after invalid update, want 204", response.StatusCode)
+	}
+}

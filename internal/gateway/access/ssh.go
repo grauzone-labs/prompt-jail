@@ -3,6 +3,7 @@ package access
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -16,7 +17,7 @@ const userFacingSSHAuthority = "prompt-jail-ssh:22"
 
 func (s *Server) serveUserFacingSSH(w http.ResponseWriter, r *http.Request) {
 	target := netip.AddrPortFrom(s.agentContainer, s.userFacingSSHPort)
-	upstream, err := dialAgentContainer(r.Context(), target)
+	upstream, err := s.dialAgentContainer(r.Context(), target)
 	if err != nil {
 		http.Error(w, "The gateway could not reach user-facing SSH in the agent container.", http.StatusBadGateway)
 		return
@@ -54,3 +55,10 @@ type bufferedConn struct {
 }
 
 func (c bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
+func (c bufferedConn) CloseWrite() error {
+	if conn, ok := c.Conn.(relay.HalfCloser); ok {
+		return conn.CloseWrite()
+	}
+	return errors.ErrUnsupported
+}

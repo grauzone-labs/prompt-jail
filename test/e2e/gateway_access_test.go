@@ -88,11 +88,41 @@ func TestGatewayAccessRequiresTokenOnEveryRequest(t *testing.T) {
 }
 
 func TestGatewayEgressRunsWithoutTheAccessFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("access config reload uses SIGHUP")
+	}
 	path := filepath.Join(t.TempDir(), "access.json")
 	g := startGatewayWithOptions(t, []string{"allowed.example"}, 3, "--access-config", path)
 	addresses, err := g.resolver().LookupNetIP(t.Context(), "ip4", "allowed.example.")
 	if err != nil || len(addresses) != 1 || addresses[0] != netip.MustParseAddr("127.0.0.1") {
 		t.Fatalf("DNS answer with a missing access file = %v, %v", addresses, err)
+	}
+	upstream := serveAgentContainerHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "editor")
+	}))
+	reloadGatewayAccess(t, g, path, gatewayAccessFile{
+		Listen: "127.0.0.2:0", AgentContainer: upstream.Addr().String(), Token: testAccessToken,
+		Routes: map[string]uint16{"editor.sandbox.localhost": upstream.Port()},
+	})
+	announced := make(chan string, 1)
+	go func() {
+		line, _ := g.rest.ReadString('\n')
+		announced <- line
+	}()
+	select {
+	case line := <-announced:
+		var address string
+		if _, err := fmt.Sscanf(line, "Listening for access on %s", &address); err != nil {
+			t.Fatalf("access listener announcement = %q: %v", line, err)
+		}
+		g.endpoints["access"] = address
+	case <-time.After(patience):
+		t.Fatal("the gateway did not open inbound access after reload")
+	}
+	client := &http.Client{Timeout: patience}
+	defer client.CloseIdleConnections()
+	if status, body := requestGatewayAccess(t, client, g, "editor.sandbox.localhost", testAccessToken); status != http.StatusOK || body != "editor" {
+		t.Errorf("new access route = (%d, %q), want (200, editor)", status, body)
 	}
 }
 

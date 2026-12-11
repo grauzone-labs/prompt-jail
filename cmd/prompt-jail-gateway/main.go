@@ -104,6 +104,7 @@ In that case, each write to stderr, including diagnostics, has a one-second
 deadline. If an event write fails or times out, the gateway exits with code 1.
 On Unix, a closed pipe can instead terminate the gateway with SIGPIPE.
 Stop it with Ctrl+C or SIGTERM.
+A gateway started without --access-config also stops on SIGHUP.
 
 Exit codes:
   0  the gateway was stopped
@@ -308,6 +309,12 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	panicStatus = stoppedMessage
 	var inbound *access.Server
 	var inboundDone <-chan struct{}
+	announceInbound := func() {
+		inboundDone = inbound.Done()
+		if err := writeOutput("Listening for access on %v\n", inbound.Address()); err != nil {
+			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce inbound access: %s\n", terminal.Line(err.Error()))
+		}
+	}
 	if o.accessConfig != "" {
 		inbound, err = loadAccess(o.accessConfig, o.listen, nil)
 		if err != nil {
@@ -341,10 +348,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		}
 	}
 	if inbound != nil {
-		inboundDone = inbound.Done()
-		if err := writeOutput("Listening for access on %v\n", inbound.Address()); err != nil {
-			return fail("%v", err)
-		}
+		announceInbound()
 	}
 	for {
 		select {
@@ -355,13 +359,10 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			if err != nil {
 				fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s\n", terminal.Line(err.Error()))
 			} else if inboundDone == nil {
-				inboundDone = inbound.Done()
-				if err := writeOutput("Listening for access on %v\n", inbound.Address()); err != nil {
-					return fail("%v", err)
-				}
+				announceInbound()
 			}
 		case <-inboundDone:
-			fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s\n", terminal.Line(inbound.Err().Error()))
+			fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s\n", terminal.Line(fmt.Sprint(inbound.Err())))
 			inbound.Close()
 			inbound, inboundDone = nil, nil
 		case <-g.Failed():
