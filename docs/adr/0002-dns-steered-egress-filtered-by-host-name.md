@@ -25,6 +25,8 @@ Traffic from the agent container has to reach the gateway, and the gateway has t
 ## Gateway implementation clarification for issue #10
 
 - `none` blocks outbound access through declared hosts, user-added entries, TCP forwards and workstation services.
+- The gateway answers client DNS queries locally in every mode. In `full`, a valid external host name can be sent to the gateway's upstream resolver when the agent opens a connection. With `allowlist`, outbound lookups require an explicit name grant. With `none`, there are no outbound lookups.
 - In `full`, DNS for an unlisted name could point to a workstation or another sandbox. The gateway limits unlisted names to public addresses and requires an allow-list entry or TCP forward for private destinations and known IPv6 transition ranges. This destination filter and the network isolation the backend supplies together protect the workstation and other sandboxes.
+- An explicit TCP forward names its destination with a DNS host name and a port. A workstation service is configured with a numeric address and a port.
 - A workstation service may use a fixed IPv4 link-local address supplied by the backend. Name-based forwarding continues to refuse link-local addresses.
 - A workstation service uses its service port on the gateway, distinct from DNS, TLS and HTTP. When the gateway uses standard ports, it reserves 53 for DNS, 443 for TLS and 80 for HTTP.

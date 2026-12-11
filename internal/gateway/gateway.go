@@ -123,9 +123,10 @@ const (
 	ServiceHTTP        Service = "HTTP"
 	ServiceTCPForward  Service = "TCP forward"
 	ServiceWorkstation Service = "workstation service"
-
-	dedicatedTCPGroup Service = "dedicated TCP group"
 )
+
+// dedicatedTCPGroup is the shared admission key for dedicated listeners.
+const dedicatedTCPGroup Service = "dedicated TCP group"
 
 // An Endpoint is an address on which the gateway offers a service.
 type Endpoint struct {

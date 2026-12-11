@@ -78,7 +78,18 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 			if got := untilClosed(t, conn, promptly); len(got) != 0 {
 				t.Errorf("TCP forward to the workstation received %q, want a closed connection", got)
 			}
-			world.expectReached(t, "connect "+destination.String(), "lookup other.example.", "lookup other.example.")
+			want := []string{"connect " + destination.String(), "lookup other.example.", "lookup other.example."}
+			if tc.mode == ModeFull {
+				world.resolvesTo("unlisted.example", address.String())
+				status, body := request(t, g, "GET / HTTP/1.1\r\nHost: unlisted.example\r\n\r\n")
+				if status != http.StatusBadGateway ||
+					!strings.Contains(body, "no permitted destination was found") ||
+					strings.Contains(body, "workstation") {
+					t.Errorf("HTTP to an unlisted workstation name = %d %q, want a general 502 refusal", status, body)
+				}
+				want = append(want, "lookup unlisted.example.")
+			}
+			world.expectReached(t, want...)
 		})
 	}
 }

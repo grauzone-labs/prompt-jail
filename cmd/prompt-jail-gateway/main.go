@@ -64,18 +64,19 @@ Network modes:
              (default).
   none       Block outbound access, including TCP forwards and workstation
              services.
-  full       Allow HTTP and TLS to public destinations by host name and
-             audit outbound attempts. To reach a private destination, add
-             its name to the --allow-list file or use --forward. TLS still
-             refuses ECH and GREASE ECH. Chrome and Chromium need
+  full       Allow HTTP and TLS to public destinations by host name, plus
+             configured TCP forwards and workstation services. Audit each
+             permitted outbound attempt. To reach a private destination,
+             add its name to the --allow-list file or use --forward. TLS
+             still refuses ECH and GREASE ECH. Chrome and Chromium need
              ECH disabled in their policy.
 
 Use --forward once per gateway-port=host:port entry. Connect from the agent
 container to host:gateway-port. Use --workstation-service once per
 name=address:port grant. Connect to name.workstation.internal on that same
-port. The port must differ from the gateway's DNS, TLS and HTTP ports
-(53, 443 and 80 by default). Both dedicated listeners pass bytes to a fixed
-target without reading a client's TLS handshake.
+port. Both kinds of dedicated port must differ from the gateway's DNS,
+TLS and HTTP ports (53, 443 and 80 by default) and from each other. Dedicated
+listeners pass bytes to a fixed target without reading a TLS handshake.
 
 At startup the gateway prints the active mode or allow-list size and where
 it listens. With --audit-events, it appends outbound audit events with host
@@ -129,7 +130,7 @@ Options:
 container on the network it shares with the agent container (10.89.0.2 in
 the container example). Give the option once for every such address.
 The gateway listens on the given addresses and returns them in DNS answers
-for allowed names.
+for permitted names.
 
 The standard ports are 53 for DNS, 443 for TLS and 80 for plain HTTP. With a
 port of 0 the system chooses a free one, for each address.

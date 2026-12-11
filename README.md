@@ -183,6 +183,7 @@ When the gateway cannot reach an allowed host, it gives a reason in the HTTP res
 - **Whole host names.** `example.com` allows that host alone, not `www.example.com`. There are no wildcards.
 - **Names, not addresses.** An address such as `192.0.2.1` cannot be on the list.
 - **Host names alone.** The file enables TLS on port 443 and plain HTTP on port 80 of each listed host. Configure other TCP protocols with `--forward`.
+- **Workstation service names.** The gateway reserves `workstation.internal` and its subdomains. A line with one of these names prevents startup.
 - **One name per line.** Upper and lower case make no difference. Empty lines and lines that start with `#` are skipped, so a comment goes on a line of its own.
 
 The gateway reads the allow-list once, when it starts. If a line holds no host name, the gateway does not start, and names the line and what is wrong with it.
@@ -197,7 +198,7 @@ Set `--network-mode` at startup.
 | `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
 | `full` | HTTP and TLS by host name, plus configured TCP forwards and workstation services. Outbound attempts are audited. To reach a private destination or a well-known IPv6 transition address, add its name to the file passed to `--allow-list` or configure a TCP forward. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
 
-In `full`, even an unlisted name can resolve to the gateway. The gateway looks up the destination when the agent connects and refuses the connection if the name has no address.
+In `full`, DNS answers every valid external host name with the gateway's address. Names under `workstation.internal` resolve only for configured workstation services. When an agent connects by external name, the gateway looks up the destination and checks that an address is permitted before dialing. Unlisted names require a public address.
 
 For example, stop any earlier gateway using these ports, then start this one in `full` mode and send an HTTPS request from a second terminal. The gateway prints an event such as `{"event":"egress","host":"example.com","at":"2026-12-11T12:00:00.123Z"}` on stderr.
 
@@ -207,11 +208,11 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
 curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.com/
 ```
 
-In `full` mode, the gateway writes an outbound audit event with the host name and UTC timestamp to stderr when it accepts a name, before resolving or dialing it. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway reports the error, closes its listeners and exits with code 1. Move a full file aside before restarting. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
+In `full` mode without `--audit-events`, the gateway writes outbound audit events to stderr. Each event records the host name and UTC timestamp before the gateway resolves or dials a permitted name. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway reports the error, closes its listeners and exits with code 1. Move a full file aside before restarting. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
 #### TCP forward
 
-`--forward 15432=db.example:5432` makes `db.example` resolve to the gateway. The agent connects to `db.example:15432` and reaches port 5432 on the destination. Use a DNS host name as the destination. In `allowlist` mode, add the bare name to the allow-list separately to enable HTTP or TLS through the standard listeners.
+`--forward 15432=db.example:5432` makes `db.example` resolve to the gateway. The agent connects to `db.example:15432` and reaches port 5432 on the destination. Use a DNS host name as the destination. Choose a gateway port distinct from DNS, TLS, HTTP and every other dedicated port. In `allowlist` mode, add the bare name to the allow-list separately to enable HTTP or TLS through the standard listeners.
 
 To try a TCP forward by hand, stop any earlier gateway listening on these ports, then start this one from the first terminal. From a second terminal, check the DNS answer and send an HTTP request through the dedicated port.
 

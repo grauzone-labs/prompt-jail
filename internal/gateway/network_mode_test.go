@@ -128,11 +128,13 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 	g := startConfiguredGateway(t, world, Config{Mode: ModeFull, EgressAudit: io.Discard,
 		AllowList: allowList(t, "granted.example"),
 	})
+	var privateRefusal string
 	for _, tc := range []struct {
 		host string
 		want int
 	}{
 		{"unlisted.example", http.StatusBadGateway},
+		{"missing.example", http.StatusBadGateway},
 		{"granted.example", http.StatusOK},
 	} {
 		status, body := request(t, g, "GET / HTTP/1.1\r\nHost: "+tc.host+"\r\n\r\n")
@@ -142,8 +144,16 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 		if tc.want == http.StatusBadGateway && !strings.Contains(body, "add an allow-list entry or use a TCP forward") {
 			t.Errorf("HTTP refusal for %s = %q, want the private address grant option", tc.host, body)
 		}
+		switch tc.host {
+		case "unlisted.example":
+			privateRefusal = body
+		case "missing.example":
+			if want := strings.ReplaceAll(privateRefusal, "unlisted.example", tc.host); body != want {
+				t.Errorf("refusal for the missing name = %q, want the same reason as for a private destination", body)
+			}
+		}
 	}
-	world.expectReached(t, "lookup unlisted.example.", "lookup granted.example.", "connect 10.0.2.2:80")
+	world.expectReached(t, "lookup unlisted.example.", "lookup missing.example.", "lookup granted.example.", "connect 10.0.2.2:80")
 }
 
 func TestNetworkModeNoneLeavesDedicatedPortsClosed(t *testing.T) {
@@ -216,7 +226,7 @@ func TestAuditFailureStopsGatewayBeforeForwarding(t *testing.T) {
 			t.Errorf("gateway failure = %v, want the audit write error", g.Err())
 		}
 	case <-time.After(patience):
-		t.Fatal("the gateway did not stop after the audit log failed")
+		t.Fatal("the gateway did not stop after writing the outbound audit event failed")
 	}
 	world.expectUntouched(t)
 }

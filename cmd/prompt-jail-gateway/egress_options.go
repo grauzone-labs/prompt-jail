@@ -40,18 +40,21 @@ type auditEventFile struct {
 
 func openAuditEvents(path string) (*auditEventFile, error) {
 	// A write-only open of a named pipe can wait indefinitely for a reader.
-	info, err := os.Lstat(path)
+	original, err := os.Lstat(path)
+	flags := os.O_APPEND | os.O_WRONLY | auditEventOpenFlags
 	switch {
-	case err == nil && !info.Mode().IsRegular():
+	case err == nil && !original.Mode().IsRegular():
 		return nil, fmt.Errorf("use a regular file for outbound audit events instead of %q", path)
-	case err != nil && !errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, os.ErrNotExist):
+		flags |= os.O_CREATE | os.O_EXCL
+	case err != nil:
 		return nil, fmt.Errorf("cannot check the outbound audit event file %q: %w", path, withoutPath(err))
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY|auditEventOpenFlags, 0o600)
+	file, err := os.OpenFile(path, flags, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("cannot open the outbound audit event file %q: %w", path, withoutPath(err))
 	}
-	info, err = file.Stat()
+	info, err := file.Stat()
 	if err != nil {
 		file.Close()
 		return nil, fmt.Errorf("cannot check the outbound audit event file %q: %w", path, withoutPath(err))
@@ -59,6 +62,10 @@ func openAuditEvents(path string) (*auditEventFile, error) {
 	if !info.Mode().IsRegular() {
 		file.Close()
 		return nil, fmt.Errorf("use a regular file for outbound audit events instead of %q", path)
+	}
+	if original != nil && !os.SameFile(original, info) {
+		file.Close()
+		return nil, fmt.Errorf("the outbound audit event file %q changed while the gateway was opening it", path)
 	}
 	return &auditEventFile{File: file}, nil
 }

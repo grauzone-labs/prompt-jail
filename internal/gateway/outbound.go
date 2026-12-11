@@ -30,9 +30,8 @@ func systemConnect(ctx context.Context, to netip.AddrPort) (net.Conn, error) {
 // unreached is why the gateway opened no connection to an allowed host, in
 // words for the client. It completes "the gateway could not reach it: ...".
 //
-// The cause in the system's words, such as the error of a lookup, is not
-// kept: it can name addresses, which the agent container has no business to
-// learn, and the gateway keeps no record of its own yet.
+// System errors can reveal addresses. The gateway reports these broad
+// reasons to the agent container instead of the original errors.
 type unreached string
 
 func (u unreached) Error() string { return string(u) }
@@ -40,7 +39,7 @@ func (u unreached) Error() string { return string(u) }
 const (
 	noAddress                  unreached = "no address was found for its name"
 	noAddressOutside           unreached = "its name leads to no address outside the sandbox"
-	noPublicAddress            unreached = "its name has no public destination in network mode full: add an allow-list entry or use a TCP forward"
+	noPermittedDestination     unreached = "no permitted destination was found for its name: for a private destination, add an allow-list entry or use a TCP forward"
 	workstationAddressReserved unreached = "its name resolves to a reserved workstation address: use the workstation service's internal name and configured port"
 	noConnection               unreached = "every connection attempt failed"
 	connectionTimeUp           unreached = "the time for connecting ran out"
@@ -62,10 +61,12 @@ func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, 
 		return nil, connectionTimeUp
 	}
 	if err != nil || len(found) == 0 {
+		if access == hostPublicOnly {
+			return nil, noPermittedDestination
+		}
 		return nil, noAddress
 	}
 	var outside []netip.Addr
-	refusedNonPublic := false
 	refusedWorkstation := false
 	for _, address := range found {
 		if g.isWorkstationAddress(address) {
@@ -77,17 +78,16 @@ func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, 
 			continue
 		}
 		if access == hostPublicOnly && !publicAddress(to) {
-			refusedNonPublic = true
 			continue
 		}
 		outside = append(outside, to)
 	}
 	if len(outside) == 0 {
 		switch {
+		case access == hostPublicOnly:
+			return nil, noPermittedDestination
 		case refusedWorkstation:
 			return nil, workstationAddressReserved
-		case refusedNonPublic:
-			return nil, noPublicAddress
 		}
 	}
 	return g.dialOutside(ctx, outside, port)
