@@ -15,6 +15,9 @@
 //   - It reports success by handing a result to globalOptions.print, which
 //     writes it as text or as JSON. A command writes nothing else to stdout;
 //     the one exception is help, which cobra lays out.
+//   - When it shows a plan for changes it will apply, the plan goes to
+//     stderr. If it asks for confirmation, the prompt goes to stderr too.
+//   - If it has a report to show after failing, it prints it as text on stderr.
 //   - It reports a problem by returning an error. The message says what went
 //     wrong and, where a command fixes the problem, names that command. A
 //     usageError means the command line was not understood: it gives exit
@@ -65,7 +68,6 @@
 //     without the option. showsDryRun: the command changes something, reads
 //     options.dryRun itself and, in a dry run, shows what it would do and
 //     changes nothing; it reports that as a result, like any other outcome.
-//     The first such command (issue #5) settles what that result looks like.
 //     A command with neither declaration is refused under --dry-run, so that
 //     the action of a command which forgot about the option never runs in a
 //     dry run, and a test fails for it.
@@ -95,9 +97,10 @@
 //     argument (SetInterspersed): options behind that argument would become
 //     arguments, which the usage line cannot show. After the "--", --dry-run
 //     belongs to the command that is passed on.
-//  5. Add the command in newRootCommand. A command that has commands of its
-//     own is made with commandGroup, as the root command is; without it
-//     cobra answers a mistyped command name with the help and exit code 0.
+//  5. Add the command in newRootCommandWithPrerequisites. A command that
+//     has commands of its own is made with commandGroup, as the root
+//     command is. Without commandGroup, cobra answers a mistyped command
+//     name with the help and exit code 0.
 //     Its constructor adds its commands with AddCommand. It defines no
 //     options for its commands to inherit: the help lists inherited options
 //     as "Options for every command", which only those of the root command

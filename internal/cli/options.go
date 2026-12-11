@@ -15,7 +15,7 @@ const (
 
 // String, Type and Set make outputFormat an option value that cobra can
 // parse. Type names the kind of value; the help shows the word in backquotes
-// in the option's description instead (see newRootCommand).
+// in the option's description instead (see newRootCommandWithPrerequisites).
 
 func (f *outputFormat) String() string { return string(*f) }
 
