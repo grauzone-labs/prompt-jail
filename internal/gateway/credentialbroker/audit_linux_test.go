@@ -85,3 +85,26 @@ func TestAuditFileRefusesLinksAndConcurrentWriters(t *testing.T) {
 		t.Fatal("opened a writer through a symbolic link")
 	}
 }
+
+func TestAuditFileExplainsWhyRotationNeedsDirectoryWriteAccess(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write to a read-only directory")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "audit.jsonl")
+	audit, err := OpenAudit(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { audit.Close() })
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	if _, err := audit.rotate(); !errors.Is(err, errAuditDirectoryReadOnly) {
+		t.Fatalf("rotation error = %v, want the writable directory diagnostic", err)
+	}
+	if err := audit.record(auditEvent{Event: auditCredentialUse}); err != nil {
+		t.Fatalf("rotation failure disturbed the active audit file: %v", err)
+	}
+}

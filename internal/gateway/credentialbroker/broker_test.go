@@ -193,9 +193,14 @@ func TestBrokerChecksProviderTLSIdentity(t *testing.T) {
 	}), "")
 	b.manage(t, http.MethodPut, provider.ID, fakePAT())
 	path := "/git/github.com/team/project.git/info/refs?service=git-upload-pack"
-	_, got := b.request(t, http.MethodGet, b.gitURL+path, nil)
+	body, got := b.request(t, http.MethodGet, b.gitURL+path, nil)
 	if got != http.StatusBadGateway || calls.Load() != 0 {
 		t.Fatalf("credential reached a server with the wrong TLS name (status %d)", got)
+	}
+	status, err := b.management.Status(t.Context())
+	if err != nil || len(status.Providers) != 1 || status.Providers[0].LastResult != "certificate-rejected" ||
+		!strings.Contains(body, "could not verify the Git provider certificate") {
+		t.Fatalf("status did not identify the provider certificate error: %v", err)
 	}
 }
 

@@ -42,7 +42,12 @@ func OpenAudit(path string) (*AuditFile, error) {
 	return audit, nil
 }
 
-func rotateAuditFile(current *os.File, path string) (*os.File, string, error) {
+func rotateAuditFile(current *os.File, path string) (_ *os.File, _ string, rotationErr error) {
+	defer func() {
+		if errors.Is(rotationErr, os.ErrPermission) || errors.Is(rotationErr, unix.EROFS) {
+			rotationErr = errAuditDirectoryReadOnly
+		}
+	}()
 	info, err := os.Lstat(path)
 	opened, statErr := current.Stat()
 	if err != nil || statErr != nil || !os.SameFile(info, opened) {

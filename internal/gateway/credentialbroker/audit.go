@@ -38,9 +38,10 @@ const (
 )
 
 var (
-	errAuditAllowanceFull = errors.New("the credential broker audit allowance is full")
-	errAuditArchiveExists = errors.New("move the previous credential broker audit file aside before rotating")
-	errAuditUnreadable    = errors.New("the credential broker audit file cannot be read")
+	errAuditAllowanceFull     = errors.New("the credential broker audit allowance is full")
+	errAuditArchiveExists     = errors.New("move the previous credential broker audit file aside before rotating")
+	errAuditDirectoryReadOnly = errors.New("the credential broker audit directory must be writable by the gateway user to rotate the file")
+	errAuditUnreadable        = errors.New("the credential broker audit file cannot be read")
 )
 
 type auditEvent struct {

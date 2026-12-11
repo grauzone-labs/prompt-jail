@@ -12,6 +12,8 @@ The gateway's DNS and TLS forwarding services are separate from this endpoint. C
 
 Keep the provider file, management socket and audit file in gateway-owned paths outside the agent container. Use an absolute socket path in a directory dedicated to that gateway process. Create the directory with mode `0700` and give the gateway user ownership. Put the audit file, a regular file with mode `0600`, on the gateway's audit volume so events survive replacement of the gateway container. Collection and storage of runtime audit events are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
+Give the gateway user write access to the audit file's parent directory for live rotation. The gateway needs that access to create the replacement file and preserve the previous one.
+
 The provider configuration is a JSON array with one entry per connection.
 
 ```json
@@ -95,6 +97,9 @@ wait "$gateway_pid"
 
 Run the `prompt-jail-gateway broker` commands as the gateway user in the gateway container through the management channel. Pipe a personal access token of 1–4096 visible ASCII characters to `put`. The command removes one final line ending and refuses terminal input. Keep the token out of the provider file, command arguments and environment. If the command cannot reach the socket, check that the gateway is running, both processes use the same user, and the socket exists with mode `0600` in its private directory.
 
+- For GitHub and GitHub Enterprise Server, use a fine-grained personal access token where available. Select the repository owner and only the repositories the sandbox needs. Grant **Contents** read access for clone and fetch, or read and write access for push. Follow the organisation's SSO and approval requirements. [GitHub token permissions](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) · [GitHub SSO authorisation](https://docs.github.com/en/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on)
+- For Azure DevOps, select the connected organisation when creating the personal access token. Use **Code (Read)** for clone and fetch or **Code (Read & Write)** for push. The token can only use repositories the issuing account can access. [Azure DevOps personal access tokens](https://learn.microsoft.com/en-us/azure/devops/organizations/accounts/use-personal-access-tokens-to-authenticate?view=azure-devops) · [Azure DevOps code scopes](https://learn.microsoft.com/en-us/azure/devops/extend/develop/manifest?view=azure-devops)
+
 ```bash
 # On Podman, replace example-gateway with the name of the gateway container.
 IFS= read -r -s -p 'Git provider token: ' broker_token
@@ -119,7 +124,17 @@ Tokens live only in memory. After the gateway stops or restarts, `broker status`
 
 Git receives 400 for an unsupported request and 403 for a host or organisation outside the configured scope. A 503 means the gateway holds no token or could not write a required event to its audit file. A 404 means the provider could not find the repository or the token cannot see it. A 502 means the provider refused the request, could not be reached, or did not return a Git response. [Audit file](#audit-file) · [GitHub clone errors](https://docs.github.com/en/repositories/creating-and-managing-repositories/troubleshooting-cloning-errors) · [Azure Repos checkout errors](https://learn.microsoft.com/en-us/azure/devops/pipelines/repos/azure-repos-git#failing-checkout)
 
-After a Git request with the current token, the provider's entry in `broker status` shows `lastResult`. If it shows `access-rejected`, check whether the token has expired or lacks permissions and use `broker put` to replace it. The status shows only a fixed result label, and replacing or withdrawing the token clears that result.
+After a Git request with the current token, the provider's entry in `broker status` shows `lastResult`. Replacing or withdrawing the token clears the label.
+
+| Result | Meaning |
+| --- | --- |
+| `access-rejected` | The provider returned 401 or 403. Check the token's expiry, permissions and any organisation approval. |
+| `certificate-rejected` | The gateway rejected the provider's TLS certificate. Check the configured host name and the gateway's trust store. |
+| `unreachable` | The gateway did not receive a provider response. Check the provider host name, connectivity and HTTPS port 443. |
+| `repository-unavailable` | The provider returned 404. Check the repository URL and the token's repository access. |
+| `request-refused` | The provider returned another non-200 response, including redirects. Check the provider and use the repository's current clone URL. |
+| `unexpected-response` | The provider answered without the expected Git media type. Check that the host and URL serve Git smart HTTP. |
+| `git-response` | The broker passed through a Git response. Git reports the operation's outcome. |
 
 ## Audit file
 

@@ -103,6 +103,9 @@ func (m *ManagementClient) request(ctx context.Context, method, path string, bod
 		if res.StatusCode == http.StatusConflict {
 			return nil, errAuditArchiveExists
 		}
+		if res.StatusCode == http.StatusForbidden {
+			return nil, errAuditDirectoryReadOnly
+		}
 		return nil, errors.New("cannot rotate the credential broker audit file")
 	}
 	switch res.StatusCode {

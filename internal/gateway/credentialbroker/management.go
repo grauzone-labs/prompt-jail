@@ -88,6 +88,10 @@ func (b *Broker) rotateAudit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, errAuditArchiveExists.Error(), http.StatusConflict)
 		return
 	}
+	if errors.Is(err, errAuditDirectoryReadOnly) {
+		http.Error(w, errAuditDirectoryReadOnly.Error(), http.StatusForbidden)
+		return
+	}
 	if err != nil {
 		http.Error(w, "cannot rotate the credential broker audit file", http.StatusServiceUnavailable)
 		return

@@ -2,6 +2,8 @@ package credentialbroker
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"io"
 	"log"
 	"mime"
@@ -112,6 +114,11 @@ func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.
 	// are kept on the provider side of the broker.
 	resp, err := b.transport.RoundTrip(req)
 	if err != nil {
+		var certificateError *tls.CertificateVerificationError
+		if errors.As(err, &certificateError) {
+			http.Error(w, "the gateway could not verify the Git provider certificate", http.StatusBadGateway)
+			return "certificate-rejected"
+		}
 		http.Error(w, "the gateway could not reach the Git provider", http.StatusBadGateway)
 		return "unreachable"
 	}
