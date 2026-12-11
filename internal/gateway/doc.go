@@ -38,6 +38,8 @@
 //     The destination of a dedicated listener is fixed at startup, and
 //     ECH does not affect it.
 //
+// The gateway serves only DNS, named TLS, plain HTTP and dedicated TCP ports.
+//
 // The allowlist mode permits HTTP and TLS to listed names. Full mode
 // also permits unlisted names that resolve to public addresses and
 // requires an audit writer. Both modes allow dedicated TCP ports. None

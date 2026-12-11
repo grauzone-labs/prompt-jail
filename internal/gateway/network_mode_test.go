@@ -56,10 +56,13 @@ func TestNetworkModeNoneBlocksAllowedNames(t *testing.T) {
 
 func TestNetworkModeFullForwardsNamesAndAuditsThem(t *testing.T) {
 	const name = "unlisted.example"
+	// The fake network directs this public address to loopback.
+	const address = "93.184.216.34"
 	world := &outside{}
-	world.host(name, 80, startHTTPHost(t))
+	world.resolvesTo(name, address)
+	world.serve(address+":80", startHTTPHost(t))
 	tlsHost := startTLSHost(t, name)
-	world.host(name, 443, tlsHost.address)
+	world.serve(address+":443", tlsHost.address)
 	audit, err := os.CreateTemp(t.TempDir(), "egress-audit")
 	if err != nil {
 		t.Fatal(err)
@@ -86,8 +89,8 @@ func TestNetworkModeFullForwardsNamesAndAuditsThem(t *testing.T) {
 		t.Errorf("TLS reply = %q", reply)
 	}
 	world.expectReached(t,
-		"lookup unlisted.example.", "connect 203.0.113.1:80",
-		"lookup unlisted.example.", "connect 203.0.113.1:443")
+		"lookup unlisted.example.", "connect "+address+":80",
+		"lookup unlisted.example.", "connect "+address+":443")
 	content, err := os.ReadFile(audit.Name())
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +126,11 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 	for _, address := range []string{"10.0.2.2", "100.64.1.1", "198.18.1.1", "fc00::1"} {
 		world.serve(netip.AddrPortFrom(netip.MustParseAddr(address), 80).String(), host)
 	}
-	world.resolvesTo("unlisted.example", "10.0.2.2", "100.64.1.1", "198.18.1.1", "fc00::1")
+	world.resolvesTo("unlisted.example",
+		"10.0.2.2", "100.64.1.1", "198.18.1.1", "fc00::1",
+		"192.0.2.1", "198.51.100.1", "203.0.113.1", "2001:db8::1", "3fff::1",
+		"100::1", "100:0:0:1::1", "2001:2::1", "2001:10::1", "2001:20::1", "5f00::1",
+	)
 	world.resolvesTo("granted.example", "10.0.2.2")
 	g := startConfiguredGateway(t, world, Config{Mode: ModeFull, EgressAudit: io.Discard,
 		AllowList: allowList(t, "granted.example"),
@@ -141,7 +148,7 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 		if status != tc.want {
 			t.Errorf("HTTP to %s = %d, want %d", tc.host, status, tc.want)
 		}
-		if tc.want == http.StatusBadGateway && !strings.Contains(body, "add an allow-list entry or use a TCP forward") {
+		if tc.want == http.StatusBadGateway && !strings.Contains(body, "add an allow-list entry for HTTP or TLS access") {
 			t.Errorf("HTTP refusal for %s = %q, want the private address grant option", tc.host, body)
 		}
 		switch tc.host {
@@ -220,6 +227,11 @@ func TestAuditFailureStopsGatewayBeforeForwarding(t *testing.T) {
 	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: unlisted.example\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
+	expectAuditFailureBeforeForwarding(t, g, world)
+}
+
+func expectAuditFailureBeforeForwarding(t *testing.T, g *Gateway, world *outside) {
+	t.Helper()
 	select {
 	case <-g.Failed():
 		if !errors.Is(g.Err(), io.ErrClosedPipe) {

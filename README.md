@@ -120,11 +120,13 @@ The gateway decides by host name what an agent may reach. In the default `allowl
 | The agent container | What the gateway does |
 | --- | --- |
 | Asks for the address of a host name (a DNS query) | For a permitted name, it answers with its own address, so that the connection comes to the gateway. For every other name, it answers that the name does not exist. The gateway answers DNS queries locally. |
-| Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name at the start of the handshake. When the network mode permits the connection, the gateway dials port 443 of that host and passes every byte through. The gateway closes refused connections. |
+| Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name at the start of the handshake. When the network mode permits the connection, the gateway dials port 443 of that host and passes every byte through. A refused name receives an `unrecognized_name` TLS alert before closing. A malformed handshake, ECH, or failure to reach the destination closes the connection silently. |
 | Sends a plain HTTP request | It reads the host name in the request's `Host` header and dials port 80 when the network mode permits the connection. When the gateway refuses it, the HTTP response explains why. |
 | Connects to a dedicated TCP port | The gateway forwards the byte stream to that port's configured destination. |
 
 The gateway never decrypts TLS. It holds no key or certificate. Traffic encrypted between the agent container and an allowed host stays unreadable to the gateway.
+
+The gateway serves only DNS, named TLS, plain HTTP and TCP on configured dedicated ports.
 
 ### Try it out
 
@@ -196,7 +198,7 @@ Set `--network-mode` at startup.
 | --- | --- |
 | `allowlist` (default) | HTTP and TLS to listed host names, plus configured TCP forwards and workstation services. |
 | `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
-| `full` | HTTP and TLS by host name, plus configured TCP forwards and workstation services. Outbound attempts are audited. To reach a private destination or a well-known IPv6 transition address, add its name to the file passed to `--allow-list` or configure a TCP forward. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
+| `full` | HTTP and TLS by host name, plus configured TCP forwards and workstation services. Permitted outbound attempts are audited. For HTTP or TLS access to a private destination or an address in a well-known IPv6 transition range, add its name to the file passed to `--allow-list`. Connect to a TCP forward on its dedicated port. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
 
 In `full`, DNS answers every valid external host name with the gateway's address. Names under `workstation.internal` resolve only for configured workstation services. When an agent connects by external name, the gateway looks up the destination and checks that an address is permitted before dialing. Unlisted names require a public address.
 
@@ -212,7 +214,7 @@ In `full` mode without `--audit-events`, the gateway writes outbound audit event
 
 #### TCP forward
 
-`--forward 15432=db.example:5432` makes `db.example` resolve to the gateway. The agent connects to `db.example:15432` and reaches port 5432 on the destination. Use a DNS host name as the destination. Choose a gateway port distinct from DNS, TLS, HTTP and every other dedicated port. In `allowlist` mode, add the bare name to the allow-list separately to enable HTTP or TLS through the standard listeners.
+`--forward 15432=db.example:5432` makes `db.example` resolve to the gateway. The agent connects to `db.example:15432` and reaches port 5432 on the destination. Use a DNS host name as the destination. Choose a gateway port distinct from DNS, TLS, HTTP and every other dedicated port. Add the bare name to the allow-list to enable HTTP or TLS through the standard listeners in `allowlist`, or to grant those protocols access to a private destination in `full`.
 
 To try a TCP forward by hand, stop any earlier gateway listening on these ports, then start this one from the first terminal. From a second terminal, check the DNS answer and send an HTTP request through the dedicated port.
 
@@ -243,7 +245,7 @@ TCP forwards and workstation services send bytes to a destination fixed at start
   An ECH refusal closes TLS without an alert. If HTTPS fails in the browser while plain HTTP or another TLS client works for the same host, check the browser's ECH setting.
 
   For Google Chrome on Linux, including the full browser running headless, put `{"EncryptedClientHelloEnabled": false}` in a JSON file in `/etc/opt/chrome/policies/managed/` inside the agent container and restart Chrome. For Chromium use `/etc/chromium/policies/managed/`, and for Chrome for Testing use `/etc/opt/chrome_for_testing/policies/managed/`. If your browser cannot use the policy, use a client that sends neither ECH nor GREASE ECH. [Chrome policy](https://chromeenterprise.google/policies/encrypted-client-hello-enabled/) · [Linux policy directories](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/enterprise/policies.md#policy-sources)
-- **The host's DNS server chooses its addresses.** When dialing by host name, the gateway skips its own addresses, loopback, link-local, multicast and unspecified addresses. It checks its current interface addresses before dialing and again before forwarding. In `full` mode an unlisted name must lead to a permitted public address. An explicit allow-list entry or TCP forward can reach a private address, such as a company service. The network that the backend builds around the gateway provides isolation from the workstation and other sandboxes, including on networks that translate addresses.
+- **The host's DNS server chooses its addresses.** When dialing by host name, the gateway skips its own addresses, loopback, link-local, multicast and unspecified addresses. It checks its current interface addresses before dialing and again before forwarding. In `full` mode an unlisted name must lead to a permitted public address. An explicit allow-list entry or TCP forward can reach a private address, such as a company service. If a network supplies only translated IPv6 addresses for IPv4 destinations, those destinations need explicit grants even in `full`. The backend handles isolation for its own translation prefixes, including local-use NAT64.
 - **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
 - **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation in [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md) relies on the surrounding network stopping that traffic.
 

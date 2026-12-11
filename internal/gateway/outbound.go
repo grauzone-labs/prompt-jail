@@ -39,7 +39,7 @@ func (u unreached) Error() string { return string(u) }
 const (
 	noAddress                  unreached = "no address was found for its name"
 	noAddressOutside           unreached = "its name leads to no address outside the sandbox"
-	noPermittedDestination     unreached = "no permitted destination was found for its name: for a private destination, add an allow-list entry or use a TCP forward"
+	noPermittedDestination     unreached = "no permitted destination was found for its name: for a private destination, add an allow-list entry for HTTP or TLS access, or connect to its dedicated TCP forward port"
 	workstationAddressReserved unreached = "its name resolves to a reserved workstation address: use the workstation service's internal name and configured port"
 	noConnection               unreached = "every connection attempt failed"
 	connectionTimeUp           unreached = "the time for connecting ran out"
@@ -100,20 +100,32 @@ var (
 	ipv4Compatible = netip.MustParsePrefix("::/96")
 )
 
-// In addition to local and provider ranges, exclude well-known IPv6
-// transition ranges that can translate to private IPv4 addresses.
+// The IANA special-purpose registries identify documentation, testing and
+// other ranges that are unsuitable for automatic public access. Known
+// transition ranges also need an explicit grant.
 var nonPublicNetworks = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
 	netip.MustParsePrefix("192.88.99.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 	ipv4Compatible,
 	wellKnownNAT64,
 	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("100:0:0:1::/64"),
 	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2001:2::/48"),
+	netip.MustParsePrefix("2001:10::/28"),
+	netip.MustParsePrefix("2001:20::/28"),
+	netip.MustParsePrefix("2001:db8::/32"),
 	sixToFour,
+	netip.MustParsePrefix("3fff::/20"),
+	netip.MustParsePrefix("5f00::/16"),
 	ipv4Translated,
 	netip.MustParsePrefix("fec0::/10"),
 }

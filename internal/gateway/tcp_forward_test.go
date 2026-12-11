@@ -123,6 +123,20 @@ func TestDedicatedPortsShareAConnectionLimitAndAuditBothDestinations(t *testing.
 	expectEgressEvents(t, audit.Bytes(), "database.example", "model.workstation.internal")
 }
 
+func TestDedicatedPortAuditFailureStopsGatewayBeforeDialing(t *testing.T) {
+	world := &outside{}
+	world.host("database.example", 5432, startRawHost(t).address)
+	g := startDedicatedTestGateway(t, 1, func(ports []uint16) (*Gateway, error) {
+		return Start(Config{
+			Mode: ModeFull, EgressAudit: unavailableAudit{},
+			Addresses: []netip.Addr{loopback}, Resolve: world.resolve, Connect: world.connect,
+			TCPForwards: []TCPForward{{ListenPort: ports[0], Host: "database.example", Port: 5432}},
+		})
+	})
+	connect(t, g, ServiceTCPForward)
+	expectAuditFailureBeforeForwarding(t, g, world)
+}
+
 func sendThroughPort(t *testing.T, g *Gateway, service Service, port uint16, host *rawHost) {
 	t.Helper()
 	conn := connect(t, g, service)

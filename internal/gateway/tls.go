@@ -161,8 +161,8 @@ func serverName(clientHello []byte) (string, error) {
 	return name, nil
 }
 
-// refuseHandshake ends a handshake that names a host which is not on the
-// allow-list. It sends the alert with which a server says that it serves no
+// refuseHandshake ends a handshake that names a host the network mode
+// does not permit. It sends the alert with which a server says it serves no
 // host of that name, so that the program in the agent container reports
 // more than a closed connection. An alert before the handshake is not
 // encrypted and needs no key.

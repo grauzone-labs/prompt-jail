@@ -109,7 +109,7 @@ func entry(line string) (string, error) {
 	case strings.Contains(line, "/"):
 		return "", errors.New("is the address of a page; write the host name alone, such as example.com")
 	case strings.Contains(line, ":"):
-		return "", errors.New("names a port; write the host name alone, such as example.com")
+		return "", errors.New("names a port: write the host name alone, such as example.com, or configure a TCP forward for the port")
 	}
 	return "", err
 }

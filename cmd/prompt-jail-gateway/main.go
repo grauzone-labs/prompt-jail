@@ -66,10 +66,10 @@ Network modes:
              services.
   full       Allow HTTP and TLS to public destinations by host name, plus
              configured TCP forwards and workstation services. Audit each
-             permitted outbound attempt. To reach a private destination,
-             add its name to the --allow-list file or use --forward. TLS
-             still refuses ECH and GREASE ECH. Chrome and Chromium need
-             ECH disabled in their policy.
+             permitted outbound attempt. For HTTP or TLS to a private
+             address, add its name to the --allow-list file. TCP forwards
+             use their own ports. TLS still refuses ECH and GREASE ECH.
+             Chrome and Chromium need ECH disabled in their policy.
 
 Use --forward once per gateway-port=host:port entry. Connect from the agent
 container to host:gateway-port. Use --workstation-service once per

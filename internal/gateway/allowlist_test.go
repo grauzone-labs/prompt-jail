@@ -85,7 +85,7 @@ func TestAllowListReportsEveryLineThatIsNoHostName(t *testing.T) {
 
 	want := `line 2: "*.example.com" has a "*"; the allow-list holds whole host names, without wildcards
 line 4: "https://example.com/path" is the address of a page; write the host name alone, such as example.com
-line 5: "example.com:5432" names a port; write the host name alone, such as example.com
+line 5: "example.com:5432" names a port: write the host name alone, such as example.com, or configure a TCP forward for the port
 line 6: "192.0.2.1" is an address, not a host name`
 	if err == nil || err.Error() != want {
 		t.Errorf("error:\n%v\nwant:\n%s", err, want)
@@ -100,7 +100,7 @@ func TestEntryThatIsNoHostNameIsRefused(t *testing.T) {
 		"10.0.0.0/8":                          "is a range of addresses, not a host name; the allow-list holds host names only",
 		"2001:db8::/32":                       "is a range of addresses, not a host name; the allow-list holds host names only",
 		"example.com # the API":               "has a comment after the host name; put a comment on a line of its own",
-		"example.com:5432":                    "names a port; write the host name alone, such as example.com",
+		"example.com:5432":                    "names a port: write the host name alone, such as example.com, or configure a TCP forward for the port",
 		"https://example.com":                 "is the address of a page; write the host name alone, such as example.com",
 		"\u212aiosk.example":                  `has a character that a host name cannot have: a host name is made of the letters a to z, digits, hyphens and dots; write a name with other letters in its ASCII form, which begins with "xn--" (Punycode)`,
 		"127.1":                               "ends in a number, as an address does; a host name ends in a name such as com",

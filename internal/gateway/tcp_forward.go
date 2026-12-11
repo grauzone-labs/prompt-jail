@@ -25,7 +25,7 @@ type dedicatedPort struct {
 
 func (port dedicatedPort) description() string {
 	if port.service == ServiceWorkstation {
-		return fmt.Sprintf("workstation service %q", port.host)
+		return fmt.Sprintf("workstation service %q", strings.TrimSuffix(port.host, "."+workstationDomain))
 	}
 	return fmt.Sprintf("TCP forward for %q", port.host)
 }
@@ -73,7 +73,7 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 			return err
 		}
 		if _, exists := g.dedicatedNames[entry.host]; exists {
-			return fmt.Errorf("workstation service %q is configured more than once", entry.host)
+			return fmt.Errorf("%s is configured more than once", entry.description())
 		}
 		if err := add(entry); err != nil {
 			return err

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -68,6 +69,7 @@ type runningGateway struct {
 	// endpoints indexes announced listener addresses by service.
 	endpoints map[string]string
 	targets   map[string]string
+	stderr    *strings.Builder
 	// rest reads what the program prints after that.
 	rest *bufio.Reader
 }
@@ -111,7 +113,7 @@ func startGatewayAt(t *testing.T, address string, allowed []string, options ...s
 
 	g := &runningGateway{
 		process: process, endpoints: make(map[string]string), targets: make(map[string]string),
-		rest: bufio.NewReader(stdout),
+		rest: bufio.NewReader(stdout), stderr: &stderr,
 	}
 	started := make(chan error, 1)
 	go func() {
@@ -351,7 +353,14 @@ func TestGatewayProgramStopsWhenItsContainerIsStopped(t *testing.T) {
 		t.Skip("Windows has no signals to send; the gateway runs in Linux containers")
 	}
 	g := startGateway(t, nil)
+	stopGatewayProgram(t, g)
+	if _, err := net.DialTimeout("tcp", g.endpoints["TLS"], time.Second); err == nil {
+		t.Error("the gateway still accepts connections after it stopped")
+	}
+}
 
+func stopGatewayProgram(t *testing.T, g *runningGateway) {
+	t.Helper()
 	if err := g.process.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
@@ -373,8 +382,39 @@ func TestGatewayProgramStopsWhenItsContainerIsStopped(t *testing.T) {
 	case <-time.After(patience):
 		t.Fatalf("the gateway still runs %v after the signal", patience)
 	}
-	if _, err := net.DialTimeout("tcp", g.endpoints["TLS"], time.Second); err == nil {
-		t.Error("the gateway still accepts connections after it stopped")
+}
+
+func TestGatewayProgramAuditsFullModeAttemptsToStderrByDefault(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the gateway runs in Linux containers and the test stops it with SIGTERM")
+	}
+	g := startGateway(t, nil, "--network-mode", "full")
+	conn := g.connect(t, "HTTP")
+	// localhost resolves locally to a refused loopback address. Full mode
+	// writes the audit event before that check and opens no upstream socket.
+	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	reply, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply.Body.Close()
+	if reply.StatusCode != http.StatusBadGateway {
+		t.Errorf("HTTP to localhost = %d, want 502", reply.StatusCode)
+	}
+	stopGatewayProgram(t, g)
+
+	var event struct {
+		Event string
+		Host  string
+		At    time.Time
+	}
+	if err := json.Unmarshal([]byte(g.stderr.String()), &event); err != nil {
+		t.Fatalf("audit event on stderr = %q: %v", g.stderr.String(), err)
+	}
+	if event.Event != "egress" || event.Host != "localhost" || event.At.IsZero() {
+		t.Errorf("audit event = %+v, want a timestamped outbound attempt for localhost", event)
 	}
 }
 
