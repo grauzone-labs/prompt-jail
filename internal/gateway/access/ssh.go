@@ -5,7 +5,6 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"net/netip"
 
 	"github.com/grauzone-labs/prompt-jail/internal/gateway/relay"
 )
@@ -14,9 +13,10 @@ import (
 // determines where the gateway dials.
 const userFacingSSHAuthority = "prompt-jail-ssh:22"
 
+// serveUserFacingSSH hands off an authorized CONNECT and relays the bytes
+// to the user-facing SSH port fixed at startup.
 func (s *Server) serveUserFacingSSH(w http.ResponseWriter, r *http.Request) {
-	target := netip.AddrPortFrom(s.agentContainer, s.userFacingSSHPort)
-	upstream, err := s.dialAgentContainer(r.Context(), target)
+	upstream, err := s.dialAgentPort(r.Context(), s.endpoints.UserFacingSSHPort)
 	if err != nil {
 		http.Error(w, "The gateway could not reach user-facing SSH in the agent container.", http.StatusBadGateway)
 		return
@@ -48,6 +48,8 @@ func (s *Server) serveUserFacingSSH(w http.ResponseWriter, r *http.Request) {
 	<-done
 }
 
+// bufferedConn reads bytes already buffered by HTTP before pulling more
+// from the underlying connection.
 type bufferedConn struct {
 	net.Conn
 	reader *bufio.Reader

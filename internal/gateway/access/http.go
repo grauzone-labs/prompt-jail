@@ -16,8 +16,9 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/gateway/hostname"
 )
 
+// proxy routes web requests to one configured agent container service.
 func (s *Server) proxy(port uint16) *httputil.ReverseProxy {
-	target := &url.URL{Scheme: "http", Host: netip.AddrPortFrom(s.agentContainer, port).String()}
+	target := &url.URL{Scheme: "http", Host: netip.AddrPortFrom(s.endpoints.AgentContainer, port).String()}
 	return &httputil.ReverseProxy{
 		Transport: s.transport,
 		ErrorLog:  quietHTTPLog,
@@ -48,18 +49,23 @@ func (s *Server) proxy(port uint16) *httputil.ReverseProxy {
 	}
 }
 
+// dialHTTP accepts only the pinned numeric address from the HTTP transport.
 func (s *Server) dialHTTP(ctx context.Context, network, address string) (net.Conn, error) {
 	target, err := netip.ParseAddrPort(address)
-	if err != nil || network != "tcp" || target.Addr() != s.agentContainer {
+	if err != nil || network != "tcp" || target.Addr() != s.endpoints.AgentContainer {
 		return nil, errors.New("inbound access can only dial the agent container")
 	}
-	return s.dialAgentContainer(ctx, target)
+	return s.dialAgentPort(ctx, target.Port())
 }
 
-func (s *Server) dialAgentContainer(ctx context.Context, target netip.AddrPort) (net.Conn, error) {
+// dialAgentPort builds the destination from the address fixed at startup.
+func (s *Server) dialAgentPort(ctx context.Context, port uint16) (net.Conn, error) {
+	target := netip.AddrPortFrom(s.endpoints.AgentContainer, port)
 	return s.agentDialer.DialContext(ctx, "tcp", target.String())
 }
 
+// serveHTTP holds the policy lock from authentication through request
+// registration so a live update can revoke every admitted connection.
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	host, err := routeHost(r)
@@ -111,6 +117,8 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	target.serve.ServeHTTP(w, r.WithContext(ctx))
 }
 
+// routeHost reads a tool name from an origin-form request or selects the
+// single CONNECT authority reserved for user-facing SSH.
 func routeHost(r *http.Request) (string, error) {
 	if r.Method == http.MethodConnect {
 		if r.ProtoMajor == 1 && r.RequestURI == userFacingSSHAuthority && r.Host == userFacingSSHAuthority &&

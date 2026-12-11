@@ -14,7 +14,9 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/gateway/access"
 )
 
-func loadAccess(path string, egressAddresses []netip.Addr, inbound *access.Server) (*access.Server, error) {
+// startOrReloadAccess opens the listener on first load, or applies the
+// file to the running listener. A rejected file keeps the previous server.
+func startOrReloadAccess(path string, egressAddresses []netip.Addr, inbound *access.Server) (*access.Server, error) {
 	config, err := readAccessFile(path, egressAddresses)
 	if err != nil {
 		return inbound, err
@@ -25,6 +27,8 @@ func loadAccess(path string, egressAddresses []netip.Addr, inbound *access.Serve
 	return inbound, inbound.Update(config)
 }
 
+// readAccessFile reads the private JSON file and rejects addresses that
+// overlap the gateway egress listeners.
 func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, error) {
 	var config access.Config
 	// Check before opening so an accidental FIFO cannot block the gateway.
@@ -95,6 +99,7 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 	return config, nil
 }
 
+// checkAccessFileMode checks that the config is an owner-only regular file.
 func checkAccessFileMode(path string, mode os.FileMode) error {
 	if !mode.IsRegular() || mode.Perm()&0o077 != 0 {
 		return fmt.Errorf("access configuration %q must be a regular file accessible only to its owner (use mode 0600)", path)

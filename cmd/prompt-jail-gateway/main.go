@@ -214,7 +214,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	flags.StringArrayVar(&o.forwards, "forward", nil, "Add a TCP forward `entry` (repeatable)")
 	flags.StringArrayVar(&o.workstationServices, "workstation-service", nil, "Add a workstation service `entry` (repeatable)")
 	flags.StringVar(&o.auditEvents, "audit-events", "", "Append outbound audit events to `file`")
-	flags.StringVar(&o.accessConfig, "access-config", "", "Read inbound access policy from a private `file`")
+	flags.StringVar(&o.accessConfig, "access-config", "", "Read access configuration from a private `file`")
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
 	flags.Var((*port)(&o.ports.TLS), "tls-port", "Accept TLS connections on `port`")
 	flags.Var((*port)(&o.ports.HTTP), "http-port", "Accept plain HTTP connections on `port`")
@@ -317,7 +317,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		}
 	}
 	if o.accessConfig != "" {
-		inbound, err = loadAccess(o.accessConfig, o.listen, nil)
+		inbound, err = startOrReloadAccess(o.accessConfig, o.listen, nil)
 		if err != nil {
 			fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s\n", terminal.Line(err.Error()))
 		}
@@ -356,7 +356,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		case <-stop:
 			return commandline.ExitOK
 		case <-reload:
-			inbound, err = loadAccess(o.accessConfig, o.listen, inbound)
+			inbound, err = startOrReloadAccess(o.accessConfig, o.listen, inbound)
 			if err != nil {
 				fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s\n", terminal.Line(err.Error()))
 			} else if inboundDone == nil {

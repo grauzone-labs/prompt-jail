@@ -26,7 +26,7 @@ func testConfig() Config {
 			Listen:         netip.MustParseAddrPort("127.0.0.2:0"),
 			AgentContainer: netip.MustParseAddr("127.0.0.3"),
 		},
-		AccessPolicy: AccessPolicy{Token: testToken},
+		Policy: Policy{Token: testToken},
 	}
 }
 
@@ -289,7 +289,11 @@ func TestAccessUsesTheStandardProxyAuthenticationChallenge(t *testing.T) {
 }
 
 func TestAccessKeepsBrowserRestrictionsOnToolResponses(t *testing.T) {
-	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Proxy-Authorization") != "" {
+			t.Error("the gateway forwarded credentials to the tool")
+		}
+		w.Header().Set("Cache-Control", "public, max-age=3600")
 		w.Header().Set("Content-Security-Policy", "script-src 'none'")
 		w.Header().Set("WWW-Authenticate", `Basic realm="prompt-jail"`)
 		w.WriteHeader(http.StatusUnauthorized)
@@ -299,6 +303,7 @@ func TestAccessKeepsBrowserRestrictionsOnToolResponses(t *testing.T) {
 	defer client.CloseIdleConnections()
 	req := newToolRequest(t, server, "/")
 	req.Host = "editor.sandbox.localhost:7000"
+	req.Header.Set("Proxy-Authorization", "Basic dGVzdDpub3QtYS1jcmVkZW50aWFs")
 	response, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -306,6 +311,9 @@ func TestAccessKeepsBrowserRestrictionsOnToolResponses(t *testing.T) {
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusUnauthorized || response.Header.Get("WWW-Authenticate") != "" {
 		t.Errorf("tool status and challenge = %d, %q, want 401 with no challenge", response.StatusCode, response.Header.Get("WWW-Authenticate"))
+	}
+	if policy := response.Header.Values("Cache-Control"); len(policy) != 1 || policy[0] != "no-store" {
+		t.Errorf("Cache-Control = %v, want only no-store", policy)
 	}
 	policies := response.Header.Values("Content-Security-Policy")
 	if len(policies) != 2 || policies[0] != "script-src 'none'" ||
