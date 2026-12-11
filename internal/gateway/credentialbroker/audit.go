@@ -70,6 +70,12 @@ func (s *refusalSummary) add(event auditEvent) {
 
 // AuditFile appends Git events to a gateway-owned file. Close it after
 // stopping the broker.
+//
+// Runtime collection (#14) needs to reclaim acknowledged records while the
+// gateway runs. The management socket can carry complete events and their
+// acknowledged offset. Serialize rotation with the writer to preserve
+// unacknowledged records, reset the allowances and resume individual
+// refusal logging without restarting the broker that holds the tokens.
 type AuditFile struct {
 	file *os.File
 

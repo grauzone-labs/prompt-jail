@@ -85,6 +85,10 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err := json.NewEncoder(stdout).Encode(status); err != nil {
 			return commandline.ExitFailure, errors.New("cannot write credential broker status")
 		}
+		if status.Audit.RefusalsSuppressed {
+			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: individual Git refusal events are suppressed. "+
+				"To resume logging, stop the gateway, archive the audit file and restart.")
+		}
 	case len(args) == 3 && args[0] == "put":
 		if err := putBrokerToken(client, args[2], stdin); err != nil {
 			return commandline.ExitFailure, err

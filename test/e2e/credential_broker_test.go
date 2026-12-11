@@ -160,3 +160,20 @@ func TestCredentialBrokerReportsMissingTokenAfterRestart(t *testing.T) {
 		t.Fatal("the credential broker wrote its secret to the audit file")
 	}
 }
+
+func TestCredentialBrokerStatusWarnsAboutRefusalSuppression(t *testing.T) {
+	options, audit, socket := brokerOptions(t)
+	if err := os.WriteFile(audit, []byte("{\"event\":\"git-refusals-suppressed\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	startGateway(t, nil, options...)
+
+	got := gatewayProgram(t, "broker", "status", socket)
+	var status credentialbroker.BrokerStatus
+	if err := json.Unmarshal([]byte(got.stdout), &status); err != nil || !status.Audit.RefusalsSuppressed {
+		t.Errorf("status did not report persisted suppression in JSON: %v", err)
+	}
+	if got.exitCode != 0 || !strings.Contains(got.stderr, "individual Git refusal events are suppressed") {
+		t.Errorf("status did not warn about refusal suppression: %s", got)
+	}
+}
