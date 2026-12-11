@@ -241,7 +241,7 @@ func (s *Server) applyPolicy(settings Policy) error {
 	}
 	if settings.UserFacingSSH {
 		if s.endpoints.UserFacingSSHPort == 0 {
-			return errors.New("set user_facing_ssh_port before enabling user_facing_ssh")
+			return errors.New("set user_facing_ssh_port to enable user-facing SSH. If the access listener is already open, restart the gateway to apply the port setting")
 		}
 		next.userFacingSSH = route{s.endpoints.UserFacingSSHPort, http.HandlerFunc(s.serveUserFacingSSH)}
 	}

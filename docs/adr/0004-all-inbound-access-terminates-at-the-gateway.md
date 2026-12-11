@@ -15,4 +15,4 @@ The concept placed the token-gated reverse proxy, the user-facing SSH server's p
 
 - The gateway is the whole trusted core: DNS, egress forwarding, credential broker, reverse proxy, SSH relay, Tailscale and audit. A flaw there affects everything.
 - Adding a tool with a web interface later is a route change in the gateway, not a new published port.
-- The gateway constrains tool pages' resource loads and form submissions with Content Security Policy. Browser navigation still uses the workstation's network, outside the sandbox's allow-list.
+- The gateway constrains tool pages' resource loads and form submissions with Content Security Policy. Browser navigation still uses the workstation's network, outside the sandbox's allow-list. WebRTC and DNS prefetch can also use that network in browsers that ignore the gateway's controls for those features.
