@@ -196,9 +196,9 @@ func TestGatewayProgramRejectsReservedWorkstationNamesInAnAllowList(t *testing.T
 	}
 	got := gatewayProgram(t, "--listen", "127.0.0.1", "--allow-list", file)
 	if got.exitCode != 1 ||
-		!strings.Contains(got.stderr, `line 2: "Model.Workstation.Internal." is reserved for workstation services`) ||
-		!strings.Contains(got.stderr, `line 3: "workstation.internal" is reserved for workstation services`) {
-		t.Errorf("startup with the reserved names = %v, want exit 1 and both invalid lines", got)
+		!strings.Contains(got.stderr, `line 2: "Model.Workstation.Internal." is reserved for workstation services: replace this entry with a workstation service grant`) ||
+		!strings.Contains(got.stderr, `line 3: "workstation.internal" is reserved for workstation services: replace this entry with a workstation service grant`) {
+		t.Errorf("startup with the reserved names = %v, want exit 1 and a workstation service remedy for both invalid lines", got)
 	}
 }
 

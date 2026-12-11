@@ -50,7 +50,7 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 		if err != nil {
 			return fmt.Errorf("TCP forward host %q %w: use a DNS host name for the destination", entry.Host, err)
 		}
-		if problem := nameRestriction(host).restriction(); problem != "" {
+		if problem := nameRestriction(host).configurationProblem(); problem != "" {
 			return fmt.Errorf("TCP forward host %q %s", host, problem)
 		}
 		if entry.ListenPort == 0 || entry.Port == 0 {

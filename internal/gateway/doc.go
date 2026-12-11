@@ -114,6 +114,10 @@
 //     Its readBeginning function reads the named host and supplies a
 //     refusal writer, including for a malformed beginning. tls.go and
 //     http.go each hold one protocol value.
+//   - outboundAccess in network_mode.go decides which names and destinations
+//     the network mode and configured openings permit. Dedicated ports
+//     record the outbound audit event before dialing through reach or
+//     reachWorkstation.
 //   - Looking up a name and opening a connection happen in outbound.go and
 //     nowhere else; a test fails for another file that does either.
 //   - Tests exercise the listeners over loopback or call gateway methods

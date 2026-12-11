@@ -62,10 +62,10 @@ func nameRestriction(name string) hostAccess {
 	}
 }
 
-func (access hostAccess) restriction() string {
+func (access hostAccess) configurationProblem() string {
 	switch access {
 	case hostWorkstationName:
-		return "is reserved for workstation services: use the workstation service's internal name and configured port"
+		return "is reserved for workstation services: replace this entry with a workstation service grant"
 	case hostContainerAlias:
 		return "is a reserved container runtime alias: configure a workstation service for access to a workstation port"
 	case hostLoopbackName:
@@ -103,8 +103,10 @@ func (access hostAccess) denial(named string) string {
 	switch access {
 	case hostBlockedByMode:
 		return "the network mode of this sandbox is none"
-	case hostWorkstationName, hostContainerAlias, hostLoopbackName:
-		return fmt.Sprintf("the name %q %s", named, access.restriction())
+	case hostWorkstationName:
+		return fmt.Sprintf("the name %q is reserved for workstation services: use the workstation service's internal name and configured port", named)
+	case hostContainerAlias, hostLoopbackName:
+		return fmt.Sprintf("the name %q %s", named, access.configurationProblem())
 	case hostInvalid:
 		return fmt.Sprintf("the request does not name a valid host: %q", named)
 	default:

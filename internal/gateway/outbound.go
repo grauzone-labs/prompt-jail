@@ -27,8 +27,8 @@ func systemConnect(ctx context.Context, to netip.AddrPort) (net.Conn, error) {
 	return dialer.DialContext(ctx, "tcp", to.String())
 }
 
-// unreached is why the gateway opened no connection to an allowed host, in
-// words for the client. It completes "the gateway could not reach it: ...".
+// unreached explains why the gateway could not connect to a permitted
+// destination. It follows the host name in the refusal sent to the client.
 //
 // System errors can reveal addresses. The gateway reports these broad
 // reasons to the agent container instead of the original errors.
@@ -46,7 +46,7 @@ const (
 	noAddressCheck             unreached = "the addresses of this machine could not be checked"
 )
 
-// reach opens a connection to a port of an allowed host, within the time
+// reach opens a connection to a port of a permitted host, within the time
 // that limits.dial gives for the lookup and the connection together.
 // A dial can return after its share of the time and still be usable while
 // time remains on the overall budget and the context is active.

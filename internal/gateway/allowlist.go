@@ -88,7 +88,7 @@ func ParseAllowList(r io.Reader) (*AllowList, error) {
 func entry(line string) (string, error) {
 	name, err := hostName(line)
 	if err == nil {
-		if problem := nameRestriction(name).restriction(); problem != "" {
+		if problem := nameRestriction(name).configurationProblem(); problem != "" {
 			return "", errors.New(problem)
 		}
 		return name, nil

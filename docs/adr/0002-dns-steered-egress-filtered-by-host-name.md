@@ -22,7 +22,9 @@ Traffic from the agent container has to reach the gateway, and the gateway has t
 - The three network modes `allowlist`, `none` and `full` all stay behind the gateway. `none` overrides declared hosts; `full` allows every host name but keeps logging, the protocol limit and the isolation from the workstation and other sandboxes.
 - A workstation service is allowed by name and one port; the gateway presents it under a fixed internal name and forwards that port only.
 
-## Gateway implementation clarification for issue #10
+## Gateway decisions added in issue #10
+
+The public-address rule below narrows the Consequences statement that `full` allows every host name.
 
 - `none` blocks outbound access through declared hosts, user-added entries, TCP forwards and workstation services.
 - The gateway answers client DNS queries locally in every mode. In `full`, valid host names can be sent to the gateway's upstream resolver when the agent opens a connection. The gateway excludes loopback names and reserved aliases from those lookups. With `allowlist`, outbound lookups require an allow-list entry or TCP forward. With `none`, there are no outbound lookups.

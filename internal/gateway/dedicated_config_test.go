@@ -46,7 +46,7 @@ func TestGatewayRejectsInvalidDedicatedPortConfiguration(t *testing.T) {
 		{
 			"forward to a reserved name",
 			Config{TCPForwards: []TCPForward{{ListenPort: 15432, Host: "model.workstation.internal", Port: 5432}}},
-			"is reserved for workstation services",
+			"is reserved for workstation services: replace this entry with a workstation service grant",
 		},
 		{
 			"forward to a container runtime alias",

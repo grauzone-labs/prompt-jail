@@ -199,7 +199,7 @@ Set `--network-mode` at startup.
 | --- | --- |
 | `allowlist` (default) | HTTP and TLS to listed host names, plus configured TCP forwards and workstation services. |
 | `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
-| `full` | HTTP and TLS by host name, plus configured TCP forwards and workstation services. Permitted outbound attempts are audited. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
+| `full` | HTTP and TLS to public addresses by host name. Allow-list entries can also grant access to non-public addresses. Configured TCP forwards and workstation services are available. Permitted outbound attempts are audited. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
 
 In `full`, DNS answers valid host names with the gateway's address, except for loopback names and the reserved aliases listed above. Names under `workstation.internal` resolve only for configured workstation services. When an agent connects by name, the gateway looks up the destination and checks the address before dialing. For an unlisted name, it filters out private and special-use ranges, known IPv6 transition ranges and Azure's host-local [WireServer address](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16). Add a name to the file passed to `--allow-list` to grant HTTP or TLS access to a destination outside the automatic public-address filter. Connect to configured TCP forwards on their dedicated ports.
 
@@ -211,7 +211,7 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
 curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.com/
 ```
 
-In `full` mode without `--audit-events`, the gateway writes outbound audit events to stderr. Each event records the host name and UTC timestamp before the gateway resolves or dials a permitted name. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. Without that option, `allowlist` produces no events. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway reports the error, closes its listeners and exits with code 1. Move a full file aside before restarting. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
+In `full` mode without `--audit-events`, the gateway writes outbound audit events to stderr. Each event contains a host name and a UTC timestamp. The gateway writes it before any lookup or dial. For a workstation service, it records the service's internal name. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. Without that option, `allowlist` produces no events. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway reports the error, closes its listeners and exits with code 1. Move a full file aside before restarting. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
 #### TCP forward
 

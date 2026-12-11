@@ -214,7 +214,7 @@ func TestLoopbackNamesAreRefusedBeforeAuditOrLookup(t *testing.T) {
 	expectEgressEvents(t, audit.Bytes())
 }
 
-func TestOutboundAccessAccessAndDNSAnswers(t *testing.T) {
+func TestOutboundAccessDecidesNameAccessAndDNSAnswers(t *testing.T) {
 	outbound := outboundAccess{
 		allowList: allowList(t, "listed.example"),
 		dedicatedNames: map[string]struct{}{
