@@ -38,15 +38,25 @@ const (
 	authUser       = "prompt-jail"
 )
 
-// Config describes the inbound access listener and its current policy.
-// The routes map contains agent container ports keyed by exact host name.
+// Config is the complete access file supplied at startup or reload.
 type Config struct {
-	Listen            netip.AddrPort    `json:"listen"`
-	AgentContainer    netip.Addr        `json:"agent_container"`
-	UserFacingSSHPort uint16            `json:"user_facing_ssh_port"`
-	UserFacingSSH     bool              `json:"user_facing_ssh"`
-	Token             string            `json:"token"`
-	Routes            map[string]uint16 `json:"routes"`
+	EndpointConfig
+	AccessPolicy
+}
+
+// EndpointConfig describes addresses and ports fixed for a listener's life.
+type EndpointConfig struct {
+	Listen            netip.AddrPort `json:"listen"`
+	AgentContainer    netip.Addr     `json:"agent_container"`
+	UserFacingSSHPort uint16         `json:"user_facing_ssh_port"`
+}
+
+// AccessPolicy describes the settings that can change while access runs.
+// Routes maps exact host names to agent container ports.
+type AccessPolicy struct {
+	UserFacingSSH bool              `json:"user_facing_ssh"`
+	Token         string            `json:"token"`
+	Routes        map[string]uint16 `json:"routes"`
 }
 
 // Server serves the reverse proxy and user-facing SSH on one listener.
@@ -71,7 +81,7 @@ type endpoints struct {
 	userFacingSSHPort uint16
 }
 
-func (c Config) endpoints() endpoints {
+func (c EndpointConfig) endpoints() endpoints {
 	return endpoints{
 		listen:            netip.AddrPortFrom(c.Listen.Addr().Unmap(), c.Listen.Port()),
 		agentContainer:    c.AgentContainer.Unmap(),
@@ -151,7 +161,7 @@ func newServer(config Config) (*Server, error) {
 		ResponseHeaderTimeout:  headerTimeout,
 		MaxResponseHeaderBytes: 64 << 10,
 	}
-	if err := s.Update(config); err != nil {
+	if err := s.applyPolicy(config.AccessPolicy); err != nil {
 		return nil, err
 	}
 	s.http = &http.Server{
@@ -213,14 +223,18 @@ func (s *Server) Update(config Config) error {
 	if config.endpoints() != s.endpoints {
 		return errors.New("the listener, agent container address and user-facing SSH port can change only at startup")
 	}
-	if !tokenPattern.MatchString(config.Token) {
+	return s.applyPolicy(config.AccessPolicy)
+}
+
+func (s *Server) applyPolicy(settings AccessPolicy) error {
+	if !tokenPattern.MatchString(settings.Token) {
 		return errors.New("the access token must have 32 to 256 URL-safe letters, digits, hyphens or underscores")
 	}
 	next := policy{
-		token:  sha256.Sum256([]byte(config.Token)),
-		routes: make(map[string]route, len(config.Routes)),
+		token:  sha256.Sum256([]byte(settings.Token)),
+		routes: make(map[string]route, len(settings.Routes)),
 	}
-	for host, port := range config.Routes {
+	for host, port := range settings.Routes {
 		name, err := hostname.Normalize(host)
 		if err != nil || !strings.Contains(name, ".") || port == 0 {
 			return fmt.Errorf("access route %q needs a host name with at least two labels and a nonzero port", host)
@@ -230,7 +244,7 @@ func (s *Server) Update(config Config) error {
 		}
 		next.routes[name] = route{port, s.proxy(port)}
 	}
-	if config.UserFacingSSH {
+	if settings.UserFacingSSH {
 		if s.userFacingSSHPort == 0 {
 			return errors.New("set user_facing_ssh_port before enabling user_facing_ssh")
 		}
