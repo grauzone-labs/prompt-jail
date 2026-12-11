@@ -46,7 +46,7 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 		return nil
 	}
 	for _, entry := range cfg.TCPForwards {
-		host, err := hostName(entry.Host)
+		host, err := NormalizeHostName(entry.Host)
 		if err != nil {
 			return fmt.Errorf("TCP forward host %q %w: use a DNS host name for the destination", entry.Host, err)
 		}

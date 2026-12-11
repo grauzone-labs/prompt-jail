@@ -293,6 +293,13 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(stop)
+	var reload <-chan os.Signal
+	if o.accessConfig != "" {
+		reloadSignal := make(chan os.Signal, 1)
+		signal.Notify(reloadSignal, syscall.SIGHUP)
+		defer signal.Stop(reloadSignal)
+		reload = reloadSignal
+	}
 	g, err := gateway.Start(cfg)
 	if err != nil {
 		return fail("%s", startProblem(err))
@@ -301,25 +308,17 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	panicStatus = stoppedMessage
 	var inbound *access.Server
 	var inboundDone <-chan struct{}
-	var reload <-chan os.Signal
-	var inboundOptions access.Options
 	if o.accessConfig != "" {
-		reloadSignal := make(chan os.Signal, 1)
-		signal.Notify(reloadSignal, syscall.SIGHUP)
-		defer signal.Stop(reloadSignal)
-		reload = reloadSignal
-		config, err := readAccessFile(o.accessConfig, o.listen)
+		inbound, err = loadAccess(o.accessConfig, o.listen, nil)
 		if err != nil {
-			return fail("%s", err)
+			fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s\n", terminal.Line(err.Error()))
 		}
-		inboundOptions = config.Options
-		inbound, err = access.Start(inboundOptions, config.Policy)
-		if err != nil {
-			return fail("%s", err)
-		}
-		defer inbound.Close()
-		inboundDone = inbound.Done()
 	}
+	defer func() {
+		if inbound != nil {
+			inbound.Close()
+		}
+	}()
 
 	switch cfg.Mode {
 	case gateway.ModeNone:
@@ -342,6 +341,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		}
 	}
 	if inbound != nil {
+		inboundDone = inbound.Done()
 		if err := writeOutput("Listening for access on %v\n", inbound.Address()); err != nil {
 			return fail("%v", err)
 		}
@@ -351,11 +351,19 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		case <-stop:
 			return commandline.ExitOK
 		case <-reload:
-			if err := reloadAccess(o.accessConfig, o.listen, inboundOptions, inbound); err != nil {
+			inbound, err = loadAccess(o.accessConfig, o.listen, inbound)
+			if err != nil {
 				fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s\n", terminal.Line(err.Error()))
+			} else if inboundDone == nil {
+				inboundDone = inbound.Done()
+				if err := writeOutput("Listening for access on %v\n", inbound.Address()); err != nil {
+					return fail("%v", err)
+				}
 			}
 		case <-inboundDone:
-			return fail("inbound access stopped: %v", inbound.Err())
+			fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s\n", terminal.Line(inbound.Err().Error()))
+			inbound.Close()
+			inbound, inboundDone = nil, nil
 		case <-g.Failed():
 			return reportGatewayFailure(stderr, g.Err())
 		}

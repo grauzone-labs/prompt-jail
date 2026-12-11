@@ -20,74 +20,81 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
+	"github.com/grauzone-labs/prompt-jail/internal/gateway"
 	"golang.org/x/net/netutil"
 )
 
 const (
-	accessHeader   = "Prompt-Jail-Access"
 	maxConnections = 512
 	headerTimeout  = 10 * time.Second
 	dialTimeout    = 10 * time.Second
+	authUser       = "prompt-jail"
 )
 
-// Options are the addresses established by the backend at startup.
-type Options struct {
-	Listen        netip.AddrPort `json:"listen"`
-	Agent         netip.Addr     `json:"agent"`
-	SSHListenPort uint16         `json:"ssh_listen_port"`
-	SSHAgentPort  uint16         `json:"ssh_agent_port"`
+// Config describes the inbound access listener and its current policy.
+// The routes map contains agent container ports keyed by exact host name.
+type Config struct {
+	Listen            netip.AddrPort    `json:"listen"`
+	AgentContainer    netip.Addr        `json:"agent_container"`
+	UserFacingSSHPort uint16            `json:"user_facing_ssh_port"`
+	UserFacingSSH     bool              `json:"user_facing_ssh"`
+	Token             string            `json:"token"`
+	Routes            map[string]uint16 `json:"routes"`
 }
 
-// Policy is the workstation's current access configuration. A route maps
-// one exact host name to a port on the agent container. SSH defaults to off.
-type Policy struct {
-	Token      string            `json:"token"`
-	Routes     map[string]uint16 `json:"routes"`
-	SSHEnabled bool              `json:"ssh_enabled"`
-}
-
-// Server is the gateway's running inbound access listener.
+// Server serves the reverse proxy and user-facing SSH on one listener.
 type Server struct {
-	agent     netip.Addr
-	listener  net.Listener
-	http      *http.Server
-	transport *http.Transport
-	policy    atomic.Pointer[httpPolicy]
-	ctx       context.Context
-	cancel    context.CancelFunc
-	done      chan struct{}
-	err       error // published by closing done
+	listen            netip.AddrPort
+	agentContainer    netip.Addr
+	userFacingSSHPort uint16
+	listener          net.Listener
+	http              *http.Server
+	transport         *http.Transport
+	done              chan struct{}
+	err               error // published by closing done
 
-	mu        sync.Mutex // serializes policy changes and shutdown
-	sshListen netip.AddrPort
-	sshTarget netip.AddrPort
-	ssh       *sshRelay
-	closed    bool
+	mu     sync.Mutex
+	policy policy
+	active map[*http.Request]activeRequest
+	closed bool
 }
 
-type httpPolicy struct {
+type policy struct {
 	token  [sha256.Size]byte
-	routes map[string]*httputil.ReverseProxy
+	routes map[string]route
 }
 
-// Start serves the initial policy. Listen is a concrete address on the
-// gateway's workstation-facing interface. The backend must keep that
-// interface unreachable from the agent container.
-func Start(options Options, policy Policy) (*Server, error) {
-	listen := options.Listen.Addr().Unmap()
-	agent := options.Agent.Unmap()
-	if !validAddress(listen) || !validAddress(agent) || listen == agent {
+type route struct {
+	port  uint16
+	serve http.Handler
+}
+
+type activeRequest struct {
+	host   string
+	conn   net.Conn
+	cancel context.CancelFunc
+}
+
+type accessConnKey struct{}
+
+// Start opens a concrete address on the gateway's workstation-facing
+// interface. The backend keeps that interface unreachable from the agent
+// container.
+func Start(config Config) (*Server, error) {
+	listen := config.Listen.Addr().Unmap()
+	agentContainer := config.AgentContainer.Unmap()
+	if !validAddress(listen) || !validAddress(agentContainer) || listen == agentContainer {
 		return nil, errors.New("inbound access needs distinct concrete listener and agent container addresses")
 	}
-	if (options.SSHListenPort == 0) != (options.SSHAgentPort == 0) {
-		return nil, errors.New("configure both SSH ports together")
+	s := &Server{
+		listen:            netip.AddrPortFrom(listen, config.Listen.Port()),
+		agentContainer:    agentContainer,
+		userFacingSSHPort: config.UserFacingSSHPort,
+		active:            make(map[*http.Request]activeRequest),
+		done:              make(chan struct{}),
 	}
-	s := &Server{agent: agent, done: make(chan struct{})}
-	s.sshListen = netip.AddrPortFrom(listen, options.SSHListenPort)
-	s.sshTarget = netip.AddrPortFrom(agent, options.SSHAgentPort)
 	s.transport = &http.Transport{
 		DialContext:            s.dialHTTP,
 		MaxIdleConns:           32,
@@ -95,20 +102,13 @@ func Start(options Options, policy Policy) (*Server, error) {
 		ResponseHeaderTimeout:  headerTimeout,
 		MaxResponseHeaderBytes: 64 << 10,
 	}
-	address := netip.AddrPortFrom(listen, options.Listen.Port())
-	listener, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(address))
+	if err := s.Update(config); err != nil {
+		return nil, err
+	}
+	listener, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(s.listen))
 	if err != nil {
 		return nil, fmt.Errorf("cannot listen for inbound access: %w", err)
 	}
-	if listener.Addr().(*net.TCPAddr).AddrPort().Port() == options.SSHListenPort {
-		listener.Close()
-		return nil, errors.New("inbound HTTP and SSH need different listener ports")
-	}
-	if err := s.SetPolicy(policy); err != nil {
-		listener.Close()
-		return nil, err
-	}
-	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.listener = netutil.LimitListener(listener, maxConnections)
 	s.http = &http.Server{
 		Handler:                      http.HandlerFunc(s.serveHTTP),
@@ -117,7 +117,6 @@ func Start(options Options, policy Policy) (*Server, error) {
 		MaxHeaderBytes:               64 << 10,
 		DisableGeneralOptionsHandler: true,
 		ErrorLog:                     quietHTTPLog,
-		BaseContext:                  func(net.Listener) context.Context { return s.ctx },
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			return context.WithValue(ctx, accessConnKey{}, conn)
 		},
@@ -135,12 +134,12 @@ func validAddress(address netip.Addr) bool {
 	return address.Zone() == "" && (address.IsGlobalUnicast() || address.IsLoopback())
 }
 
-// Address returns the HTTP listener address, including an assigned port.
+// Address returns the listener address, including an assigned port.
 func (s *Server) Address() netip.AddrPort {
 	return s.listener.Addr().(*net.TCPAddr).AddrPort()
 }
 
-// Done closes when the HTTP listener stops serving.
+// Done closes when the listener stops serving.
 func (s *Server) Done() <-chan struct{} { return s.done }
 
 // Err returns the listener's error after Done closes.
@@ -149,16 +148,16 @@ func (s *Server) Err() error {
 	return s.err
 }
 
-// Close stops the inbound listeners and their connections.
+// Close stops the listener and its connections, including tunnels and
+// upgrades that the HTTP server handed off.
 func (s *Server) Close() {
 	s.mu.Lock()
 	s.closed = true
-	if s.ssh != nil {
-		s.ssh.close()
-		s.ssh = nil
+	for _, request := range s.active {
+		request.cancel()
+		request.conn.Close()
 	}
 	s.mu.Unlock()
-	s.cancel()
 	s.http.Close()
 	<-s.done
 	s.transport.CloseIdleConnections()
@@ -166,62 +165,58 @@ func (s *Server) Close() {
 
 var (
 	tokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{32,256}$`)
-	hostLabel    = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 	quietHTTPLog = log.New(io.Discard, "", 0)
 )
 
-type accessConnKey struct{}
-
-func canonicalHost(name string) (string, bool) {
-	name = strings.TrimSuffix(name, ".")
-	if len(name) > 253 {
-		return "", false
+// Update applies a complete access policy, leaving the previous policy in
+// place if validation fails. A change to a token or route that authorized
+// an active request closes that connection.
+func (s *Server) Update(config Config) error {
+	if netip.AddrPortFrom(config.Listen.Addr().Unmap(), config.Listen.Port()) != s.listen ||
+		config.AgentContainer.Unmap() != s.agentContainer || config.UserFacingSSHPort != s.userFacingSSHPort {
+		return errors.New("the listener, agent container address and user-facing SSH port can change only at startup")
 	}
-	if _, err := netip.ParseAddr(name); err == nil {
-		return "", false
-	}
-	for label := range strings.SplitSeq(name, ".") {
-		if !hostLabel.MatchString(label) {
-			return "", false
-		}
-	}
-	return strings.ToLower(name), true
-}
-
-// SetPolicy validates a replacement for future HTTP requests and switches
-// the SSH relay on or off. A failed update keeps the existing policy.
-func (s *Server) SetPolicy(policy Policy) error {
-	if !tokenPattern.MatchString(policy.Token) {
+	if !tokenPattern.MatchString(config.Token) {
 		return errors.New("the access token must have 32 to 256 URL-safe letters, digits, hyphens or underscores")
 	}
-	next := &httpPolicy{
-		token:  sha256.Sum256([]byte(policy.Token)),
-		routes: make(map[string]*httputil.ReverseProxy, len(policy.Routes)),
+	next := policy{
+		token:  sha256.Sum256([]byte(config.Token)),
+		routes: make(map[string]route, len(config.Routes)+1),
 	}
-	for host, port := range policy.Routes {
-		name, valid := canonicalHost(host)
-		if !valid || port == 0 {
+	for host, port := range config.Routes {
+		name, err := gateway.NormalizeHostName(host)
+		if err != nil || port == 0 {
 			return fmt.Errorf("access route %q needs a host name and a nonzero port", host)
 		}
 		if _, present := next.routes[name]; present {
 			return fmt.Errorf("access route %q names a host already configured", host)
 		}
-		next.routes[name] = s.proxy(port)
+		next.routes[name] = route{port, s.proxy(port)}
 	}
+	if config.UserFacingSSH {
+		if s.userFacingSSHPort == 0 {
+			return errors.New("configure the agent container port before enabling user-facing SSH")
+		}
+		next.routes[userFacingSSHAuthority] = route{s.userFacingSSHPort, http.HandlerFunc(s.serveUserFacingSSH)}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return net.ErrClosed
 	}
-	if err := s.setSSH(policy.SSHEnabled); err != nil {
-		return err
+	for _, request := range s.active {
+		if next.token != s.policy.token || next.routes[request.host].port != s.policy.routes[request.host].port {
+			request.cancel()
+			request.conn.Close()
+		}
 	}
-	s.policy.Store(next)
+	s.policy = next
 	return nil
 }
 
 func (s *Server) proxy(port uint16) *httputil.ReverseProxy {
-	target := &url.URL{Scheme: "http", Host: netip.AddrPortFrom(s.agent, port).String()}
+	target := &url.URL{Scheme: "http", Host: netip.AddrPortFrom(s.agentContainer, port).String()}
 	return &httputil.ReverseProxy{
 		Transport: s.transport,
 		ErrorLog:  quietHTTPLog,
@@ -235,7 +230,7 @@ func (s *Server) proxy(port uint16) *httputil.ReverseProxy {
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.Out.Host = r.In.Host
-			r.Out.Header.Del(accessHeader)
+			r.Out.Header.Del("Authorization")
 			r.Out.Trailer = nil
 			r.SetXForwarded()
 		},
@@ -244,59 +239,107 @@ func (s *Server) proxy(port uint16) *httputil.ReverseProxy {
 
 func (s *Server) dialHTTP(ctx context.Context, network, address string) (net.Conn, error) {
 	target, err := netip.ParseAddrPort(address)
-	if err != nil || network != "tcp" || target.Addr() != s.agent {
+	if err != nil || network != "tcp" || target.Addr() != s.agentContainer {
 		return nil, errors.New("inbound access can only dial the agent container")
 	}
+	return dialAgentContainer(ctx, target)
+}
+
+func dialAgentContainer(ctx context.Context, target netip.AddrPort) (net.Conn, error) {
 	dialer := net.Dialer{Timeout: dialTimeout}
 	return dialer.DialContext(ctx, "tcp", target.String())
 }
 
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	policy := s.policy.Load()
-	tokens := r.Header.Values(accessHeader)
-	if len(tokens) != 1 || !validToken(tokens[0], policy.token) {
+	host, err := routeHost(r)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if !sameBrowserOrigin(r) {
+		http.Error(w, "Cross-origin tool requests are refused.", http.StatusForbidden)
+		return
+	}
+	user, token, basic := r.BasicAuth()
+	digest := sha256.Sum256([]byte(token))
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		http.Error(w, "Inbound access is closed.", http.StatusServiceUnavailable)
+		return
+	}
+	if !basic || user != authUser || len(r.Header.Values("Authorization")) != 1 ||
+		subtle.ConstantTimeCompare(digest[:], s.policy.token[:]) != 1 {
+		s.mu.Unlock()
+		w.Header().Set("WWW-Authenticate", `Basic realm="prompt-jail"`)
 		http.Error(w, "The per-sandbox access token is required.", http.StatusUnauthorized)
 		return
 	}
-	// Only requests to this listener's own host names go to a service.
-	// CONNECT and absolute-form targets belong to forward proxies.
-	if r.Method == http.MethodConnect || !strings.HasPrefix(r.RequestURI, "/") || r.URL.Host != "" {
-		http.Error(w, "Use an HTTP request to a configured host name.", http.StatusBadRequest)
+	target, allowed := s.policy.routes[host]
+	if !allowed {
+		s.mu.Unlock()
+		http.NotFound(w, r)
 		return
 	}
-	host, ok := requestHost(r.Host)
-	if proxy := policy.routes[host]; ok && proxy != nil {
-		if r.Header.Get("Upgrade") != "" {
-			// The HTTP server stops tracking an upgraded connection after
-			// handing it to the proxy. Close it when the gateway stops.
-			conn := r.Context().Value(accessConnKey{}).(net.Conn)
-			stop := context.AfterFunc(s.ctx, func() { conn.Close() })
-			defer stop()
+	ctx, cancel := context.WithCancel(r.Context())
+	s.active[r] = activeRequest{host, r.Context().Value(accessConnKey{}).(net.Conn), cancel}
+	s.mu.Unlock()
+
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		delete(s.active, r)
+		s.mu.Unlock()
+	}()
+	target.serve.ServeHTTP(w, r.WithContext(ctx))
+}
+
+func routeHost(r *http.Request) (string, error) {
+	if r.Method == http.MethodConnect {
+		if r.ProtoMajor == 1 && r.RequestURI == userFacingSSHAuthority && r.Host == userFacingSSHAuthority &&
+			r.ContentLength == 0 && len(r.TransferEncoding) == 0 {
+			return userFacingSSHAuthority, nil
 		}
-		proxy.ServeHTTP(w, r)
-		return
+		return "", errors.New("CONNECT is reserved for user-facing SSH")
 	}
-	http.NotFound(w, r)
-}
-
-func validToken(token string, expected [sha256.Size]byte) bool {
-	hash := sha256.Sum256([]byte(token))
-	return subtle.ConstantTimeCompare(hash[:], expected[:]) == 1
-}
-
-func requestHost(authority string) (string, bool) {
-	host := authority
-	if strings.Contains(authority, ":") {
+	if !strings.HasPrefix(r.RequestURI, "/") || r.URL.Host != "" {
+		return "", errors.New("use an HTTP request to a configured host name")
+	}
+	host := r.Host
+	if strings.Contains(host, ":") {
 		var port string
 		var err error
-		host, port, err = net.SplitHostPort(authority)
-		if err != nil || strings.HasPrefix(authority, "[") {
-			return "", false
+		host, port, err = net.SplitHostPort(host)
+		if err != nil || strings.HasPrefix(r.Host, "[") {
+			return "", errors.New("the Host header needs a host name and an optional port")
 		}
 		if value, err := strconv.ParseUint(port, 10, 16); err != nil || value == 0 {
-			return "", false
+			return "", errors.New("the Host header has an invalid port")
 		}
 	}
-	return canonicalHost(host)
+	name, err := gateway.NormalizeHostName(host)
+	if err != nil {
+		return "", errors.New("the Host header needs a host name")
+	}
+	return name, nil
+}
+
+// Browsers can send cached Basic credentials automatically. Only a
+// same-origin page or a user-initiated visit may use them. Non-browser
+// clients can supply their credentials without browser metadata.
+func sameBrowserOrigin(r *http.Request) bool {
+	for _, site := range r.Header.Values("Sec-Fetch-Site") {
+		if site != "same-origin" && site != "none" {
+			return false
+		}
+	}
+	for _, value := range r.Header.Values("Origin") {
+		origin, err := url.Parse(value)
+		if err != nil || origin.Scheme != "http" || origin.User != nil ||
+			!strings.EqualFold(origin.Host, r.Host) || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
+			return false
+		}
+	}
+	return true
 }
