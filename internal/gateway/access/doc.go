@@ -16,6 +16,6 @@
 //
 // Keep access dials pinned to the agent container address from startup.
 // Test changed listener and configuration limits at their boundaries.
-// Run the request-target and browser-origin fuzz tests after changing
-// the corresponding checks.
+// Run FuzzAccessRequestTarget and FuzzAccessBrowserOrigin after changing
+// the corresponding request checks.
 package access

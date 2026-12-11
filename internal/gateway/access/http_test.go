@@ -326,6 +326,26 @@ func TestAccessKeepsBrowserRestrictionsOnToolResponses(t *testing.T) {
 	}
 }
 
+func TestAccessToolResponseStaysUncacheableAfterEarlyHints(t *testing.T) {
+	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		w.Header().Set("Last-Modified", "Wed, 01 Jan 2025 00:00:00 GMT")
+		io.WriteString(w, "editor")
+	}))
+	server := proxyAccessTo(t, upstream)
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	response, err := client.Do(newToolRequest(t, server, "/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if policy := response.Header.Values("Cache-Control"); response.StatusCode != http.StatusOK || len(policy) != 1 || policy[0] != "no-store" {
+		t.Errorf("final status and cache policy = %d, %v, want 200 and only no-store", response.StatusCode, policy)
+	}
+}
+
 func serveTestTool(t *testing.T, handler http.Handler) *httptest.Server {
 	t.Helper()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 3)})

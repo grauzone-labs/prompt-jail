@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/grauzone-labs/prompt-jail/internal/gateway/access"
 )
@@ -39,7 +40,8 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 	if err := checkAccessFileMode(path, info.Mode()); err != nil {
 		return config, err
 	}
-	file, err := os.Open(path)
+	// Non-blocking open also covers a FIFO replacing the checked path.
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return config, fmt.Errorf("cannot open access configuration %q: %w", path, withoutPath(err))
 	}
@@ -77,7 +79,7 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 		case errors.As(err, &wrongType):
 			return config, fmt.Errorf("invalid JSON value at byte %d in the access configuration", wrongType.Offset)
 		case strings.HasPrefix(err.Error(), "json: unknown field "):
-			return config, errors.New("the access configuration has an unknown field: use listen, agent_container, token, routes, user_facing_ssh_port and user_facing_ssh")
+			return config, errors.New("the access configuration has an unknown field. See Inbound access in README.md for the supported fields")
 		default:
 			return config, errors.New("invalid access configuration JSON")
 		}
