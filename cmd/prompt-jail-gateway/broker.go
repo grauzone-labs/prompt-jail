@@ -101,6 +101,9 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if status.Audit.Problem != "" {
 			fmt.Fprintf(stderr, "prompt-jail-gateway: warning: %s. Run broker rotate-audit to preserve the file and resume.\n", status.Audit.Problem)
 		}
+		if status.Audit.DirectorySyncPending {
+			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: Git is unavailable until the audit directory can be synced to disk.")
+		}
 		if status.Audit.Moved {
 			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the Git audit file was moved or deleted. Restore the original file to its configured path. If it is gone, restart the gateway and hand the tokens over again.")
 		}
@@ -122,7 +125,7 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			return commandline.ExitFailure, err
 		}
 		if !rotation.Durable {
-			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the audit file was rotated, but the directory change could not be synced to disk.")
+			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the audit file was rotated. Git is unavailable until the audit directory can be synced to disk.")
 		}
 		if _, err := fmt.Fprintln(stdout, rotation.Archive); err != nil {
 			return commandline.ExitFailure, errors.New("cannot write the credential broker audit archive path")

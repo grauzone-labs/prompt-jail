@@ -165,7 +165,7 @@ podman exec example-gateway \
   prompt-jail-gateway broker rotate-audit /run/prompt-jail/credentials.sock
 ```
 
-The command prints the previous file's path, with `.previous` appended. Before rotating again, have the workstation or server administrator collect the previous file from the audit volume and move it to storage outside that volume. The gateway records new events at the configured path with fresh allowances. If the gateway has replaced the file but cannot confirm the directory change reached disk, the command still prints the archive path and warns on standard error.
+The command prints the previous file's path, with `.previous` appended. Before rotating again, have the workstation or server administrator collect the previous file from the audit volume and move it to storage outside that volume. The gateway records new events at the configured path with fresh allowances. If the gateway has replaced the file but cannot confirm the directory change reached disk, the command still prints the archive path and warns on standard error. Status then shows `directorySyncPending: true`. The gateway retries the sync on the next Git request and returns 503 while it continues to fail.
 
 If rotation fails before it prints an archive path, check the volume's free space and look for filesystem I/O errors. Verify that the gateway user can write to the audit directory and that the filesystem supports hard links and directory sync. Retry rotation after fixing the volume.
 

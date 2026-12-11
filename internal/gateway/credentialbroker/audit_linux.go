@@ -43,18 +43,9 @@ func OpenAudit(path string, warnings io.Writer) (*AuditFile, error) {
 	if info.Size() > AuditFileLimit || audit.readUsage() != nil {
 		audit.problem = errAuditUnreadable
 	} else if err := syncAuditDirectory(path); err != nil {
-		audit.problem = errAuditSyncFailed
+		audit.directorySyncPending = true
 	}
 	return audit, nil
-}
-
-func syncAuditDirectory(path string) error {
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }
 
 func rotateAuditFile(current *os.File, path string) (_ *os.File, _ string, rotationErr error) {

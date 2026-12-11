@@ -100,6 +100,32 @@ func TestAuditFileStopsAfterUnrepairableWrites(t *testing.T) {
 	}
 }
 
+func TestAuditFileRetriesUnconfirmedDirectorySyncBeforeWriting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	audit, err := OpenAudit(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { audit.Close() })
+	// A rename can succeed even when the subsequent directory sync fails.
+	audit.directorySyncPending = true
+	err = audit.retryDirectorySync(func(name string) error {
+		if name != path {
+			t.Errorf("sync path = %q, want %q", name, path)
+		}
+		return io.ErrUnexpectedEOF
+	})
+	if !errors.Is(err, errAuditDirectorySync) || !audit.status().DirectorySyncPending {
+		t.Fatalf("failed directory sync was treated as durable: %v", err)
+	}
+	if err := audit.record(auditEvent{Event: auditCredentialUse}); err != nil {
+		t.Fatalf("record did not recover once a directory sync succeeded: %v", err)
+	}
+	if status := audit.status(); status.DirectorySyncPending || status.CredentialUse.Bytes == 0 {
+		t.Fatalf("successful retry did not resume audit logging: %+v", status)
+	}
+}
+
 func TestAuditFileKeepsExhaustionAfterAnInterruptedAppend(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	const line = "{\"version\":1,\"event\":\"git-credential-use\"}\n"

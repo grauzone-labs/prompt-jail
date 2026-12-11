@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -45,6 +46,7 @@ var (
 	errAuditDirectoryReadOnly = errors.New("the credential broker audit directory must be writable by the gateway user to rotate the file")
 	errAuditUnreadable        = errors.New("the credential broker audit file cannot be read")
 	errAuditSyncFailed        = errors.New("the credential broker could not sync the audit file to disk")
+	errAuditDirectorySync     = errors.New("the credential broker could not sync the audit directory to disk")
 	errAuditRepairFailed      = errors.New("the credential broker could not roll back an incomplete audit write")
 	errAuditMoved             = errors.New("the credential broker audit file was moved or deleted. Restore the original file before rotating, or restart the gateway if the file is gone")
 )
@@ -63,14 +65,15 @@ type auditEvent struct {
 // AuditFile appends Git events to a gateway-owned file. Manual rotation
 // preserves the previous file and resets the allowances while the gateway runs.
 type AuditFile struct {
-	mu          sync.Mutex
-	file        *os.File
-	path        string
-	warnings    io.Writer
-	problem     error
-	credential  auditAllowance
-	destination auditAllowance
-	other       auditAllowance
+	mu                   sync.Mutex
+	file                 *os.File
+	path                 string
+	warnings             io.Writer
+	problem              error
+	directorySyncPending bool
+	credential           auditAllowance
+	destination          auditAllowance
+	other                auditAllowance
 }
 
 type auditAllowance struct {
@@ -80,11 +83,12 @@ type auditAllowance struct {
 
 // AuditStatus reports the allowances for each class of Git events.
 type AuditStatus struct {
-	Moved               bool                 `json:"moved"`
-	Problem             string               `json:"problem,omitempty"`
-	CredentialUse       AuditAllowanceStatus `json:"credentialUse"`
-	DestinationRefusals AuditAllowanceStatus `json:"destinationRefusals"`
-	OtherRefusals       AuditAllowanceStatus `json:"otherRefusals"`
+	DirectorySyncPending bool                 `json:"directorySyncPending,omitempty"`
+	Moved                bool                 `json:"moved"`
+	Problem              string               `json:"problem,omitempty"`
+	CredentialUse        AuditAllowanceStatus `json:"credentialUse"`
+	DestinationRefusals  AuditAllowanceStatus `json:"destinationRefusals"`
+	OtherRefusals        AuditAllowanceStatus `json:"otherRefusals"`
 }
 
 // AuditAllowanceStatus reports space used, its limit and whether a record
@@ -154,10 +158,11 @@ func (a *AuditFile) status() AuditStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	status := AuditStatus{
-		Moved:               a.file != nil && !auditPathMatches(a.file, a.path),
-		CredentialUse:       a.credential.AuditAllowanceStatus,
-		DestinationRefusals: a.destination.AuditAllowanceStatus,
-		OtherRefusals:       a.other.AuditAllowanceStatus,
+		DirectorySyncPending: a.directorySyncPending,
+		Moved:                a.file != nil && !auditPathMatches(a.file, a.path),
+		CredentialUse:        a.credential.AuditAllowanceStatus,
+		DestinationRefusals:  a.destination.AuditAllowanceStatus,
+		OtherRefusals:        a.other.AuditAllowanceStatus,
 	}
 	if a.problem != nil {
 		status.Problem = a.problem.Error()
@@ -204,6 +209,9 @@ func (a *AuditFile) record(event auditEvent) error {
 	}
 	if !auditPathMatches(a.file, a.path) {
 		return errAuditMoved
+	}
+	if err := a.retryDirectorySync(syncAuditDirectory); err != nil {
+		return err
 	}
 	allowance := a.allowance(event)
 	if allowance == nil {
@@ -254,11 +262,32 @@ func (a *AuditFile) rotate() (string, error) {
 	a.file.Close()
 	a.file = next
 	a.problem = nil
+	a.directorySyncPending = err != nil
 	for _, allowance := range []*auditAllowance{&a.credential, &a.destination, &a.other} {
 		allowance.Bytes = 0
 		allowance.Exhausted = false
 	}
 	return archive, err
+}
+
+func (a *AuditFile) retryDirectorySync(syncDirectory func(string) error) error {
+	if !a.directorySyncPending {
+		return nil
+	}
+	if err := syncDirectory(a.path); err != nil {
+		return errors.Join(errAuditDirectorySync, err)
+	}
+	a.directorySyncPending = false
+	return nil
+}
+
+func syncAuditDirectory(path string) error {
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 func auditLine(event auditEvent) ([]byte, error) {
