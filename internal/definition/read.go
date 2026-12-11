@@ -104,7 +104,7 @@ func (r *reader) quotedTag(node *yaml.Node) (shown string, hasTag bool) {
 	}
 	tagged := node.Style&yaml.TaggedStyle != 0
 	// The full tag can be an address. Check it before cutting the spelling
-	// from the source line, which could cut off the "@".
+	// from the source line, which could cut off the credential separators.
 	if tagged && couldContainAddressCredentials(node.Tag) {
 		return omittedValue, true
 	}

@@ -355,10 +355,14 @@ steps:
 
 func TestPreviewKeepsRejectedDownloadCredentialsOffBothStreams(t *testing.T) {
 	const urlField = "      url: "
+	const hiddenURL = `field "url" of a download step: the address`
 	for _, tc := range []struct{ name, source, subject, want string }{
-		{"userinfo", urlField + "https://private-user:private-password@example.com/uv", `field "url" of a download step: [value omitted to protect credentials]`, "Put the host name directly after"},
+		{"userinfo", urlField + "https://private-user:private-password@example.com/uv?token=private-signature#private-fragment", hiddenURL, "Put the host name directly after"},
+		{"query and fragment", urlField + "https://example.com/uv?X-Amz-Signature=private-signature#private-fragment", hiddenURL, "Remove it"},
+		{"signature query without a path", urlField + "https://example.com?token=private-signature", hiddenURL, `before any "?" or "#"`},
+		{"fragment without a query", urlField + "https://example.com/uv#private-fragment", hiddenURL, "Remove it"},
 		{"slash in password", urlField + "https://private-user:private/word@example.com/uv", `field "url"`, "Remove any user name, password or port"},
-		{"query without a path", urlField + "https://example.com?token=private-user:private-password@other.example", `field "url" of a download step: [value omitted to protect credentials]`, `before any "?" or "#"`},
+		{"query without a path", urlField + "https://example.com?token=private-user:private-password@other.example", hiddenURL, `before any "?" or "#"`},
 		{"mapping", urlField + "{address: https://private-user:private-password@example.com/uv}", `field "url"`, "not a set of fields"},
 		{"sequence", urlField + "[https://private-user:private-password@example.com/uv]", `field "url"`, "not a list"},
 		{"tag and tab", urlField + "!!str\thttps://private-user:private-password@example.com/uv", `field "url"`, "remove the tag"},
@@ -370,7 +374,7 @@ func TestPreviewKeepsRejectedDownloadCredentialsOffBothStreams(t *testing.T) {
 				file := writeDefinition(t, "invalid-address.yaml", typedOnly+"  - download:\n"+tc.source+
 					"\n      sha256: "+emptyFileChecksum+"\n      to: /usr/local/bin/uv\n")
 				got := promptJail(t, "definition", "preview", file, "--output", format)
-				for _, secret := range []string{"private-user", "private-password", "private/word"} {
+				for _, secret := range []string{"private-user", "private-password", "private/word", "private-signature", "private-fragment"} {
 					if strings.Contains(got.stdout, secret) || strings.Contains(got.stderr, secret) {
 						t.Error("preview exposed an address credential")
 					}

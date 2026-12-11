@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -579,12 +578,7 @@ func (r *reader) downloadAddress(node *yaml.Node) string {
 	const what = `field "url" of a download step`
 	return r.textWithForm(node, what, func(value string) string {
 		if _, wrong := downloadHost(value); wrong != "" {
-			shown, hidden := quotedAddress(value)
-			intro := what + " must be the https address of a file, such as https://example.com/downloads/tool, but"
-			if hidden {
-				intro = what + ":"
-			}
-			r.problem(node, "%s %s %s", intro, shown, wrong)
+			r.problem(node, "%s: the address %s", what, wrong)
 			return ""
 		}
 		return value
@@ -600,7 +594,7 @@ func downloadHost(address string) (string, string) {
 		if strings.HasPrefix(address, " ") {
 			return "", `has leading spaces. Remove leading spaces and start the address with "https://"`
 		}
-		return "", `does not start with "https://"`
+		return "", `does not start with "https://". Write the HTTPS address of a file, such as https://example.com/downloads/tool`
 	}
 	host, suffix := rest, ""
 	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
@@ -619,7 +613,7 @@ func downloadHost(address string) (string, string) {
 		}
 		return "", `holds a port behind the host name. Remove the ":" and the port number`
 	case host == "":
-		return "", `names no host behind "https://"`
+		return "", `names no host behind "https://". Put a full host name, such as example.com, directly after "https://"`
 	case !hasPath || file == "":
 		return "", `has no file path directly after the host name. Put a path that names a file, such as "/downloads/tool", before any "?" or "#"`
 	case strings.Contains(path, "#"):
@@ -642,11 +636,13 @@ func downloadHost(address string) (string, string) {
 	}
 	const allowed = "Behind the host name, an address in a definition holds letters from a to z, digits, " +
 		`the characters / . _ ~ - + , : @ = & ? and escapes from %20 to %7E`
-	char, _ := utf8.DecodeRuneInString(strings.TrimLeft(path, addressCharacters))
-	if char == ' ' {
+	other := strings.TrimLeft(path, addressCharacters)
+	if strings.HasPrefix(other, " ") {
 		return "", "holds a space, which an address writes as %20. " + allowed
 	}
-	return "", fmt.Sprintf("holds the character %s, which it cannot hold. %s", quoted(string(char)), allowed)
+	// The valid prefix is ASCII, so bytes and characters count the same.
+	position := len(address) - len(other) + 1
+	return "", fmt.Sprintf("holds a character outside the allowed set at position %d. %s", position, allowed)
 }
 
 // addressCharacters are the characters of the path and the query of an

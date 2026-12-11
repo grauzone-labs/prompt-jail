@@ -78,11 +78,11 @@ func (r *reader) hostList(node *yaml.Node, name string) []string {
 		host := r.textWithForm(entry, what, func(value string) string {
 			host, wrong := hostName(value)
 			if wrong != "" {
-				shown, hidden := quotedAddress(value)
-				if hidden {
-					wrong = `holds an "@". Write the host name without a scheme, user name, password, port or path`
+				if separator := hostCredentialSeparator(value); separator != "" {
+					r.problem(entry, "%s: %s contains %q. Write only the host name, such as api.example.com", what, omittedValue, separator)
+				} else {
+					r.problem(entry, "%s must be a full host name alone, such as api.example.com, but %s %s", what, quoted(value), wrong)
 				}
-				r.problem(entry, "%s must be a full host name alone, such as api.example.com, but %s %s", what, shown, wrong)
 			}
 			return host
 		})

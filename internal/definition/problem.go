@@ -23,23 +23,23 @@ const longestValueShown = 80
 // omittedValue stands in place of text that might contain credentials.
 const omittedValue = "[value omitted to protect credentials]"
 
-// couldContainAddressCredentials recognises text with a colon anywhere
-// before an "@", even without a scheme. An "@" alone is also used in
-// package names and paths.
-func couldContainAddressCredentials(text string) bool {
-	_, afterColon, _ := strings.Cut(text, ":")
-	return strings.ContainsRune(afterColon, '@')
+const queryFragmentSeparators = "?#"
+
+// hostCredentialSeparator returns the first separator that warrants hiding
+// a rejected host entry, including an "@" with no colon.
+func hostCredentialSeparator(text string) string {
+	if at := strings.IndexAny(text, "@"+queryFragmentSeparators); at >= 0 {
+		return text[at : at+1]
+	}
+	return ""
 }
 
-// quotedAddress hides a rejected address containing an "@", even without a
-// scheme or after an apparent path separator. A malformed address can put a
-// separator inside its credentials, so splitting it might expose them.
-// The boolean reports whether the address was omitted.
-func quotedAddress(address string) (shown string, hidden bool) {
-	if strings.ContainsRune(address, '@') {
-		return omittedValue, true
-	}
-	return quoted(address), false
+// couldContainAddressCredentials recognises query and fragment separators
+// even without a scheme. An "@" alone is used in package names and paths,
+// so it counts only after a colon.
+func couldContainAddressCredentials(text string) bool {
+	_, afterColon, _ := strings.Cut(text, ":")
+	return strings.ContainsAny(text, queryFragmentSeparators) || strings.ContainsRune(afterColon, '@')
 }
 
 // quoted formats a value for a diagnostic. It hides possible address
