@@ -12,7 +12,7 @@ The gateway's DNS and TLS forwarding services are separate from this endpoint. C
 
 Keep the provider file, management socket and audit file in gateway-owned paths outside the agent container. Use an absolute socket path in a directory dedicated to that gateway process. Create the directory with mode `0700` and give the gateway user ownership. Put the audit file, a regular file with mode `0600`, on the gateway's audit volume so events survive replacement of the gateway container. Collection and storage of runtime audit events are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
-Give the gateway user write access to the audit file's parent directory for live rotation. The gateway needs that access to create the replacement file and preserve the previous one.
+For live rotation, give the gateway user write access to the audit file's parent directory and use a filesystem that supports hard links. The gateway creates the replacement file there and preserves the previous one as a hard link.
 
 The provider configuration is a JSON array with one entry per connection.
 
@@ -87,7 +87,7 @@ In the same shell, wait until the gateway prints its Git endpoint. Check that th
 
 ```sh
 bin/prompt-jail-gateway broker status "$broker_dir/management/credentials.sock"
-curl -i 'http://127.0.0.1:8081/git/github.com/example-team/project.git/info/refs?service=git-upload-pack'
+curl --noproxy '*' -i 'http://127.0.0.1:8081/git/github.com/example-team/project.git/info/refs?service=git-upload-pack'
 cat "$broker_dir/git.jsonl"
 kill "$gateway_pid"
 wait "$gateway_pid"
@@ -151,6 +151,8 @@ The gateway appends Git events as JSON lines. Each event has a schema `version` 
 The audit file contains no authorization headers or request bodies. Out-of-scope destinations have a 3 MiB allowance (`destination-refusals`). Malformed requests and requests made before token handover have a separate 1 MiB allowance (`other-refusals`). Credential use has a 12 MiB allowance (`credential-use`). When an event cannot fit, the gateway uses reserved space to record the full allowance and returns 503 for affected requests until rotation. Other allowances can continue to record events. Restarting the gateway preserves usage and recorded exhaustion.
 
 Each file holds up to 16 MiB in total. The gateway syncs audit records to disk before contacting a provider. If Git reports a 503 for an audit write failure, check `broker status` for an exhausted allowance, `unreadable: true`, or `moved: true`. If the file was moved, restore the original file to its configured path. An unreadable audit file blocks Git while DNS and forwarding continue. To preserve an unreadable or full file and start a fresh one while keeping the tokens in memory, run `broker rotate-audit` through the management channel.
+
+If status reports none of these conditions, check that the audit volume has free space and is writable by the gateway user. Once writes succeed again, the next request can proceed without rotation.
 
 ```sh
 podman exec example-gateway \
