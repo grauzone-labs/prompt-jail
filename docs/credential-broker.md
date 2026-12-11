@@ -1,6 +1,8 @@
 # Credential broker
 
-A connected Git provider gives Git in the agent container access to a host and organisation using a brokered secret. The Git remote points to a dedicated HTTP endpoint on the gateway's internal network. The gateway checks each Git request against the connected provider and authenticates a separate HTTPS request using the token. Provider certificates are verified using the gateway's system trust store. Git receives the provider's Git protocol response. For a provider using a private certificate authority, include its public CA certificate in the gateway's trust store. `SSL_CERT_FILE` can point the gateway process at a CA bundle that includes that certificate.
+A connected Git provider gives Git in the agent container access to a host and organisation using a brokered secret. The Git remote points to a dedicated HTTP endpoint on the gateway's internal network. The gateway checks each Git request against the connected provider and authenticates a separate HTTPS request using the token. Git receives the provider's Git protocol response.
+
+The gateway verifies provider certificates against the system trust store. A binary-only image without a system trust store uses the fallback CA roots built into the gateway binary. For a provider using a private certificate authority, set `SSL_CERT_FILE` to a gateway-owned CA bundle with the public certificates the gateway should trust. [Go fallback roots](https://pkg.go.dev/golang.org/x/crypto/x509roots/fallback)
 
 The credential broker options and `broker` management commands require Linux. You can try the gateway binary on a Linux workstation. Starting the sandbox and gateway from the workstation CLI is part of the planned Podman lifecycle. [Issue #22](https://github.com/grauzone-labs/prompt-jail/issues/22)
 

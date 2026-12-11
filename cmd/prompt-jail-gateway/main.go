@@ -20,6 +20,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/pflag"
+	_ "golang.org/x/crypto/x509roots/fallback" // Provider trust in the binary-only image.
 
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
 	"github.com/grauzone-labs/prompt-jail/internal/gateway"

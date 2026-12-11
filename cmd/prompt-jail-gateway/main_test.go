@@ -2,15 +2,41 @@ package main
 
 import (
 	"bytes"
+	"crypto/x509"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/grauzone-labs/prompt-jail/internal/gateway"
 )
+
+func TestGatewayTrustsFallbackRootsWithoutSystemCertificates(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the binary-only gateway image runs on Linux")
+	}
+	const child = "PROMPT_JAIL_TEST_FALLBACK_ROOTS"
+	if os.Getenv(child) == "1" {
+		roots, err := x509.SystemCertPool()
+		if err != nil || roots == nil || roots.Equal(x509.NewCertPool()) {
+			t.Fatalf("the gateway did not load fallback roots: %v", err)
+		}
+		return
+	}
+	// Go initializes its root store at process startup. Run a child with
+	// the default certificate file and directories replaced by empty paths.
+	t.Setenv("SSL_CERT_FILE", filepath.Join(t.TempDir(), "no-certificates.pem"))
+	t.Setenv("SSL_CERT_DIR", t.TempDir())
+	t.Setenv(child, "1")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestGatewayTrustsFallbackRootsWithoutSystemCertificates$")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("checking the gateway's fallback roots: %v\n%s", err, output)
+	}
+}
 
 func TestReadProvidersRejectsAnOversizeFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "providers.json")
