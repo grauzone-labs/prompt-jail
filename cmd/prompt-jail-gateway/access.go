@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/grauzone-labs/prompt-jail/internal/gateway/access"
 )
@@ -49,7 +50,18 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&config); err != nil {
-		return config, errors.New("invalid access configuration JSON")
+		var syntax *json.SyntaxError
+		var wrongType *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &syntax):
+			return config, fmt.Errorf("invalid JSON at byte %d in the access configuration", syntax.Offset)
+		case errors.As(err, &wrongType):
+			return config, fmt.Errorf("invalid JSON value at byte %d in the access configuration", wrongType.Offset)
+		case strings.HasPrefix(err.Error(), "json: unknown field "):
+			return config, errors.New("the access configuration has an unknown field")
+		default:
+			return config, errors.New("invalid access configuration JSON")
+		}
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return config, errors.New("the access configuration must contain one JSON object")

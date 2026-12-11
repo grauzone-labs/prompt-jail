@@ -145,16 +145,12 @@ func (g *Gateway) refuse(conn net.Conn, write refusalWriter, r refusal) {
 	// reset it, and the reset can overtake the answer. So say that the
 	// gateway is done sending, and take what the client still sends for a
 	// moment.
-	sending, ok := conn.(halfCloser)
+	sending, ok := conn.(relay.HalfCloser)
 	if !ok || sending.CloseWrite() != nil || conn.SetReadDeadline(time.Now().Add(g.limits.farewell)) != nil {
 		return
 	}
 	_, _ = io.CopyN(io.Discard, conn, maxFarewell)
 }
-
-// A halfCloser is a connection on which one side can say that it has
-// finished sending while it goes on receiving, as a TCP connection can.
-type halfCloser interface{ CloseWrite() error }
 
 // maxFarewell is how many bytes the gateway takes from a client it has
 // refused, so that its answer arrives.

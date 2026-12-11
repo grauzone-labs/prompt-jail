@@ -72,7 +72,8 @@
 // network blocking forged senders.
 //
 // Anything that is neither TLS with a host name nor plain HTTP does not
-// pass: the gateway listens on three ports and understands nothing else.
+// pass through the egress listeners. The separate access package handles
+// inbound connections from the workstation.
 //
 // The gateway will emit runtime events for the audit log on the workstation
 // in a later version.
