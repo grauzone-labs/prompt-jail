@@ -220,6 +220,9 @@ func (b *Broker) Close() {
 		b.running.Wait()
 		b.transport.CloseIdleConnections()
 		b.mu.Lock()
+		for _, credential := range b.tokens {
+			clear(credential.token)
+		}
 		clear(b.tokens)
 		b.mu.Unlock()
 		if b.unlock != nil {

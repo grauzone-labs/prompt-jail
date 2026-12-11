@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -237,5 +238,48 @@ func TestCredentialBrokerRotatesAuditWithoutDroppingToken(t *testing.T) {
 	active, err := os.ReadFile(audit)
 	if err != nil || strings.Contains(string(active), "git-audit-allowance-full") || !strings.Contains(string(active), "git-refused-invalid") {
 		t.Fatalf("active audit file did not resume individual refusal logging: %v", err)
+	}
+}
+
+func TestCredentialBrokerRecoversAnUnreadableAuditWithoutStoppingDNS(t *testing.T) {
+	options, audit, socket := brokerOptions(t)
+	const damaged = "{damaged record}\n"
+	if err := os.WriteFile(audit, []byte(damaged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := startGateway(t, []string{"allowed.example"}, options...)
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	addresses, err := g.resolver().LookupHost(ctx, "allowed.example")
+	if err != nil || len(addresses) != 1 || addresses[0] != "127.0.0.1" {
+		t.Fatalf("the gateway did not answer DNS while Git audit was unreadable: %v", err)
+	}
+	gitStatus := func() int {
+		t.Helper()
+		client := &http.Client{Timeout: patience}
+		response, err := client.Get("http://" + g.endpoints["Git"] + "/git/github.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	if got := gitStatus(); got != http.StatusServiceUnavailable {
+		t.Fatalf("unreadable audit returned %d for Git, want 503", got)
+	}
+	status := gatewayProgram(t, "broker", "status", socket)
+	var got credentialbroker.BrokerStatus
+	if status.exitCode != 0 || json.Unmarshal([]byte(status.stdout), &got) != nil ||
+		!got.Audit.Unreadable || !strings.Contains(status.stderr, "the Git audit file cannot be read") {
+		t.Fatalf("status did not report the unreadable file: %s", status)
+	}
+	if rotated := gatewayProgram(t, "broker", "rotate-audit", socket); rotated.exitCode != 0 {
+		t.Fatalf("could not rotate the unreadable file: %s", rotated)
+	}
+	if saved, err := os.ReadFile(audit + ".previous"); err != nil || string(saved) != damaged {
+		t.Fatalf("rotation did not preserve the damaged file: %v", err)
+	}
+	if got := gitStatus(); got != http.StatusBadRequest {
+		t.Fatalf("Git did not resume auditing after rotation: got %d, want 400", got)
 	}
 }

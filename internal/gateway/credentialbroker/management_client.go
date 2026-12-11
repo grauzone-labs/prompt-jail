@@ -90,6 +90,9 @@ func (m *ManagementClient) request(ctx context.Context, method, path string, bod
 	}
 	res, err := m.client.Do(req)
 	if err != nil {
+		if errors.Is(err, errInvalidSocketPath) {
+			return nil, errInvalidSocketPath
+		}
 		return nil, errors.New("cannot reach the gateway's credential broker management socket")
 	}
 	if res.StatusCode == want {

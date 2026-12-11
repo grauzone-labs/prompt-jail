@@ -14,7 +14,7 @@ import (
 
 func openManagementDirectory(socket string) (*os.File, error) {
 	if !filepath.IsAbs(socket) || filepath.Clean(socket) != socket {
-		return nil, errors.New("use an absolute, clean path for the credential broker management socket")
+		return nil, errInvalidSocketPath
 	}
 	dir, err := os.Open(filepath.Dir(socket))
 	if err != nil {

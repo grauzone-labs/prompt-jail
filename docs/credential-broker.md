@@ -25,6 +25,8 @@ The provider configuration is a JSON array with one entry per connection.
 
 The `id` identifies the provider in management commands. Use 1 to 63 lower-case ASCII letters, digits and hyphens. Start and end with a letter or digit. Supply the organisation for each connected provider. A host can have multiple connections, each scoped to one organisation.
 
+Use 1 to 63 ASCII letters, digits or hyphens for the organisation, starting and ending with a letter or digit. The broker compares organisation names without regard to case. For a personal GitHub repository, use the account name that owns it.
+
 | Kind | Host |
 | --- | --- |
 | `github` | `github.com` |
@@ -91,7 +93,7 @@ wait "$gateway_pid"
 
 ## Manage tokens in a running gateway
 
-Run the `prompt-jail-gateway broker` commands in the gateway container through the management channel. Pipe a personal access token of 1–4096 visible ASCII characters to `put`. The command removes one final line ending and refuses terminal input. Keep the token out of the provider file, command arguments and environment.
+Run the `prompt-jail-gateway broker` commands as the gateway user in the gateway container through the management channel. Pipe a personal access token of 1–4096 visible ASCII characters to `put`. The command removes one final line ending and refuses terminal input. Keep the token out of the provider file, command arguments and environment. If the command cannot reach the socket, check that the gateway is running, both processes use the same user, and the socket exists with mode `0600` in its private directory.
 
 ```bash
 # On Podman, replace example-gateway with the name of the gateway container.
@@ -110,8 +112,10 @@ podman exec example-gateway \
 The first `put` hands the token over. A subsequent `put` replaces it, and `delete` withdraws it. A request that already acquired the previous token may finish with it. Status reports token presence in the `providers` array, sorted by ID. The `audit` object shows usage and allowances in bytes. When an event cannot fit in its allowance, `broker status` reports `exhausted: true` for that allowance and prints a warning to standard error. A fresh gateway with the example configuration and an empty audit file reports the following.
 
 ```json
-{"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"credentialUse":{"bytes":0,"limit":12582912,"exhausted":false},"destinationRefusals":{"bytes":0,"limit":3145728,"exhausted":false},"otherRefusals":{"bytes":0,"limit":1048576,"exhausted":false}}}
+{"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"unreadable":false,"credentialUse":{"bytes":0,"limit":12582912,"exhausted":false},"destinationRefusals":{"bytes":0,"limit":3145728,"exhausted":false},"otherRefusals":{"bytes":0,"limit":1048576,"exhausted":false}}}
 ```
+
+Tokens live only in memory. After the gateway stops or restarts, `broker status` shows `hasToken: false`, and Git receives 503 until you hand the token over again with `broker put`.
 
 Git receives 400 for an unsupported request and 403 for a host or organisation outside the configured scope. A 503 means the gateway holds no token or could not write a required event to its audit file. A 404 means the provider could not find the repository or the token cannot see it. A 502 means the provider refused the request, could not be reached, or did not return a Git response. [Audit file](#audit-file) · [GitHub clone errors](https://docs.github.com/en/repositories/creating-and-managing-repositories/troubleshooting-cloning-errors) · [Azure Repos checkout errors](https://learn.microsoft.com/en-us/azure/devops/pipelines/repos/azure-repos-git#failing-checkout)
 
@@ -131,11 +135,13 @@ The gateway appends Git events as JSON lines. Each event has a schema `version` 
 
 The audit file contains no authorization headers or request bodies. Out-of-scope destinations have a 3 MiB allowance (`destination-refusals`). Malformed requests and requests made before token handover have a separate 1 MiB allowance (`other-refusals`). Credential use has a 12 MiB allowance (`credential-use`). When an event cannot fit, the gateway uses reserved space to record the full allowance and returns 503 for affected requests until rotation. Other allowances can continue to record events. Restarting the gateway preserves usage and recorded exhaustion.
 
-Each file holds up to 16 MiB in total. If Git reports a 503 for an audit write failure, the gateway has stopped that request before contacting the provider. Check `broker status` for an exhausted allowance. To start a fresh audit file while keeping the tokens in memory, run `broker rotate-audit` through the management channel.
+Each file holds up to 16 MiB in total. If Git reports a 503 for an audit write failure, the gateway has stopped that request before contacting the provider. Check `broker status` for an exhausted allowance or `unreadable: true`. An unreadable audit file blocks Git while DNS and forwarding continue. To preserve that file and start a fresh one while keeping the tokens in memory, run `broker rotate-audit` through the management channel.
 
 ```sh
 podman exec example-gateway \
   prompt-jail-gateway broker rotate-audit /run/prompt-jail/credentials.sock
 ```
 
-The command prints the previous file's path, with `.previous` appended. Keep that file for collection and move it aside before rotating again. The gateway records new events at the configured path with fresh allowances. Automatic collection and acknowledgement of runtime events are tracked separately. [Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14)
+The command prints the previous file's path, with `.previous` appended. Before rotating again, have the workstation or server administrator collect the previous file from the audit volume and move it to storage outside that volume. The gateway records new events at the configured path with fresh allowances.
+
+The audit volume uses a separate file for each runtime event source. The workstation CLI will collect from those files into its audit log and record operator actions, including token handover, replacement, withdrawal and audit rotation. Archive acknowledgement through the management channel belongs to that collection work. [Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14) · [ADR 0010](adr/0010-audit-log-from-two-sources.md)

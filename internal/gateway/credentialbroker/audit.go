@@ -40,6 +40,7 @@ const (
 var (
 	errAuditAllowanceFull = errors.New("the credential broker audit allowance is full")
 	errAuditArchiveExists = errors.New("move the previous credential broker audit file aside before rotating")
+	errAuditUnreadable    = errors.New("the credential broker audit file cannot be read")
 )
 
 type auditEvent struct {
@@ -59,6 +60,7 @@ type AuditFile struct {
 	mu          sync.Mutex
 	file        *os.File
 	path        string
+	unreadable  bool
 	credential  auditAllowance
 	destination auditAllowance
 	other       auditAllowance
@@ -71,6 +73,7 @@ type auditAllowance struct {
 
 // AuditStatus reports the allowances for each class of Git events.
 type AuditStatus struct {
+	Unreadable          bool                 `json:"unreadable"`
 	CredentialUse       AuditAllowanceStatus `json:"credentialUse"`
 	DestinationRefusals AuditAllowanceStatus `json:"destinationRefusals"`
 	OtherRefusals       AuditAllowanceStatus `json:"otherRefusals"`
@@ -113,6 +116,7 @@ func (a *AuditFile) status() AuditStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return AuditStatus{
+		Unreadable:          a.unreadable,
 		CredentialUse:       a.credential.AuditAllowanceStatus,
 		DestinationRefusals: a.destination.AuditAllowanceStatus,
 		OtherRefusals:       a.other.AuditAllowanceStatus,
@@ -153,6 +157,9 @@ func (a *AuditFile) record(event auditEvent) error {
 	if a.file == nil {
 		return os.ErrClosed
 	}
+	if a.unreadable {
+		return errAuditUnreadable
+	}
 	allowance := a.allowance(event)
 	if allowance == nil {
 		return errors.New("unrecognised credential broker audit event")
@@ -188,16 +195,17 @@ func (a *AuditFile) rotate() (string, error) {
 		return "", os.ErrClosed
 	}
 	next, archive, err := rotateAuditFile(a.file, a.path)
-	if err != nil {
+	if next == nil {
 		return "", err
 	}
 	a.file.Close()
 	a.file = next
+	a.unreadable = false
 	for _, allowance := range []*auditAllowance{&a.credential, &a.destination, &a.other} {
 		allowance.Bytes = 0
 		allowance.Exhausted = false
 	}
-	return archive, nil
+	return archive, err
 }
 
 func auditLine(event auditEvent) ([]byte, error) {

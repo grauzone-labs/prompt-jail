@@ -68,11 +68,20 @@ const brokerUsage = `Usage:
   prompt-jail-gateway broker delete <socket> <provider-id>
   prompt-jail-gateway broker rotate-audit <socket>
 
-Use put for handover or rotation. It reads the token from standard input.
+These commands run as the gateway user on Linux.
+put hands over or replaces a token from standard input, with 1 to 4096
+visible ASCII characters. It refuses terminal input.
+status prints provider and audit status as JSON.
+rotate-audit prints the location of the previous audit file.
+
+Exit codes:
+  0  success
+  1  the management command failed
+  2  the command line was not understood
 `
 
 func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+	if len(args) > 0 && (args[len(args)-1] == "--help" || args[len(args)-1] == "-h") {
 		_, err := fmt.Fprint(stdout, brokerUsage)
 		return commandline.ExitOK, err
 	}
@@ -88,6 +97,9 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		}
 		if err := json.NewEncoder(stdout).Encode(status); err != nil {
 			return commandline.ExitFailure, errors.New("cannot write credential broker status")
+		}
+		if status.Audit.Unreadable {
+			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the Git audit file cannot be read. Run broker rotate-audit to preserve it and resume.")
 		}
 		for _, allowance := range []struct {
 			name  string

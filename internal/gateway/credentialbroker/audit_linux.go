@@ -26,9 +26,10 @@ func OpenAudit(path string) (*AuditFile, error) {
 		file.Close()
 		return nil, errors.New("cannot lock the credential broker audit file")
 	}
-	if info, err := file.Stat(); err != nil || info.Size() > AuditFileLimit {
+	info, err = file.Stat()
+	if err != nil {
 		file.Close()
-		return nil, errors.New("the credential broker audit file exceeds its size limit or cannot be read")
+		return nil, errAuditUnreadable
 	}
 	audit := &AuditFile{
 		file:        file,
@@ -37,10 +38,7 @@ func OpenAudit(path string) (*AuditFile, error) {
 		destination: auditAllowance{name: destinationRefusals, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditDestinationRefusalLimit}},
 		other:       auditAllowance{name: otherRefusals, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditOtherRefusalLimit}},
 	}
-	if err := audit.readUsage(); err != nil {
-		file.Close()
-		return nil, errors.New("cannot read the credential broker audit file")
-	}
+	audit.unreadable = info.Size() > AuditFileLimit || audit.readUsage() != nil
 	return audit, nil
 }
 
@@ -54,7 +52,12 @@ func rotateAuditFile(current *os.File, path string) (*os.File, string, error) {
 		return nil, "", err
 	}
 
-	next, err := os.CreateTemp(filepath.Dir(path), ".broker-audit-*")
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return nil, "", err
+	}
+	defer dir.Close()
+	next, err := os.CreateTemp(dir.Name(), ".broker-audit-*")
 	if err != nil {
 		return nil, "", err
 	}
@@ -85,9 +88,13 @@ func rotateAuditFile(current *os.File, path string) (*os.File, string, error) {
 		}
 		return nil, "", err
 	}
+	if err := dir.Sync(); err != nil {
+		return nil, "", errors.Join(err, os.Remove(archive))
+	}
 	if err := os.Rename(next.Name(), path); err != nil {
 		return nil, "", errors.Join(err, os.Remove(archive))
 	}
 	installed = true
-	return next, archive, nil
+	// Adopt the new inode even when the rename could not be made durable.
+	return next, archive, dir.Sync()
 }

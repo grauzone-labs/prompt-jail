@@ -15,6 +15,7 @@ const providersPath = "/providers"
 const auditRotationPath = "/audit/rotate"
 
 var errInvalidToken = errors.New("the token must be nonempty visible ASCII within the size limit")
+var errInvalidSocketPath = errors.New("use an absolute, clean path for the credential broker management socket")
 
 // ProviderStatus reports token presence and the latest provider result for the
 // current token. Tokens and upstream response text are never returned.
@@ -25,7 +26,7 @@ type ProviderStatus struct {
 }
 
 type brokerCredential struct {
-	token      string
+	token      []byte // Protected by Broker.mu.
 	lastResult string // Protected by Broker.mu.
 }
 
@@ -64,6 +65,9 @@ func (b *Broker) serveManagement(w http.ResponseWriter, r *http.Request) {
 		b.putToken(w, r, id)
 	case http.MethodDelete:
 		b.mu.Lock()
+		if credential := b.tokens[id]; credential != nil {
+			clear(credential.token)
+		}
 		delete(b.tokens, id)
 		b.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
@@ -110,17 +114,22 @@ func (b *Broker) writeStatus(w http.ResponseWriter) {
 
 func (b *Broker) putToken(w http.ResponseWriter, r *http.Request, id string) {
 	token, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxTokenBytes))
-	defer clear(token)
+	defer func() { clear(token) }()
 	if err != nil || !validToken(token) {
 		http.Error(w, errInvalidToken.Error(), http.StatusBadRequest)
 		return
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if r.Context().Err() != nil {
+		b.mu.Unlock()
 		return
 	}
-	b.tokens[id] = &brokerCredential{token: string(token)}
+	if credential := b.tokens[id]; credential != nil {
+		clear(credential.token)
+	}
+	b.tokens[id] = &brokerCredential{token: token}
+	token = nil
+	b.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }
 

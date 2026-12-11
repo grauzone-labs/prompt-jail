@@ -67,7 +67,7 @@ until it is stopped with Ctrl+C or receives SIGTERM, the signal used to stop
 a container.
 
 Exit codes:
-  0  success
+  0  the command succeeded or the gateway stopped normally
   1  the gateway or a credential management command failed
   2  the command line was not understood, and nothing ran
 
@@ -102,7 +102,7 @@ for allowed names.
 The standard ports are 53 for DNS, 443 for TLS and 80 for plain HTTP. With a
 port of 0 the system chooses a free one, for each address.
 
-To enable the credential broker, supply --broker-providers, --broker-socket,
+On Linux, enable the credential broker with --broker-providers, --broker-socket,
 and --broker-audit together. See docs/credential-broker.md for the provider
 file format and management commands. Run "prompt-jail-gateway broker --help"
 for management usage.

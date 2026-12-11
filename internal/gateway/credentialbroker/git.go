@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -53,7 +54,12 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	event.Provider = provider
 	b.mu.RLock()
 	credential := b.tokens[provider]
+	var token []byte
+	if credential != nil {
+		token = slices.Clone(credential.token)
+	}
 	b.mu.RUnlock()
+	defer clear(token)
 	if credential == nil {
 		event.Event = auditMissingToken
 		if b.recordAuditOrRefuse(w, event) {
@@ -66,7 +72,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	if !b.recordAuditOrRefuse(w, event) {
 		return
 	}
-	result := b.forwardGit(w, r, address, dest, credential.token)
+	result := b.forwardGit(w, r, address, dest, token)
 	b.mu.Lock()
 	if b.tokens[provider] == credential {
 		credential.lastResult = result
@@ -74,7 +80,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	b.mu.Unlock()
 }
 
-func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.URL, dest destination, token string) string {
+func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.URL, dest destination, token []byte) string {
 	ctx, cancel := context.WithTimeout(r.Context(), gitRequestTimeout)
 	defer cancel()
 	address.Path += "/" + dest.operation
@@ -84,7 +90,7 @@ func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.
 		Body: r.Body, ContentLength: r.ContentLength,
 	}).WithContext(ctx)
 	// A nonempty user name works with GitHub and with Azure DevOps PATs.
-	req.SetBasicAuth("git", token)
+	req.SetBasicAuth("git", string(token))
 	req.Header.Set("Accept", dest.responseMediaType)
 	if userAgent := r.UserAgent(); gitUserAgent(userAgent) {
 		req.Header.Set("User-Agent", userAgent)
