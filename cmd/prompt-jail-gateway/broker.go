@@ -98,8 +98,8 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err := json.NewEncoder(stdout).Encode(status); err != nil {
 			return commandline.ExitFailure, errors.New("cannot write credential broker status")
 		}
-		if status.Audit.Unreadable {
-			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the Git audit file cannot be read. Run broker rotate-audit to preserve it and resume.")
+		if status.Audit.Problem != "" {
+			fmt.Fprintf(stderr, "prompt-jail-gateway: warning: %s. Run broker rotate-audit to preserve the file and resume.\n", status.Audit.Problem)
 		}
 		if status.Audit.Moved {
 			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the Git audit file has moved. Restore it to the configured path before rotating.")

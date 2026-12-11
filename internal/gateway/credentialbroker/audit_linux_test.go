@@ -14,6 +14,7 @@ type auditAppendFault struct {
 	failedRepair bool
 	failedSync   bool
 	synced       bool
+	truncated    bool
 }
 
 func (f *auditAppendFault) Write(line []byte) (int, error) {
@@ -24,6 +25,7 @@ func (f *auditAppendFault) Write(line []byte) (int, error) {
 }
 
 func (f *auditAppendFault) Truncate(int64) error {
+	f.truncated = true
 	if f.failedRepair {
 		return io.ErrUnexpectedEOF
 	}
@@ -42,9 +44,10 @@ func TestAuditFileStopsAfterUnrepairableWrites(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		fault auditAppendFault
+		want  error
 	}{
-		{name: "sync failed", fault: auditAppendFault{failedSync: true}},
-		{name: "partial write and repair failed", fault: auditAppendFault{partialWrite: true, failedRepair: true}},
+		{name: "sync failed", fault: auditAppendFault{failedSync: true}, want: errAuditSyncFailed},
+		{name: "partial write and repair failed", fault: auditAppendFault{partialWrite: true, failedRepair: true}, want: errAuditRepairFailed},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "audit.jsonl")
@@ -59,10 +62,13 @@ func TestAuditFileStopsAfterUnrepairableWrites(t *testing.T) {
 			if tt.fault.failedSync && !tt.fault.synced {
 				t.Fatal("append did not sync the audit event")
 			}
-			if err := audit.record(auditEvent{Event: auditCredentialUse}); !errors.Is(err, errAuditUnreadable) {
+			if !tt.fault.truncated || audit.credential.Bytes != 0 {
+				t.Fatal("failed audit event was kept or counted")
+			}
+			if err := audit.record(auditEvent{Event: auditCredentialUse}); !errors.Is(err, tt.want) {
 				t.Fatalf("audit still accepted events after a failed append: %v", err)
 			}
-			if !audit.status().Unreadable {
+			if audit.status().Problem != tt.want.Error() {
 				t.Fatal("failed audit file was not reported in status")
 			}
 		})

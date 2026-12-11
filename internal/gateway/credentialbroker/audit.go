@@ -42,7 +42,9 @@ var (
 	errAuditArchiveExists     = errors.New("move the previous credential broker audit file aside before rotating")
 	errAuditDirectoryReadOnly = errors.New("the credential broker audit directory must be writable by the gateway user to rotate the file")
 	errAuditUnreadable        = errors.New("the credential broker audit file cannot be read")
-	errAuditMoved             = errors.New("the credential broker audit file has moved; restore it to the configured path before rotating")
+	errAuditSyncFailed        = errors.New("the credential broker could not sync the audit file to disk")
+	errAuditRepairFailed      = errors.New("the credential broker could not roll back an incomplete audit write")
+	errAuditMoved             = errors.New("the credential broker audit file has moved. Restore it to the configured path before rotating")
 )
 
 type auditEvent struct {
@@ -62,7 +64,7 @@ type AuditFile struct {
 	mu          sync.Mutex
 	file        *os.File
 	path        string
-	unreadable  bool
+	problem     error
 	credential  auditAllowance
 	destination auditAllowance
 	other       auditAllowance
@@ -76,7 +78,7 @@ type auditAllowance struct {
 // AuditStatus reports the allowances for each class of Git events.
 type AuditStatus struct {
 	Moved               bool                 `json:"moved"`
-	Unreadable          bool                 `json:"unreadable"`
+	Problem             string               `json:"problem,omitempty"`
 	CredentialUse       AuditAllowanceStatus `json:"credentialUse"`
 	DestinationRefusals AuditAllowanceStatus `json:"destinationRefusals"`
 	OtherRefusals       AuditAllowanceStatus `json:"otherRefusals"`
@@ -118,13 +120,16 @@ func (a *AuditFile) size() int64 {
 func (a *AuditFile) status() AuditStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return AuditStatus{
+	status := AuditStatus{
 		Moved:               a.file != nil && !auditPathMatches(a.file, a.path),
-		Unreadable:          a.unreadable,
 		CredentialUse:       a.credential.AuditAllowanceStatus,
 		DestinationRefusals: a.destination.AuditAllowanceStatus,
 		OtherRefusals:       a.other.AuditAllowanceStatus,
 	}
+	if a.problem != nil {
+		status.Problem = a.problem.Error()
+	}
+	return status
 }
 
 // readUsage runs while the opener holds the file lock. It accounts for every
@@ -161,8 +166,8 @@ func (a *AuditFile) record(event auditEvent) error {
 	if a.file == nil {
 		return os.ErrClosed
 	}
-	if a.unreadable {
-		return errAuditUnreadable
+	if a.problem != nil {
+		return a.problem
 	}
 	if !auditPathMatches(a.file, a.path) {
 		return errAuditMoved
@@ -207,7 +212,7 @@ func (a *AuditFile) rotate() (string, error) {
 	}
 	a.file.Close()
 	a.file = next
-	a.unreadable = false
+	a.problem = nil
 	for _, allowance := range []*auditAllowance{&a.credential, &a.destination, &a.other} {
 		allowance.Bytes = 0
 		allowance.Exhausted = false
@@ -243,12 +248,12 @@ func (a *AuditFile) appendLine(file auditAppender, line []byte, allowance *audit
 	}
 	n, err := file.Write(line)
 	if n == len(line) && err == nil {
-		allowance.Bytes += length
-		if err := file.Sync(); err != nil {
-			a.unreadable = true
-			return err
+		err = file.Sync()
+		if err == nil {
+			allowance.Bytes += length
+			return nil
 		}
-		return nil
+		a.problem = errAuditSyncFailed
 	}
 	if err == nil {
 		err = io.ErrShortWrite
@@ -259,7 +264,9 @@ func (a *AuditFile) appendLine(file auditAppender, line []byte, allowance *audit
 		if repairErr == nil {
 			repairErr = file.Sync()
 		}
-		a.unreadable = repairErr != nil
+		if repairErr != nil && a.problem == nil {
+			a.problem = errAuditRepairFailed
+		}
 		return errors.Join(err, repairErr)
 	}
 	return err

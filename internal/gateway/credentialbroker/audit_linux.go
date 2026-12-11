@@ -38,7 +38,11 @@ func OpenAudit(path string) (*AuditFile, error) {
 		destination: auditAllowance{name: destinationRefusals, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditDestinationRefusalLimit}},
 		other:       auditAllowance{name: otherRefusals, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditOtherRefusalLimit}},
 	}
-	audit.unreadable = info.Size() > AuditFileLimit || audit.readUsage() != nil || syncAuditDirectory(path) != nil
+	if info.Size() > AuditFileLimit || audit.readUsage() != nil {
+		audit.problem = errAuditUnreadable
+	} else if err := syncAuditDirectory(path); err != nil {
+		audit.problem = errAuditSyncFailed
+	}
 	return audit, nil
 }
 

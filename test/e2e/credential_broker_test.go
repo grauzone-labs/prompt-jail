@@ -270,7 +270,7 @@ func TestCredentialBrokerRecoversAnUnreadableAuditWithoutStoppingDNS(t *testing.
 	status := gatewayProgram(t, "broker", "status", socket)
 	var got credentialbroker.BrokerStatus
 	if status.exitCode != 0 || json.Unmarshal([]byte(status.stdout), &got) != nil ||
-		!got.Audit.Unreadable || !strings.Contains(status.stderr, "the Git audit file cannot be read") {
+		!strings.Contains(got.Audit.Problem, "cannot be read") || !strings.Contains(status.stderr, "the credential broker audit file cannot be read") {
 		t.Fatalf("status did not report the unreadable file: %s", status)
 	}
 	if rotated := gatewayProgram(t, "broker", "rotate-audit", socket); rotated.exitCode != 0 {
