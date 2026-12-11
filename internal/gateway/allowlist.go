@@ -87,10 +87,13 @@ func ParseAllowList(r io.Reader) (*AllowList, error) {
 // line.
 func entry(line string) (string, error) {
 	name, err := hostName(line)
-	if err == nil && isReservedWorkstationName(name) {
-		return "", errors.New("is reserved for workstation services")
+	if err == nil {
+		if problem := nameRestriction(name).restriction(); problem != "" {
+			return "", errors.New(problem)
+		}
+		return name, nil
 	}
-	if err == nil || errors.Is(err, errIsAddress) {
+	if errors.Is(err, errIsAddress) {
 		return name, err
 	}
 	if _, err := netip.ParseAddr(strings.Trim(line, "[]")); err == nil {

@@ -135,7 +135,7 @@ func FuzzDNSQuery(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	g := &Gateway{allowList: list, addresses: []netip.Addr{loopback, netip.IPv6Loopback()}}
+	g := &Gateway{policy: egressPolicy{allowList: list}, addresses: []netip.Addr{loopback, netip.IPv6Loopback()}}
 	f.Fuzz(func(t *testing.T, sent []byte) {
 		answer := g.answer(sent, dnsOverUDP)
 

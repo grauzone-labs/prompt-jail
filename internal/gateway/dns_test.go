@@ -352,7 +352,7 @@ func TestDNSAnswersFitTheTransport(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			// Exercise encoding without opening thousands of listeners.
-			g := &Gateway{allowList: allowList(t, "allowed.example")}
+			g := &Gateway{policy: egressPolicy{allowList: allowList(t, "allowed.example")}}
 			for i := range tt.recordCount {
 				ip := [16]byte{0x20, 1, 0x0d, 0xb8}
 				binary.BigEndian.PutUint16(ip[14:], uint16(i))

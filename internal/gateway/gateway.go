@@ -160,13 +160,10 @@ func (e *ListenError) Unwrap() error { return e.Err }
 
 // Gateway is a running gateway.
 type Gateway struct {
-	mode                 NetworkMode
-	allowList            *AllowList
-	egressAudit          io.Writer
-	auditMu              sync.Mutex
-	dedicatedPorts       []dedicatedPort
-	dedicatedNames       map[string]struct{}
-	workstationAddresses map[netip.Addr]struct{}
+	policy         egressPolicy
+	egressAudit    io.Writer
+	auditMu        sync.Mutex
+	dedicatedPorts []dedicatedPort
 	// addresses are those the gateway listens on and answers DNS queries
 	// with.
 	addresses []netip.Addr
@@ -267,9 +264,8 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Gateway{
-		mode:               cfg.Mode,
+		policy:             egressPolicy{mode: cfg.Mode, allowList: cfg.AllowList},
 		egressAudit:        cfg.EgressAudit,
-		allowList:          cfg.AllowList,
 		addresses:          addresses,
 		interfaceAddresses: interfaceAddresses,
 		resolve:            cfg.Resolve,

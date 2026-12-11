@@ -1,6 +1,10 @@
 package gateway
 
-import "fmt"
+import (
+	"fmt"
+	"net/netip"
+	"strings"
+)
 
 // NetworkMode selects which outbound connections the gateway permits.
 type NetworkMode string
@@ -28,23 +32,63 @@ const (
 	hostExplicitlyAllowed
 	hostPublicOnly
 	hostBlockedByMode
-	hostReservedForWorkstation
+	hostWorkstationName
+	hostContainerAlias
+	hostLoopbackName
 	hostInvalid
 )
 
-func (g *Gateway) accessForName(named string) (string, hostAccess) {
-	if g.mode == ModeNone {
+// egressPolicy decides which names and resolved destinations the gateway
+// can serve. Dedicated ports add their grants during startup.
+type egressPolicy struct {
+	mode                 NetworkMode
+	allowList            *AllowList
+	dedicatedNames       map[string]struct{}
+	workstationAddresses map[netip.Addr]struct{}
+}
+
+func nameRestriction(name string) hostAccess {
+	switch name {
+	case "host.containers.internal", "host.docker.internal", "gateway.containers.internal", "gateway.docker.internal":
+		return hostContainerAlias
+	}
+	switch {
+	case name == workstationDomain, strings.HasSuffix(name, "."+workstationDomain):
+		return hostWorkstationName
+	case name == "localhost", strings.HasSuffix(name, ".localhost"):
+		return hostLoopbackName
+	default:
+		return hostUnlisted
+	}
+}
+
+func (access hostAccess) restriction() string {
+	switch access {
+	case hostWorkstationName:
+		return "is reserved for workstation services: use the workstation service's internal name and configured port"
+	case hostContainerAlias:
+		return "is a reserved container runtime alias: configure a workstation service for access to a workstation port"
+	case hostLoopbackName:
+		return "points to loopback: use a host name outside the gateway"
+	default:
+		return ""
+	}
+}
+
+func (policy egressPolicy) accessForName(named string) (string, hostAccess) {
+	if policy.mode == ModeNone {
 		return "", hostBlockedByMode
 	}
-	name, listed := g.allowList.allowed(named)
+	name, listed := policy.allowList.allowed(named)
+	restriction := nameRestriction(name)
 	switch {
-	case isReservedWorkstationName(name):
-		return name, hostReservedForWorkstation
+	case restriction != hostUnlisted:
+		return name, restriction
 	case listed:
 		return name, hostExplicitlyAllowed
-	case g.mode == ModeFull && name != "":
+	case policy.mode == ModeFull && name != "":
 		return name, hostPublicOnly
-	case g.mode == ModeFull:
+	case policy.mode == ModeFull:
 		return "", hostInvalid
 	default:
 		return name, hostUnlisted
@@ -59,8 +103,8 @@ func (access hostAccess) denial(named string) string {
 	switch access {
 	case hostBlockedByMode:
 		return "the network mode of this sandbox is none"
-	case hostReservedForWorkstation:
-		return fmt.Sprintf("the name %q is reserved for dedicated workstation service ports", named)
+	case hostWorkstationName, hostContainerAlias, hostLoopbackName:
+		return fmt.Sprintf("the name %q %s", named, access.restriction())
 	case hostInvalid:
 		return fmt.Sprintf("the request does not name a valid host: %q", named)
 	default:
@@ -68,8 +112,8 @@ func (access hostAccess) denial(named string) string {
 	}
 }
 
-func (g *Gateway) answersName(named string) bool {
-	name, access := g.accessForName(named)
-	_, dedicated := g.dedicatedNames[name]
-	return access.permitsForwarding() || dedicated
+func (policy egressPolicy) answersName(named string) bool {
+	name, access := policy.accessForName(named)
+	_, dedicated := policy.dedicatedNames[name]
+	return access.permitsForwarding() || (dedicated && (access == hostUnlisted || access == hostWorkstationName))
 }

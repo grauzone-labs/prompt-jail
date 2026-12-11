@@ -51,7 +51,7 @@ func TestGatewayRejectsInvalidDedicatedPortConfiguration(t *testing.T) {
 		{
 			"forward to a container runtime alias",
 			Config{TCPForwards: []TCPForward{{ListenPort: 15432, Host: "HOST.CONTAINERS.INTERNAL.", Port: 5432}}},
-			"is reserved for workstation services",
+			"is a reserved container runtime alias: configure a workstation service",
 		},
 		{
 			"forward to a numeric address",

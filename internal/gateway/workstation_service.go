@@ -18,23 +18,15 @@ type WorkstationService struct {
 	Destination netip.AddrPort
 }
 
-func isReservedWorkstationName(host string) bool {
-	switch host {
-	case "host.containers.internal", "host.docker.internal", "gateway.containers.internal", "gateway.docker.internal":
-		return true
-	}
-	return host == workstationDomain || strings.HasSuffix(host, "."+workstationDomain)
-}
-
 // isWorkstationAddress recognizes the pinned address and IPv6 forms with
 // a known embedded IPv4 destination. Backend-defined translation is
 // isolated by the surrounding network.
-func (g *Gateway) isWorkstationAddress(address netip.Addr) bool {
+func (policy egressPolicy) isWorkstationAddress(address netip.Addr) bool {
 	address = address.Unmap().WithZone("")
-	if _, configured := g.workstationAddresses[address]; configured {
+	if _, configured := policy.workstationAddresses[address]; configured {
 		return true
 	}
-	if len(g.workstationAddresses) == 0 || !address.Is6() {
+	if len(policy.workstationAddresses) == 0 || !address.Is6() {
 		return false
 	}
 	bits := address.As16()
@@ -46,7 +38,7 @@ func (g *Gateway) isWorkstationAddress(address netip.Addr) bool {
 	default:
 		return false
 	}
-	_, configured := g.workstationAddresses[address]
+	_, configured := policy.workstationAddresses[address]
 	return configured
 }
 

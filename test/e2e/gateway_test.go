@@ -23,9 +23,9 @@ import (
 
 // The tests in this file run the gateway program, prompt-jail-gateway, the
 // way a container does: they start it, reach it over real sockets on the
-// loopback address, and stop it. They reach it only with names it refuses
-// and with DNS queries, for which the gateway contacts no host; the tests
-// in internal/gateway cover what it forwards, against local fake hosts.
+// loopback address, and stop it. The audit test makes a connection attempt
+// in a loopback-only network. The other tests use DNS and refused names.
+// Tests in internal/gateway check forwarding against local fake hosts.
 
 // patience is how long a test waits for the gateway program.
 const patience = 10 * time.Second
@@ -206,7 +206,7 @@ func TestGatewayProgramRefusesLoopbackForwardTargets(t *testing.T) {
 	for _, host := range []string{"localhost", "db.localhost"} {
 		args := []string{"--listen", "127.0.0.1", "--forward", "15432=" + host + ":5432"}
 		got := gatewayProgram(t, args...)
-		want := fmt.Sprintf("prompt-jail-gateway: TCP forward for %q points to loopback: use a host name outside the gateway\n", host)
+		want := fmt.Sprintf("prompt-jail-gateway: TCP forward host %q points to loopback: use a host name outside the gateway\n", host)
 		if got.exitCode != 1 || got.stderr != want {
 			t.Errorf("prompt-jail-gateway %q = %v, want exit 1 and %q", args, got, want)
 		}
@@ -385,23 +385,25 @@ func stopGatewayProgram(t *testing.T, g *runningGateway) {
 }
 
 func TestGatewayProgramAuditsFullModeAttemptsToStderrByDefault(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the gateway runs in Linux containers and the test stops it with SIGTERM")
+	if runtime.GOOS != "linux" {
+		t.Skip("the audit test requires a loopback-only Linux network namespace")
 	}
-	g := startGateway(t, nil, "--network-mode", "full")
-	conn := g.connect(t, "HTTP")
-	// localhost resolves locally to a refused loopback address. Full mode
-	// writes the audit event before that check and opens no upstream socket.
-	if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
-		t.Fatal(err)
-	}
-	reply, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	interfaces, err := net.Interfaces()
 	if err != nil {
 		t.Fatal(err)
 	}
-	reply.Body.Close()
-	if reply.StatusCode != http.StatusBadGateway {
-		t.Errorf("HTTP to localhost = %d, want 502", reply.StatusCode)
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagLoopback == 0 {
+			t.Skip("the audit test requires a loopback-only Linux network namespace")
+		}
+	}
+	g := startGatewayAt(t, "127.0.0.2", nil, "--network-mode", "full",
+		"--workstation-service", "model=192.0.2.7:11434")
+	conn := g.connect(t, "workstation service")
+	// The gateway records the attempt before dialing the unreachable
+	// documentation address. A closed connection confirms it tried.
+	if _, err := io.Copy(io.Discard, conn); err != nil {
+		t.Fatal(err)
 	}
 	stopGatewayProgram(t, g)
 
@@ -413,8 +415,8 @@ func TestGatewayProgramAuditsFullModeAttemptsToStderrByDefault(t *testing.T) {
 	if err := json.Unmarshal([]byte(g.stderr.String()), &event); err != nil {
 		t.Fatalf("audit event on stderr = %q: %v", g.stderr.String(), err)
 	}
-	if event.Event != "egress" || event.Host != "localhost" || event.At.IsZero() {
-		t.Errorf("audit event = %+v, want a timestamped outbound attempt for localhost", event)
+	if event.Event != "egress" || event.Host != "model.workstation.internal" || event.At.IsZero() {
+		t.Errorf("audit event = %+v, want a timestamped outbound attempt for the workstation service", event)
 	}
 }
 

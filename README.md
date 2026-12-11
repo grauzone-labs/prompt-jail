@@ -138,7 +138,7 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --allow-list bin/allow-list.txt \
     --dns-port 1053 --tls-port 8443 --http-port 8080
 ```
 
-The gateway prints what it allows and where it listens, and runs until you stop it with Ctrl+C. In this example the allow-list is active and traffic produces no output.
+The gateway prints what it allows and where it listens, and runs until you stop it with Ctrl+C. In this example it prints nothing for the connections it forwards or refuses.
 
 ```text
 Allowing 1 host name.
@@ -186,6 +186,7 @@ When the gateway cannot reach an allowed host, it gives a reason in the HTTP res
 - **Names, not addresses.** An address such as `192.0.2.1` cannot be on the list.
 - **Host names alone.** The file enables TLS on port 443 and plain HTTP on port 80 of each listed host. Configure other TCP protocols with `--forward`.
 - **Reserved names.** The gateway reserves `workstation.internal` and its subdomains, along with `host.containers.internal`, `gateway.containers.internal`, `host.docker.internal` and `gateway.docker.internal`. A line with any of these names prevents startup. Configure a workstation service to grant access to one workstation port.
+- **Names outside the gateway.** `localhost` and its subdomains refer to loopback. The gateway rejects them in allow-list files, as TCP forward destinations and in requests.
 - **One name per line.** Upper and lower case make no difference. Empty lines and lines that start with `#` are skipped, so a comment goes on a line of its own.
 
 The gateway reads the allow-list once, when it starts. If a line holds no host name, the gateway does not start, and names the line and what is wrong with it.
@@ -200,7 +201,7 @@ Set `--network-mode` at startup.
 | `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
 | `full` | HTTP and TLS by host name, plus configured TCP forwards and workstation services. Permitted outbound attempts are audited. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
 
-In `full`, DNS answers valid external host names with the gateway's address, except for the reserved container aliases listed above. Names under `workstation.internal` resolve only for configured workstation services. When an agent connects by external name, the gateway looks up the destination and checks that an address is permitted before dialing. Unlisted names require a public address. For HTTP or TLS access to a non-public address, such as a private address or an address in a well-known IPv6 transition range, add the destination's name to the file passed to `--allow-list`. Connect to configured TCP forwards on their dedicated ports.
+In `full`, DNS answers valid host names with the gateway's address, except for loopback names and the reserved aliases listed above. Names under `workstation.internal` resolve only for configured workstation services. When an agent connects by name, the gateway looks up the destination and checks the address before dialing. For an unlisted name, it filters out private and special-use ranges, known IPv6 transition ranges and Azure's host-local [WireServer address](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16). Add a name to the file passed to `--allow-list` to grant HTTP or TLS access to a destination outside the automatic public-address filter. Connect to configured TCP forwards on their dedicated ports.
 
 For example, stop any earlier gateway using these ports, then start this one in `full` mode and send an HTTPS request from a second terminal. The gateway prints an event such as `{"event":"egress","host":"example.com","at":"2026-12-11T12:00:00.123Z"}` on stderr.
 
@@ -210,7 +211,7 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
 curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.com/
 ```
 
-In `full` mode without `--audit-events`, the gateway writes outbound audit events to stderr. Each event records the host name and UTC timestamp before the gateway resolves or dials a permitted name. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway reports the error, closes its listeners and exits with code 1. Move a full file aside before restarting. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
+In `full` mode without `--audit-events`, the gateway writes outbound audit events to stderr. Each event records the host name and UTC timestamp before the gateway resolves or dials a permitted name. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. Without that option, `allowlist` produces no events. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway reports the error, closes its listeners and exits with code 1. Move a full file aside before restarting. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
 #### TCP forward
 
@@ -231,7 +232,7 @@ Startup shows `Listening for TCP forward on 127.0.0.1:18080 -> example.com:80`. 
 
 `--workstation-service model=192.0.2.7:11434` gives the agent access to `model.workstation.internal:11434`. Replace `192.0.2.7` with the workstation's address as seen from the gateway. This needs a gateway running on another machine or in a separate network namespace, such as a gateway container. When the gateway runs directly on the workstation, as in the examples above, it refuses loopback and its own interface addresses. In a rootless Podman container using pasta's default workstation mapping, use `--workstation-service model=169.254.1.2:11434`. This explicit grant can use the IPv4 link-local mapping because the gateway dials the pinned address and port without resolving a name. [Podman network options](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
 
-The gateway listens on the service's own port. That port must be free on every `--listen` address and different from the DNS, TLS and HTTP ports, which default to 53, 443 and 80. If they clash in a manual setup, move the workstation service or choose a separate port with the gateway's `--dns-port`, `--tls-port` or `--http-port` option. Ask the gateway for `model.workstation.internal`, then use the service's normal client to connect on port 11434. If the connection closes without a response, check that the service is listening on the configured workstation address and that the gateway can reach it. Standard HTTP and TLS forwarding cannot reach configured workstation addresses, and names under `workstation.internal` are reserved for configured services.
+The gateway listens on the service's own port. That port must be free on every `--listen` address and different from the DNS, TLS and HTTP ports, which default to 53, 443 and 80. If they clash in a manual setup, move the workstation service or choose a separate port with the gateway's `--dns-port`, `--tls-port` or `--http-port` option. Run `dig @GATEWAY_ADDRESS model.workstation.internal`, replacing `GATEWAY_ADDRESS` with the gateway's address. If you changed the DNS port, pass it to `dig` with `-p`. Then use the service's normal client to connect to `model.workstation.internal:11434`. If the connection closes without a response, check that the service is listening on the configured workstation address and that the gateway can reach it. Standard HTTP and TLS forwarding cannot reach configured workstation addresses, and names under `workstation.internal` are reserved for configured services.
 
 On one machine, run `go test ./internal/gateway -run '^TestWorkstationServiceUsesOnlyItsNamedPort$' -v` to verify the gateway with a local fake workstation service. The test checks the DNS alias, the dedicated byte stream and the refusal to forward to the workstation through the HTTP listener.
 

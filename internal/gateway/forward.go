@@ -37,7 +37,7 @@ type refusalWriter func(w io.Writer, r refusal) (wrote bool)
 type refusal struct {
 	reason reason
 	// detail explains the refusal. For notUnderstood it completes the
-	// phrase "the request".
+	// phrase "the request". Quote any client-supplied values when building it.
 	detail string
 }
 
@@ -92,7 +92,7 @@ func (g *Gateway) forwardConnection(conn net.Conn, p *protocol) {
 		// Any other error is a client that hung up or took too long.
 		return
 	}
-	host, access := g.accessForName(beginning.host)
+	host, access := g.policy.accessForName(beginning.host)
 	if !access.permitsForwarding() {
 		g.refuse(conn, beginning.refuse, refusal{reason: notAllowed, detail: access.denial(beginning.host)})
 		return

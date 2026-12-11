@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,7 +128,7 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 		world.serve(netip.AddrPortFrom(netip.MustParseAddr(address), 80).String(), host)
 	}
 	world.resolvesTo("unlisted.example",
-		"10.0.2.2", "100.64.1.1", "198.18.1.1", "fc00::1",
+		"10.0.2.2", "100.64.1.1", "168.63.129.16", "198.18.1.1", "fc00::1",
 		"192.0.2.1", "198.51.100.1", "203.0.113.1", "2001:db8::1", "3fff::1",
 		"100::1", "100:0:0:1::1", "2001:2::1", "2001:10::1", "2001:20::1", "5f00::1",
 	)
@@ -170,6 +171,7 @@ func TestContainerRuntimeAliasesAreReserved(t *testing.T) {
 		"host.containers.internal", "host.docker.internal", "gateway.containers.internal", "gateway.docker.internal",
 	} {
 		t.Run(name, func(t *testing.T) {
+			// A fake answer distinguished from addresses in documentation ranges.
 			world.resolvesTo(name, "93.184.216.34")
 			for _, transport := range transports {
 				answer := ask(t, g, transport, query{name: name + ".", qtype: dnsmessage.TypeA})
@@ -178,16 +180,98 @@ func TestContainerRuntimeAliasesAreReserved(t *testing.T) {
 				}
 			}
 			status, body := request(t, g, "GET / HTTP/1.1\r\nHost: "+name+"\r\n\r\n")
-			if status != http.StatusForbidden || !strings.Contains(body, "reserved for dedicated workstation service ports") {
+			if status != http.StatusForbidden || !strings.Contains(body, "is a reserved container runtime alias") ||
+				!strings.Contains(body, "configure a workstation service") {
 				t.Errorf("HTTP refusal = %d %q, want 403 explaining the reservation", status, body)
 			}
 			_, err := ParseAllowList(strings.NewReader(strings.ToUpper(name) + ".\n"))
-			if err == nil || !strings.Contains(err.Error(), "is reserved for workstation services") {
+			if err == nil || !strings.Contains(err.Error(), "is a reserved container runtime alias") {
 				t.Errorf("allow-list error = %v, want an explanation of the reservation", err)
 			}
 		})
 	}
 	world.expectUntouched(t)
+}
+
+func TestLoopbackNamesAreRefusedBeforeAuditOrLookup(t *testing.T) {
+	world := &outside{}
+	var audit bytes.Buffer
+	g := startConfiguredGateway(t, world, Config{Mode: ModeFull, EgressAudit: &audit})
+	for _, name := range []string{"localhost", "db.localhost"} {
+		for _, transport := range transports {
+			answer := ask(t, g, transport, query{name: name + ".", qtype: dnsmessage.TypeA})
+			if answer.RCode != dnsmessage.RCodeNameError {
+				t.Errorf("%s DNS code for %s = %v, want NXDOMAIN", transport, name, answer.RCode)
+			}
+		}
+		status, detail := request(t, g, "GET / HTTP/1.1\r\nHost: "+name+"\r\n\r\n")
+		if status != http.StatusForbidden || !strings.Contains(detail, "points to loopback") {
+			t.Errorf("HTTP to %s = %d %q, want a 403 loopback refusal", name, status, detail)
+		}
+	}
+	g.Close()
+	world.expectUntouched(t)
+	expectEgressEvents(t, audit.Bytes())
+}
+
+func TestEgressPolicyAccessAndDNSAnswers(t *testing.T) {
+	policy := egressPolicy{
+		allowList: allowList(t, "listed.example"),
+		dedicatedNames: map[string]struct{}{
+			"forward.example": {}, "model.workstation.internal": {},
+		},
+	}
+	for _, tc := range []struct {
+		mode   NetworkMode
+		name   string
+		access hostAccess
+		dns    bool
+	}{
+		{ModeNone, "listed.example", hostBlockedByMode, false},
+		{ModeNone, "model.workstation.internal", hostBlockedByMode, false},
+		{ModeAllowList, "LISTED.EXAMPLE.", hostExplicitlyAllowed, true},
+		{ModeAllowList, "unlisted.example", hostUnlisted, false},
+		{ModeAllowList, "forward.example", hostUnlisted, true},
+		{ModeAllowList, "model.workstation.internal", hostWorkstationName, true},
+		{ModeFull, "listed.example", hostExplicitlyAllowed, true},
+		{ModeFull, "unlisted.example", hostPublicOnly, true},
+		{ModeFull, "unconfigured.workstation.internal", hostWorkstationName, false},
+		{ModeFull, "host.containers.internal", hostContainerAlias, false},
+		{ModeFull, "sub.host.containers.internal", hostPublicOnly, true},
+		{ModeFull, "db.localhost", hostLoopbackName, false},
+		{ModeFull, "192.0.2.1", hostInvalid, false},
+	} {
+		t.Run(string(tc.mode)+"/"+tc.name, func(t *testing.T) {
+			policy.mode = tc.mode
+			_, got := policy.accessForName(tc.name)
+			if got != tc.access {
+				t.Errorf("access = %v, want %v", got, tc.access)
+			}
+			if got := policy.answersName(tc.name); got != tc.dns {
+				t.Errorf("answers DNS = %v, want %v", got, tc.dns)
+			}
+		})
+	}
+}
+
+func TestEgressPolicyKeepsOnlyPermittedDestinations(t *testing.T) {
+	workstation := netip.MustParseAddr("10.0.0.1")
+	private := netip.MustParseAddr("10.0.0.2")
+	public := netip.MustParseAddr("93.184.216.34")
+	policy := egressPolicy{workstationAddresses: map[netip.Addr]struct{}{workstation: {}}}
+	found := []netip.Addr{workstation, loopback, private, public}
+	for _, tc := range []struct {
+		access hostAccess
+		want   []netip.Addr
+	}{
+		{hostExplicitlyAllowed, []netip.Addr{private, public}},
+		{hostPublicOnly, []netip.Addr{public}},
+	} {
+		got, err := policy.destinations(found, nil, tc.access)
+		if err != nil || !slices.Equal(got, tc.want) {
+			t.Errorf("destinations with access %v = %v, %v, want %v", tc.access, got, err, tc.want)
+		}
+	}
 }
 
 func TestNetworkModeNoneLeavesDedicatedPortsClosed(t *testing.T) {

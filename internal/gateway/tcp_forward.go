@@ -31,8 +31,8 @@ func (port dedicatedPort) description() string {
 }
 
 func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
-	g.dedicatedNames = make(map[string]struct{})
-	g.workstationAddresses = make(map[netip.Addr]struct{})
+	g.policy.dedicatedNames = make(map[string]struct{})
+	g.policy.workstationAddresses = make(map[netip.Addr]struct{})
 	used := map[uint16]string{
 		cfg.Ports.DNS: string(ServiceDNS), cfg.Ports.TLS: string(ServiceTLS), cfg.Ports.HTTP: string(ServiceHTTP),
 	}
@@ -41,7 +41,7 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 			return fmt.Errorf("%s cannot use gateway port %d, which is already used by %s", entry.description(), entry.listenPort, service)
 		}
 		g.dedicatedPorts = append(g.dedicatedPorts, entry)
-		g.dedicatedNames[entry.host] = struct{}{}
+		g.policy.dedicatedNames[entry.host] = struct{}{}
 		used[entry.listenPort] = entry.description()
 		return nil
 	}
@@ -50,11 +50,8 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 		if err != nil {
 			return fmt.Errorf("TCP forward host %q %w: use a DNS host name for the destination", entry.Host, err)
 		}
-		if isReservedWorkstationName(host) {
-			return fmt.Errorf("TCP forward host %q is reserved for workstation services", host)
-		}
-		if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-			return fmt.Errorf("TCP forward for %q points to loopback: use a host name outside the gateway", host)
+		if problem := nameRestriction(host).restriction(); problem != "" {
+			return fmt.Errorf("TCP forward host %q %s", host, problem)
 		}
 		if entry.ListenPort == 0 || entry.Port == 0 {
 			return fmt.Errorf("TCP forward for %q needs a nonzero gateway port and destination port", host)
@@ -72,19 +69,19 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 		if err != nil {
 			return err
 		}
-		if _, exists := g.dedicatedNames[entry.host]; exists {
+		if _, exists := g.policy.dedicatedNames[entry.host]; exists {
 			return fmt.Errorf("%s is configured more than once", entry.description())
 		}
 		if err := add(entry); err != nil {
 			return err
 		}
-		g.workstationAddresses[address] = struct{}{}
+		g.policy.workstationAddresses[address] = struct{}{}
 	}
 	return nil
 }
 
 func (g *Gateway) bindDedicatedPorts(address netip.Addr) ([]func(), error) {
-	if g.mode == ModeNone {
+	if g.policy.mode == ModeNone {
 		return nil, nil
 	}
 	var serve []func()

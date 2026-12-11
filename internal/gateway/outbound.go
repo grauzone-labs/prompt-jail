@@ -39,7 +39,7 @@ func (u unreached) Error() string { return string(u) }
 const (
 	noAddress                  unreached = "no address was found for its name"
 	noAddressOutside           unreached = "its name leads to no address outside the sandbox"
-	noPermittedDestination     unreached = "no permitted public address was found for its name. For HTTP or TLS access to a non-public address, add an allow-list entry. A configured TCP forward uses its dedicated port"
+	noPermittedDestination     unreached = "no permitted public address was found for its name. For HTTP or TLS access to a non-public address, add an allow-list entry. If this host has a TCP forward, connect to its dedicated port"
 	workstationAddressReserved unreached = "its name resolves to a reserved workstation address: use the workstation service's internal name and configured port"
 	noConnection               unreached = "every connection attempt failed"
 	connectionTimeUp           unreached = "the time for connecting ran out"
@@ -60,7 +60,18 @@ func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, 
 	if ctx.Err() != nil || !time.Now().Before(deadline) {
 		return nil, connectionTimeUp
 	}
-	if err != nil || len(found) == 0 {
+	if err != nil {
+		found = nil
+	}
+	outside, err := g.policy.destinations(found, g.addresses, access)
+	if err != nil {
+		return nil, err
+	}
+	return g.dialOutside(ctx, outside, port)
+}
+
+func (policy egressPolicy) destinations(found, own []netip.Addr, access hostAccess) ([]netip.Addr, error) {
+	if len(found) == 0 {
 		if access == hostPublicOnly {
 			return nil, noPermittedDestination
 		}
@@ -69,11 +80,11 @@ func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, 
 	var outside []netip.Addr
 	refusedWorkstation := false
 	for _, address := range found {
-		if g.isWorkstationAddress(address) {
+		if policy.isWorkstationAddress(address) {
 			refusedWorkstation = true
 			continue
 		}
-		to := outsideAddress(address, g.addresses)
+		to := outsideAddress(address, own)
 		if !to.IsValid() {
 			continue
 		}
@@ -90,7 +101,7 @@ func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, 
 			return nil, workstationAddressReserved
 		}
 	}
-	return g.dialOutside(ctx, outside, port)
+	return outside, nil
 }
 
 var (
@@ -106,6 +117,7 @@ var (
 var nonPublicNetworks = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("168.63.129.16/32"), // Azure WireServer, a host platform address.
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),
 	netip.MustParsePrefix("192.88.99.0/24"),
