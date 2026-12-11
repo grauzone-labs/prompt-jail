@@ -1,6 +1,9 @@
 package gateway
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // EgressAuditError reports a write failure that stopped the gateway.
 type EgressAuditError struct {
@@ -18,11 +21,12 @@ func (g *Gateway) auditEgress(host string) bool {
 	if g.egressAudit == nil {
 		return true
 	}
-	event := struct {
-		Event string `json:"event"`
-		Host  string `json:"host"`
-	}{Event: "egress", Host: host}
 	g.auditMu.Lock()
+	event := struct {
+		Event string    `json:"event"`
+		Host  string    `json:"host"`
+		At    time.Time `json:"at"`
+	}{Event: "egress", Host: host, At: time.Now().UTC()}
 	err := json.NewEncoder(g.egressAudit).Encode(event)
 	g.auditMu.Unlock()
 	if err != nil {

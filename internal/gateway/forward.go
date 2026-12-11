@@ -103,7 +103,7 @@ func (g *Gateway) forwardConnection(conn net.Conn, p *protocol) {
 	there, err := g.reach(host, p.port, access)
 	if err != nil {
 		detail := fmt.Sprintf("the gateway could not reach the host %q: %s", host, err)
-		if g.mode != ModeFull {
+		if access == hostExplicitlyAllowed {
 			detail = fmt.Sprintf("the host %q is on the allow-list of this sandbox, but the gateway could not reach it: %s", host, err)
 		}
 		g.refuse(conn, beginning.refuse, refusal{reason: notReached, detail: detail})

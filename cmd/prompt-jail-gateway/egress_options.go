@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -31,10 +32,36 @@ func parseWorkstationService(value string) (gateway.WorkstationService, error) {
 	return gateway.WorkstationService{Name: name, Destination: to}, nil
 }
 
-func openAuditEvents(path string) (*os.File, error) {
+const auditEventFileLimit = 16 << 20 // 16 MiB
+
+type auditEventFile struct {
+	*os.File
+}
+
+func openAuditEvents(path string) (*auditEventFile, error) {
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("cannot open the egress audit event file %q: %w", path, withoutPath(err))
 	}
-	return file, nil
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, fmt.Errorf("cannot check the egress audit event file %q: %w", path, withoutPath(err))
+	}
+	if !info.Mode().IsRegular() {
+		file.Close()
+		return nil, fmt.Errorf("use a regular file for egress audit events instead of %q", path)
+	}
+	return &auditEventFile{File: file}, nil
+}
+
+func (file *auditEventFile) Write(event []byte) (int, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if info.Size() > auditEventFileLimit-int64(len(event)) {
+		return 0, errors.New("the audit event file reached its 16 MiB limit. Move it aside and restart the gateway")
+	}
+	return file.File.Write(event)
 }

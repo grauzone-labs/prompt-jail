@@ -22,6 +22,29 @@ func isWorkstationName(host string) bool {
 	return host == workstationDomain || strings.HasSuffix(host, "."+workstationDomain)
 }
 
+// isWorkstationAddress recognizes the pinned address and IPv6 forms with
+// a known embedded IPv4 destination. Backend-defined translation is
+// isolated by the surrounding network.
+func (g *Gateway) isWorkstationAddress(address netip.Addr) bool {
+	if _, configured := g.workstationAddresses[address]; configured {
+		return true
+	}
+	if len(g.workstationAddresses) == 0 || !address.Is6() {
+		return false
+	}
+	bits := address.As16()
+	switch {
+	case wellKnownNAT64.Contains(address), ipv4Translated.Contains(address):
+		address = netip.AddrFrom4([4]byte(bits[12:16]))
+	case sixToFour.Contains(address):
+		address = netip.AddrFrom4([4]byte(bits[2:6]))
+	default:
+		return false
+	}
+	_, configured := g.workstationAddresses[address]
+	return configured
+}
+
 func (g *Gateway) workstationForward(service WorkstationService, own []netip.Addr) (dedicatedPort, netip.Addr, error) {
 	name, err := hostName(service.Name)
 	if err != nil || strings.Contains(name, ".") {
@@ -52,6 +75,7 @@ func (g *Gateway) workstationForward(service WorkstationService, own []netip.Add
 	}
 	return dedicatedPort{
 		host: name + "." + workstationDomain, listenPort: to.Port(), service: ServiceWorkstation,
-		reach: func() (net.Conn, error) { return g.reachWorkstation(address, to.Port()) },
+		reach:  func() (net.Conn, error) { return g.reachWorkstation(address, to.Port()) },
+		target: fmt.Sprintf("%s.%s:%d at %v", name, workstationDomain, to.Port(), netip.AddrPortFrom(address, to.Port())),
 	}, address, nil
 }

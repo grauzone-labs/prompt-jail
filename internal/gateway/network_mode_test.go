@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"bytes"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -90,9 +92,23 @@ func TestNetworkModeFullForwardsNamesAndAuditsThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const event = "{\"event\":\"egress\",\"host\":\"unlisted.example\"}\n"
-	if got := string(content); got != strings.Repeat(event, 2) {
-		t.Errorf("audit log = %q, want two host-only egress records", got)
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.DisallowUnknownFields()
+	for range 2 {
+		var event struct {
+			Event string
+			Host  string
+			At    time.Time
+		}
+		if err := decoder.Decode(&event); err != nil {
+			t.Fatalf("audit event: %v", err)
+		}
+		if event.Event != "egress" || event.Host != name || event.At.IsZero() || event.At.Location() != time.UTC {
+			t.Errorf("audit event = %+v, want a timestamped egress event for %s", event, name)
+		}
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		t.Errorf("audit event file contains extra data: %q", content)
 	}
 }
 
@@ -118,7 +134,7 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 		if status != tc.want {
 			t.Errorf("HTTP to %s = %d, want %d", tc.host, status, tc.want)
 		}
-		if tc.want == http.StatusBadGateway && !strings.Contains(body, "--allow-list") {
+		if tc.want == http.StatusBadGateway && !strings.Contains(body, "Add an allow-list entry or use a TCP forward") {
 			t.Errorf("HTTP refusal for %s = %q, want the private address grant option", tc.host, body)
 		}
 	}

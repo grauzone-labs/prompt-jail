@@ -76,9 +76,9 @@ port. Both dedicated listeners pass bytes to a fixed target, without
 reading a client's TLS handshake.
 
 At startup the gateway prints the active mode or allow-list size and where
-it listens. With --audit-events, it appends host-only JSON records for outbound
-attempts to the given file. In full mode without that option, it writes those
-records to stderr. Stop it with Ctrl+C or SIGTERM.
+it listens. With --audit-events, it appends timestamped host-name records to
+a file up to 16 MiB. In full mode without that option, it writes those records
+to stderr. Stop it with Ctrl+C or SIGTERM.
 
 Exit codes:
   0  the gateway was stopped
@@ -270,7 +270,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 
 	switch cfg.Mode {
 	case gateway.ModeNone:
-		err = writeOutput("Network mode none blocks outbound connections.\n")
+		err = writeOutput("Network mode none blocks outbound connections, including TCP forwards and workstation services.\n")
 	case gateway.ModeFull:
 		err = writeOutput("Network mode full allows public destinations by host name, with %s explicitly granted.\n", count(allowList.Len()))
 	default:
@@ -280,7 +280,11 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		return fail("%v", err)
 	}
 	for _, endpoint := range g.Endpoints() {
-		if err := writeOutput("Listening for %s on %v\n", endpoint.Service, endpoint.Address); err != nil {
+		line := fmt.Sprintf("Listening for %s on %v", endpoint.Service, endpoint.Address)
+		if endpoint.Target != "" {
+			line += " -> " + endpoint.Target
+		}
+		if err := writeOutput("%s\n", line); err != nil {
 			return fail("%v", err)
 		}
 	}
@@ -323,6 +327,20 @@ func samePort(ports gateway.Ports) (first, second string, shared uint16) {
 	return "", "", 0
 }
 
+var dedicatedPortRemedies = map[gateway.Service]struct {
+	permission string
+	inUse      string
+}{
+	gateway.ServiceTCPForward: {
+		permission: "Give the gateway permission to bind this port or choose another gateway port in --forward.",
+		inUse:      "Free the port on the listen address or choose another gateway port in --forward.",
+	},
+	gateway.ServiceWorkstation: {
+		permission: "The gateway listens on the service's own port. Give it permission to bind the port or run the workstation service on a different port.",
+		inUse:      "The gateway listens on the service's own port. Free it on the listen address or run the workstation service on a different port.",
+	},
+}
+
 // startProblem words the error of a gateway that could not start. For a port
 // that could not be opened, it adds what a person can do about it.
 func startProblem(err error) string {
@@ -330,21 +348,16 @@ func startProblem(err error) string {
 	if !errors.As(err, &listen) {
 		return err.Error()
 	}
+	remedy, dedicated := dedicatedPortRemedies[listen.Service]
 	switch {
 	case errors.Is(err, syscall.EACCES):
-		switch listen.Service {
-		case gateway.ServiceTCPForward:
-			return err.Error() + "\nGive the gateway permission to bind this port or choose another gateway port in --forward."
-		case gateway.ServiceWorkstation:
-			return err.Error() + "\nThe gateway listens on the service's own port. Give it permission to bind the port or run the workstation service on a different port."
+		if dedicated {
+			return err.Error() + "\n" + remedy.permission
 		}
 		return err.Error() + "\nPorts below 1024 need special rights on most systems. To try the gateway out, choose other ports with --dns-port, --tls-port and --http-port."
 	case errors.Is(err, syscall.EADDRINUSE):
-		switch listen.Service {
-		case gateway.ServiceTCPForward:
-			return err.Error() + "\nFree the port on the listen address or choose another gateway port in --forward."
-		case gateway.ServiceWorkstation:
-			return err.Error() + "\nThe gateway listens on the service's own port. Free it on the listen address or run the workstation service on a different port."
+		if dedicated {
+			return err.Error() + "\n" + remedy.inUse
 		}
 		return err.Error() + "\nAnother program uses this port. Stop it, or choose another port with --dns-port, --tls-port or --http-port."
 	case errors.Is(err, syscall.EADDRNOTAVAIL):

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -101,5 +103,30 @@ func TestAuditWriteFailureReportsTheCauseAndShutdown(t *testing.T) {
 		"The gateway has stopped and forwards nothing.\n"
 	if got := stderr.String(); got != want {
 		t.Errorf("stderr = %q, want %q", got, want)
+	}
+}
+
+func TestAuditEventFileRejectsAnEventThatWouldExceedItsLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	file, err := openAuditEvents(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := file.Truncate(auditEventFileLimit - 2); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := file.Write([]byte("{}")); n != 2 || err != nil {
+		t.Fatalf("write at the limit = %d, %v, want the complete record", n, err)
+	}
+	if n, err := file.Write([]byte("{}")); n != 0 || err == nil {
+		t.Errorf("write beyond the limit = %d, %v, want zero bytes and an error", n, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != auditEventFileLimit {
+		t.Errorf("audit file size = %d, want %d", info.Size(), auditEventFileLimit)
 	}
 }

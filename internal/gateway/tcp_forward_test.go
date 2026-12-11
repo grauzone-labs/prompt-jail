@@ -30,6 +30,11 @@ func TestTCPForwardUsesOnlyItsDedicatedTCPListener(t *testing.T) {
 	g := startConfiguredGateway(t, world, Config{TCPForwards: []TCPForward{
 		{ListenPort: port, Host: "DATABASE.EXAMPLE.", Port: 5432},
 	}})
+	for _, endpoint := range g.Endpoints() {
+		if endpoint.Service == ServiceTCPForward && endpoint.Target != "database.example:5432" {
+			t.Errorf("announced TCP forward target = %q, want database.example:5432", endpoint.Target)
+		}
+	}
 	answer := ask(t, g, "udp", query{name: name + ".", qtype: dnsmessage.TypeA})
 	if answer.RCode != dnsmessage.RCodeSuccess || len(answer.Answers) != 1 {
 		t.Errorf("DNS reply = %v, want the gateway's address", answer)

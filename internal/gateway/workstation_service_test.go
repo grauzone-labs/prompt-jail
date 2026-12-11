@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
@@ -49,8 +50,14 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 			world.expectUntouched(t)
 
 			for _, endpoint := range g.Endpoints() {
-				if endpoint.Service == ServiceWorkstation && endpoint.Address.Port() != port {
+				if endpoint.Service != ServiceWorkstation {
+					continue
+				}
+				if endpoint.Address.Port() != port {
 					t.Errorf("another port %v was opened for the workstation service", endpoint.Address)
+				}
+				if want := fmt.Sprintf("%s:%d at %v", alias, port, destination); endpoint.Target != want {
+					t.Errorf("announced workstation target = %q, want %q", endpoint.Target, want)
 				}
 			}
 			sendThroughPort(t, g, ServiceWorkstation, port, host)
@@ -60,5 +67,14 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 			}
 			world.expectReached(t, "connect "+destination.String(), "lookup other.example.")
 		})
+	}
+}
+
+func TestKnownIPv6TranslationsPreserveTheWorkstationAddressReservation(t *testing.T) {
+	g := &Gateway{workstationAddresses: map[netip.Addr]struct{}{netip.MustParseAddr("192.0.2.7"): {}}}
+	for _, address := range []string{"64:ff9b::c000:207", "2002:c000:207::1", "::ffff:0:c000:207"} {
+		if !g.isWorkstationAddress(netip.MustParseAddr(address)) {
+			t.Errorf("%s represents the reserved workstation address", address)
+		}
 	}
 }

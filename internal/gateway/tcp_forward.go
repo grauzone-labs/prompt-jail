@@ -13,31 +13,35 @@ type TCPForward struct {
 	Port       uint16
 }
 
-// A TCP forward has one fixed target and knows how to reach it.
+// A dedicated port has one fixed target and knows how to reach it.
 type dedicatedPort struct {
 	host       string
 	listenPort uint16
 	service    Service
+	target     string
 	reach      func() (net.Conn, error)
+}
+
+func (port dedicatedPort) description() string {
+	if port.service == ServiceWorkstation {
+		return fmt.Sprintf("workstation service %q", port.host)
+	}
+	return fmt.Sprintf("TCP forward for %q", port.host)
 }
 
 func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 	g.dedicatedNames = make(map[string]struct{})
 	g.workstationAddresses = make(map[netip.Addr]struct{})
-	used := map[uint16]Service{
-		cfg.Ports.DNS: ServiceDNS, cfg.Ports.TLS: ServiceTLS, cfg.Ports.HTTP: ServiceHTTP,
+	used := map[uint16]string{
+		cfg.Ports.DNS: "DNS", cfg.Ports.TLS: "TLS", cfg.Ports.HTTP: "HTTP",
 	}
 	add := func(entry dedicatedPort) error {
 		if service, exists := used[entry.listenPort]; exists {
-			kind := "TCP forward"
-			if entry.service == ServiceWorkstation {
-				kind = "workstation service"
-			}
-			return fmt.Errorf("%s %q cannot use gateway port %d, which is already used by %s", kind, entry.host, entry.listenPort, service)
+			return fmt.Errorf("%s cannot use gateway port %d, which is already used by %s", entry.description(), entry.listenPort, service)
 		}
 		g.dedicatedPorts = append(g.dedicatedPorts, entry)
 		g.dedicatedNames[entry.host] = struct{}{}
-		used[entry.listenPort] = entry.service
+		used[entry.listenPort] = entry.description()
 		return nil
 	}
 	for _, entry := range cfg.TCPForwards {
@@ -53,7 +57,8 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 		}
 		if err := add(dedicatedPort{
 			host: host, listenPort: entry.ListenPort, service: ServiceTCPForward,
-			reach: func() (net.Conn, error) { return g.reach(host, entry.Port, hostExplicitlyAllowed) },
+			reach:  func() (net.Conn, error) { return g.reach(host, entry.Port, hostExplicitlyAllowed) },
+			target: fmt.Sprintf("%s:%d", host, entry.Port),
 		}); err != nil {
 			return err
 		}
@@ -86,9 +91,9 @@ func (g *Gateway) bindDedicatedPorts(address netip.Addr) ([]func(), error) {
 			return nil, &ListenError{entry.service, at, err}
 		}
 		g.track(listener)
-		g.announce(entry.service, listener)
+		g.endpoints = append(g.endpoints, Endpoint{Service: entry.service, Address: at, Target: entry.target})
 		serve = append(serve, func() {
-			g.accept(listener, ServiceTCPForward, func(conn net.Conn) { g.forwardTCP(conn, entry) })
+			g.accept(listener, dedicatedTCPGroup, func(conn net.Conn) { g.forwardTCP(conn, entry) })
 		})
 	}
 	return serve, nil

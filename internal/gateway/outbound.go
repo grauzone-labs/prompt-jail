@@ -40,7 +40,7 @@ func (u unreached) Error() string { return string(u) }
 const (
 	noAddress        unreached = "no address was found for its name"
 	noAddressOutside unreached = "its name leads to no address outside the sandbox"
-	noPublicAddress  unreached = "its name has no public destination in network mode full. Use --allow-list to grant access to a private destination"
+	noPublicAddress  unreached = "its name has no public destination in network mode full. Add an allow-list entry or use a TCP forward"
 	noConnection     unreached = "every connection attempt failed"
 	connectionTimeUp unreached = "the time for connecting ran out"
 	noAddressCheck   unreached = "the addresses of this machine could not be checked"
@@ -70,7 +70,7 @@ func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, 
 		if !to.IsValid() {
 			continue
 		}
-		if _, workstation := g.workstationAddresses[to]; workstation {
+		if g.isWorkstationAddress(to) {
 			continue
 		}
 		if access == hostPublicOnly && !publicAddress(to) {
@@ -85,19 +85,27 @@ func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, 
 	return g.dialOutside(ctx, outside, port)
 }
 
+var (
+	wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFour      = netip.MustParsePrefix("2002::/16")
+	ipv4Translated = netip.MustParsePrefix("::ffff:0:0:0/96")
+)
+
 // In addition to local and provider ranges, exclude well-known IPv6
 // transition ranges that can translate to private IPv4 addresses.
 var nonPublicNetworks = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
 	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
 	netip.MustParsePrefix("198.18.0.0/15"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 	netip.MustParsePrefix("::/96"),
-	netip.MustParsePrefix("64:ff9b::/96"),
+	wellKnownNAT64,
 	netip.MustParsePrefix("64:ff9b:1::/48"),
 	netip.MustParsePrefix("2001::/32"),
-	netip.MustParsePrefix("2002::/16"),
+	sixToFour,
+	ipv4Translated,
 	netip.MustParsePrefix("fec0::/10"),
 }
 

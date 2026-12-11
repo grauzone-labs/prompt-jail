@@ -123,12 +123,16 @@ const (
 	ServiceHTTP        Service = "HTTP"
 	ServiceTCPForward  Service = "TCP"
 	ServiceWorkstation Service = "Workstation"
+
+	dedicatedTCPGroup Service = "dedicated TCP group"
 )
 
 // An Endpoint is an address on which the gateway offers a service.
 type Endpoint struct {
 	Service Service
 	Address netip.AddrPort
+	// Target describes the fixed destination of a dedicated port.
+	Target string
 }
 
 // A ListenError is a port that the gateway could not open.
@@ -274,7 +278,7 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 			ServiceDNS:        make(chan struct{}, limits.dnsConnections),
 			ServiceTLS:        make(chan struct{}, limits.connections),
 			ServiceHTTP:       make(chan struct{}, limits.connections),
-			ServiceTCPForward: make(chan struct{}, limits.connections),
+			dedicatedTCPGroup: make(chan struct{}, limits.connections),
 		},
 		ctx:    ctx,
 		cancel: cancel,
@@ -378,7 +382,9 @@ func boundTo(listener net.Listener) netip.AddrPort {
 
 func (g *Gateway) announce(service Service, listener net.Listener) {
 	bound := boundTo(listener)
-	g.endpoints = append(g.endpoints, Endpoint{service, netip.AddrPortFrom(bound.Addr().Unmap(), bound.Port())})
+	g.endpoints = append(g.endpoints, Endpoint{
+		Service: service, Address: netip.AddrPortFrom(bound.Addr().Unmap(), bound.Port()),
+	})
 }
 
 // run starts one of the gateway's goroutines. A panic in it is an error in
