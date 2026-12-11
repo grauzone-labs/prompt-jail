@@ -43,6 +43,7 @@ func TestGitUsesTheCurrentTokenForEachConnectedProvider(t *testing.T) {
 		{credentialbroker.Provider{ID: "enterprise", Kind: "github-enterprise", Host: "git.example", Organisation: "team"}, "/team/project.git"},
 		{credentialbroker.Provider{ID: "azure", Kind: "azure-devops", Host: "dev.azure.com", Organisation: "team"}, "/TEAM/Project%20%28West%29/_git/Repo%20%26%20Tools%27"},
 		{credentialbroker.Provider{ID: "azure-legacy", Kind: "azure-devops", Host: "team.visualstudio.com", Organisation: "team"}, "/_git/Repo%20Name"},
+		{credentialbroker.Provider{ID: "azure-legacy-collection", Kind: "azure-devops", Host: "team.visualstudio.com", Organisation: "team"}, "/DefaultCollection/Project/_git/Repo"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.provider.ID, func(t *testing.T) {
@@ -109,6 +110,53 @@ func TestGitUsesTheCurrentTokenForEachConnectedProvider(t *testing.T) {
 			if got != http.StatusServiceUnavailable || !strings.Contains(body, "holds no token") ||
 				authenticated.Load() != beforeWithdrawal {
 				t.Errorf("withdrawal reached the upstream or failed to report the missing token (status %d)", got)
+			}
+		})
+	}
+}
+
+func TestBrokerRefusesPushesOutsideAzureScope(t *testing.T) {
+	tests := []struct {
+		host        string
+		destination string
+	}{
+		{"dev.azure.com", "dev.azure.com/another-team/Project/_git/Repo"},
+		{"team.visualstudio.com", "another-team.visualstudio.com/DefaultCollection/Project/_git/Repo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.host, func(t *testing.T) {
+			provider := credentialbroker.Provider{ID: "work", Kind: "azure-devops", Host: tt.host, Organisation: "team"}
+			var reached atomic.Bool
+			audit, err := os.CreateTemp(t.TempDir(), "audit")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { audit.Close() })
+			b := startBroker(t, provider, tt.host, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				reached.Store(true)
+			}), audit)
+			b.manage(t, http.MethodPut, provider.ID, fakePAT())
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+				b.gitURL+"/git/"+tt.destination+"/git-receive-pack", strings.NewReader("0000"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Content-Type", "application/x-git-receive-pack-request")
+			res, err := b.client.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res.Body.Close()
+			if res.StatusCode != http.StatusForbidden || reached.Load() {
+				t.Errorf("push outside scope returned %d and reached provider %v", res.StatusCode, reached.Load())
+			}
+			events, err := os.ReadFile(audit.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(events), `"event":"git-refused-destination"`) ||
+				!strings.Contains(string(events), `"destination":"https://`+tt.destination+`"`) {
+				t.Error("audit does not identify the refused Azure destination")
 			}
 		})
 	}

@@ -326,7 +326,9 @@ func TestGatewayProgramShowsHelpWithExamples(t *testing.T) {
 		"      --listen address ",
 		"      --allow-list file ",
 		"      --dns-port port ",
+		"      --broker-port port ",
 		"(default 53)", "(default 443)", "(default 80)",
+		"(default 8081)",
 		"Exit codes:\n",
 	} {
 		if !strings.Contains(help.stdout, want) {

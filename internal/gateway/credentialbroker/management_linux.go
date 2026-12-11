@@ -29,8 +29,8 @@ func openManagementDirectory(socket string) (*os.File, error) {
 	return dir, nil
 }
 
-// DialManagement opens the private socket as the gateway user.
-func DialManagement(ctx context.Context, socket string) (net.Conn, error) {
+// dialManagement opens the private socket as the gateway user.
+func dialManagement(ctx context.Context, socket string) (net.Conn, error) {
 	dir, err := openManagementDirectory(socket)
 	if err != nil {
 		return nil, err

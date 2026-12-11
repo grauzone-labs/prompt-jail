@@ -189,17 +189,17 @@ go test ./...
 
 The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go and loopback networking on machines without a container runtime or an internet connection.
 
-The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` example in sync with the command, and exercise gateway startup, shutdown, DNS answers, and connection refusals. The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands.
+The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` example in sync with the command, and exercise gateway startup, shutdown, DNS answers, connection refusals, and the credential broker. The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands.
 
 The tests in and below `internal/backend` need none of the real backends. They run the contract suite, the rules every backend must keep, against a backend that lives in memory. They also run the suite against backends that each break one rule, to show that it finds the breach. The suite checks what a backend does and reports through the interface. In the temporary folders it asks the backend to share, it also compares directory entries, file contents and the file modes reported by Go. That a sandbox is in fact isolated is for later tests to show, which look from inside a sandbox.
 
 The tests in `internal/gateway` send DNS queries, TLS handshakes and HTTP requests to a gateway listening on loopback with ports chosen by the system. The DNS and forwarding tests use local fakes to record lookups and connection attempts. A loopback DNS server also exercises the gateway's default resolver.
 
-The credential broker tests run Git clone, fetch and push against local HTTPS fixtures with generated tokens. The gateway program tests check refusal events and token status after a restart.
+The credential broker tests run Git clone, fetch and push against local HTTPS fixtures with generated tokens. The broker tests in `test/e2e` check refusal events and token status after a restart.
 
 The tests in `internal/helper` start the helper as a process of its own, with small test programs as its services, and a few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
 
-The fuzz tests cover the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. Use `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, to exercise the forwarding and DNS parsers. Use `go test -fuzz FuzzGitDestination ./internal/gateway/credentialbroker` to exercise Git request parsing.
+The fuzz tests cover the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. Use `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, to exercise the forwarding and DNS parsers. Use `go test -fuzz FuzzGitRequestDestination ./internal/gateway/credentialbroker` to exercise Git request parsing.
 
 Go reuses the result of an earlier run when nothing has changed, and marks it `(cached)`. The tests in `test/e2e` register every file of the repository with Go, so after a change `go test` runs them again instead of reusing the result. One test checks exactly that by running `go test` itself, which takes about two seconds; `go test -short ./...` skips it.
 
@@ -226,8 +226,8 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `CONTEXT.md` | The glossary: the words the project uses for its parts. |
 | `docs/adr` | Architecture decision records. |
 | `docs/concept` | The concept document. |
-| `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |
 | `docs/credential-broker.md` | Provider configuration, Git remote URLs, and live token management. |
+| `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |
 
 ## Licence
 

@@ -7,12 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
-	"net/url"
 	"os"
-	"strings"
-	"time"
 
 	"github.com/spf13/pflag"
 
@@ -28,18 +23,18 @@ type brokerOptions struct {
 }
 
 func (o *brokerOptions) flags(flags *pflag.FlagSet) {
-	o.port = 9418
+	o.port = 8081
 	flags.StringVar(&o.providers, "broker-providers", "", "Read connected Git providers from a JSON `file`")
 	flags.StringVar(&o.socket, "broker-socket", "", "Listen for credential management at a private Unix socket `path`")
 	flags.StringVar(&o.audit, "broker-audit", "", "Append credential broker events to a private JSON lines `file`")
-	flags.Var((*port)(&o.port), "git-port", "Accept requests for the credential broker on `port`")
+	flags.Var((*port)(&o.port), "broker-port", "Accept requests for the credential broker on `port`")
 }
 
 func (o brokerOptions) configured() bool { return o.providers != "" }
 
 func (o brokerOptions) validate(flags *pflag.FlagSet) error {
 	if !flags.Changed("broker-providers") && !flags.Changed("broker-socket") &&
-		!flags.Changed("broker-audit") && !flags.Changed("git-port") {
+		!flags.Changed("broker-audit") && !flags.Changed("broker-port") {
 		return nil
 	}
 	if o.providers == "" || o.socket == "" || o.audit == "" {
@@ -64,19 +59,6 @@ func readProviders(path string) (*credentialbroker.Providers, error) {
 	return credentialbroker.NewProviders(providers)
 }
 
-func openBrokerAudit(path string) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return nil, errors.New("cannot open the credential broker audit file")
-	}
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
-		file.Close()
-		return nil, errors.New("the credential broker audit file must be a private regular file (mode 0600)")
-	}
-	return file, nil
-}
-
 const brokerUsage = `Usage:
   prompt-jail-gateway broker status <socket>
   prompt-jail-gateway broker put <socket> <provider-id>
@@ -85,86 +67,52 @@ const brokerUsage = `Usage:
 Use put for handover or rotation. It reads the token from standard input.
 `
 
-func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
-		fmt.Fprint(stdout, brokerUsage)
-		return commandline.ExitOK
+		_, err := fmt.Fprint(stdout, brokerUsage)
+		return commandline.ExitOK, err
 	}
-	method, path := "", "/providers"
 	switch {
 	case len(args) == 2 && args[0] == "status":
-		method = http.MethodGet
-	case len(args) == 3 && args[0] == "put":
-		method = http.MethodPut
-	case len(args) == 3 && args[0] == "delete":
-		method = http.MethodDelete
-	default:
-		fmt.Fprint(stderr, brokerUsage)
-		return commandline.ExitUsage
-	}
-
-	fail := func(message string) int {
-		fmt.Fprintln(stderr, "prompt-jail-gateway: "+message)
-		return commandline.ExitFailure
-	}
-	socket := args[1]
-	var body io.Reader
-	if method != http.MethodGet {
-		id := args[2]
-		if id == "" || strings.ContainsAny(id, "/\\%?#") {
-			return fail("give the ID of a connected Git provider")
-		}
-		path += "/" + url.PathEscape(id)
-	}
-	if method == http.MethodPut {
-		if file, ok := stdin.(*os.File); ok {
-			info, err := file.Stat()
-			if err != nil || info.Mode()&os.ModeCharDevice != 0 {
-				return fail("pipe the token on standard input through the management channel")
-			}
-		}
-		token, err := io.ReadAll(io.LimitReader(stdin, credentialbroker.MaxTokenBytes+1))
-		defer clear(token)
-		if err != nil || len(token) > credentialbroker.MaxTokenBytes {
-			return fail("cannot read a token within the size limit from standard input")
-		}
-		// Accept one final line ending when the management channel writes a line.
-		token = bytes.TrimSuffix(bytes.TrimSuffix(token, []byte("\n")), []byte("\r"))
-		body = bytes.NewReader(token)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, "http://gateway"+path, body)
-	if err != nil {
-		return fail("cannot create the credential broker management request")
-	}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return credentialbroker.DialManagement(ctx, socket)
-		},
-		DisableKeepAlives: true,
-	}
-	res, err := transport.RoundTrip(req)
-	if err != nil {
-		return fail("cannot reach the gateway's credential broker management socket")
-	}
-	defer res.Body.Close()
-	switch {
-	case method == http.MethodGet && res.StatusCode == http.StatusOK:
-		var status []credentialbroker.ProviderStatus
-		if err := json.NewDecoder(res.Body).Decode(&status); err != nil {
-			return fail("cannot read credential broker status")
+		client := credentialbroker.NewManagementClient(args[1])
+		status, err := client.Status(context.Background())
+		if err != nil {
+			return commandline.ExitFailure, err
 		}
 		if err := json.NewEncoder(stdout).Encode(status); err != nil {
-			return fail("cannot write credential broker status")
+			return commandline.ExitFailure, errors.New("cannot write credential broker status")
 		}
-	case method != http.MethodGet && res.StatusCode == http.StatusNoContent:
-	case res.StatusCode == http.StatusNotFound:
-		return fail("the credential broker does not recognise this provider ID")
-	case res.StatusCode == http.StatusBadRequest:
-		return fail("the token must be nonempty visible ASCII within the size limit")
+	case len(args) == 3 && args[0] == "put":
+		client := credentialbroker.NewManagementClient(args[1])
+		if err := putBrokerToken(client, args[2], stdin); err != nil {
+			return commandline.ExitFailure, err
+		}
+	case len(args) == 3 && args[0] == "delete":
+		client := credentialbroker.NewManagementClient(args[1])
+		if err := client.Delete(context.Background(), args[2]); err != nil {
+			return commandline.ExitFailure, err
+		}
 	default:
-		return fail("the credential broker rejected the management request")
+		fmt.Fprintln(stderr, "prompt-jail-gateway: give a broker command and its required arguments")
+		_, err := fmt.Fprint(stderr, brokerUsage)
+		return commandline.ExitUsage, err
 	}
-	return commandline.ExitOK
+	return commandline.ExitOK, nil
+}
+
+func putBrokerToken(client *credentialbroker.ManagementClient, id string, stdin io.Reader) error {
+	if file, ok := stdin.(*os.File); ok {
+		info, err := file.Stat()
+		if err != nil || info.Mode()&os.ModeCharDevice != 0 {
+			return errors.New("pipe the token on standard input through the management channel")
+		}
+	}
+	// The channel may append one line ending. Count it separately from the token.
+	token, err := io.ReadAll(io.LimitReader(stdin, credentialbroker.MaxTokenBytes+3))
+	defer clear(token)
+	if err != nil || len(token) > credentialbroker.MaxTokenBytes+2 {
+		return errors.New("cannot read a token within the size limit from standard input")
+	}
+	token = bytes.TrimSuffix(bytes.TrimSuffix(token, []byte("\n")), []byte("\r"))
+	return client.Put(context.Background(), id, token)
 }

@@ -124,9 +124,6 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 }
 
 func runWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
-	if len(args) > 0 && args[0] == "broker" {
-		return runBrokerCommand(args[1:], stdin, stdout, stderr)
-	}
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "prompt-jail-gateway: %s\n", fmt.Sprintf(format, a...))
 		return commandline.ExitFailure
@@ -148,6 +145,14 @@ func runWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) (cod
 			code = commandline.ExitFailure
 		}
 	}()
+
+	if len(args) > 0 && args[0] == "broker" {
+		code, err := runBrokerCommand(args[1:], stdin, stdout, stderr)
+		if err != nil {
+			return fail("%v", err)
+		}
+		return code
+	}
 
 	o := options{ports: gateway.StandardPorts()}
 	flags := pflag.NewFlagSet("prompt-jail-gateway", pflag.ContinueOnError)
@@ -227,7 +232,7 @@ func runWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) (cod
 	var broker *credentialbroker.Broker
 	var brokerFailed <-chan struct{}
 	if providers != nil {
-		audit, err := openBrokerAudit(o.broker.audit)
+		audit, err := credentialbroker.OpenAudit(o.broker.audit)
 		if err != nil {
 			return fail("%v", err)
 		}
@@ -279,7 +284,7 @@ func samePort(ports gateway.Ports, gitPort uint16) (first, second string, shared
 	all := []struct {
 		option string
 		port   uint16
-	}{{"--dns-port", ports.DNS}, {"--tls-port", ports.TLS}, {"--http-port", ports.HTTP}, {"--git-port", gitPort}}
+	}{{"--dns-port", ports.DNS}, {"--tls-port", ports.TLS}, {"--http-port", ports.HTTP}, {"--broker-port", gitPort}}
 	for i, a := range all {
 		for _, b := range all[i+1:] {
 			if a.port != 0 && a.port == b.port {

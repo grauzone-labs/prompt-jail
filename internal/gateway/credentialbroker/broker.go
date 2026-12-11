@@ -23,8 +23,8 @@ import (
 // Providers is a validated set of connected Git providers. Its configuration
 // contains no tokens.
 type Providers struct {
-	byID    map[string]Provider
-	byScope map[scope]Provider
+	ids     []string
+	byScope map[scope]string
 }
 
 // NewProviders validates the configured provider identities and scopes.
@@ -32,23 +32,36 @@ func NewProviders(entries []Provider) (*Providers, error) {
 	if len(entries) == 0 {
 		return nil, errors.New("configure at least one Git provider")
 	}
-	p := &Providers{byID: make(map[string]Provider), byScope: make(map[scope]Provider)}
+	p := &Providers{byScope: make(map[scope]string)}
+	seen := make(map[string]struct{}, len(entries))
 	for i, entry := range entries {
 		provider, err := entry.normalize()
 		if err != nil {
 			return nil, fmt.Errorf("Git provider %d: %w", i+1, err)
 		}
 		key := scope{provider.Host, provider.Organisation}
-		if _, ok := p.byID[provider.ID]; ok {
+		if _, ok := seen[provider.ID]; ok {
 			return nil, fmt.Errorf("Git provider %d uses a duplicate ID", i+1)
 		}
 		if _, ok := p.byScope[key]; ok {
 			return nil, fmt.Errorf("Git provider %d uses a duplicate scope", i+1)
 		}
-		p.byID[provider.ID] = provider
-		p.byScope[key] = provider
+		seen[provider.ID] = struct{}{}
+		p.ids = append(p.ids, provider.ID)
+		p.byScope[key] = provider.ID
 	}
+	slices.Sort(p.ids)
 	return p, nil
+}
+
+func (p *Providers) knows(id string) bool {
+	_, found := slices.BinarySearch(p.ids, id)
+	return found
+}
+
+func (p *Providers) forDestination(destination scope) (string, bool) {
+	id, found := p.byScope[destination]
+	return id, found
 }
 
 // Hosts reports the host names to enable for the broker in the gateway's

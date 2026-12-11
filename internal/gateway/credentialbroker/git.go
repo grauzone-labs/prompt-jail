@@ -13,29 +13,7 @@ import (
 
 var discardHTTPLog = log.New(io.Discard, "", 0)
 
-const auditUnavailable = "the gateway could not write the credential broker audit event"
-
 const gitRequestTimeout = 30 * time.Minute
-
-type auditEvent struct {
-	At          time.Time `json:"at"`
-	Event       string    `json:"event"`
-	Provider    string    `json:"provider,omitempty"`
-	Host        string    `json:"host,omitempty"`
-	Destination string    `json:"destination,omitempty"`
-	Operation   string    `json:"operation,omitempty"`
-}
-
-func (b *Broker) record(w http.ResponseWriter, event auditEvent) bool {
-	b.auditMu.Lock()
-	defer b.auditMu.Unlock()
-	event.At = time.Now().UTC()
-	if err := b.audit.Encode(event); err != nil {
-		http.Error(w, auditUnavailable, http.StatusServiceUnavailable)
-		return false
-	}
-	return true
-}
 
 func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -52,7 +30,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	}
 	address := dest.address()
 	event := auditEvent{Destination: address.String(), Operation: dest.operation}
-	provider, ok := b.providers.byScope[dest.scope]
+	provider, ok := b.providers.forDestination(dest.scope)
 	if !ok {
 		event.Event = "git-refused-destination"
 		if b.record(w, event) {
@@ -61,9 +39,9 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	event.Provider = provider.ID
+	event.Provider = provider
 	b.mu.RLock()
-	token := b.tokens[provider.ID]
+	token := b.tokens[provider]
 	b.mu.RUnlock()
 	if token == "" {
 		event.Event = "git-refused-missing-token"

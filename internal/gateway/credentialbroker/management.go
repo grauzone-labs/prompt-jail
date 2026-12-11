@@ -2,14 +2,18 @@ package credentialbroker
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 )
 
 // MaxTokenBytes limits the PAT body of one handover or rotation request.
 const MaxTokenBytes = 4096
+
+const providersPath = "/providers"
+
+var errInvalidToken = errors.New("the token must be nonempty visible ASCII within the size limit")
 
 // ProviderStatus reports presence only. Tokens are never returned.
 type ProviderStatus struct {
@@ -24,12 +28,12 @@ func (b *Broker) serveManagement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := r.URL.EscapedPath()
-	if path == "/providers" && r.Method == http.MethodGet {
+	if path == providersPath && r.Method == http.MethodGet {
 		b.writeStatus(w)
 		return
 	}
-	id, ok := strings.CutPrefix(path, "/providers/")
-	if _, known := b.providers.byID[id]; !ok || !known {
+	id, ok := strings.CutPrefix(path, providersPath+"/")
+	if !ok || !b.providers.knows(id) {
 		http.NotFound(w, r)
 		return
 	}
@@ -49,12 +53,11 @@ func (b *Broker) serveManagement(w http.ResponseWriter, r *http.Request) {
 
 func (b *Broker) writeStatus(w http.ResponseWriter) {
 	b.mu.RLock()
-	status := make([]ProviderStatus, 0, len(b.providers.byID))
-	for id := range b.providers.byID {
+	status := make([]ProviderStatus, 0, len(b.providers.ids))
+	for _, id := range b.providers.ids {
 		status = append(status, ProviderStatus{ID: id, HasToken: b.tokens[id] != ""})
 	}
 	b.mu.RUnlock()
-	slices.SortFunc(status, func(a, b ProviderStatus) int { return strings.Compare(a.ID, b.ID) })
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(status)
 }
@@ -62,8 +65,8 @@ func (b *Broker) writeStatus(w http.ResponseWriter) {
 func (b *Broker) putToken(w http.ResponseWriter, r *http.Request, id string) {
 	token, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxTokenBytes))
 	defer clear(token)
-	if err != nil || len(token) == 0 || !printableToken(token) {
-		http.Error(w, "the token must be nonempty visible ASCII within the size limit", http.StatusBadRequest)
+	if err != nil || !validToken(token) {
+		http.Error(w, errInvalidToken.Error(), http.StatusBadRequest)
 		return
 	}
 	b.mu.Lock()
@@ -75,7 +78,10 @@ func (b *Broker) putToken(w http.ResponseWriter, r *http.Request, id string) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func printableToken(token []byte) bool {
+func validToken(token []byte) bool {
+	if len(token) == 0 || len(token) > MaxTokenBytes {
+		return false
+	}
 	for _, c := range token {
 		if c < '!' || c > '~' {
 			return false

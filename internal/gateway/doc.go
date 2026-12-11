@@ -71,8 +71,8 @@
 // ADR 0002's guarantee that DNS cannot carry data out depends on that
 // network blocking forged senders.
 //
-// The DNS and forwarding services listen on three ports and forward only
-// named TLS connections and plain HTTP.
+// DNS answers from the allow-list. The forwarding services pass named TLS
+// connections and plain HTTP.
 //
 // The DNS and forwarding services do not yet emit runtime audit events.
 // The credential broker lives in the credentialbroker package. It runs on

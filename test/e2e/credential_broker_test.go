@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/credentialbroker"
 )
 
 func brokerOptions(t *testing.T) (options []string, audit, socket string) {
@@ -32,7 +34,40 @@ func brokerOptions(t *testing.T) (options []string, audit, socket string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return []string{"--broker-providers", providers, "--broker-socket", socket, "--broker-audit", audit, "--git-port", "0"}, audit, socket
+	return []string{"--broker-providers", providers, "--broker-socket", socket, "--broker-audit", audit, "--broker-port", "0"}, audit, socket
+}
+
+func TestCredentialBrokerRefusesRequestsWhenAuditFileIsFull(t *testing.T) {
+	options, audit, _ := brokerOptions(t)
+	file, err := os.OpenFile(audit, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(credentialbroker.AuditFileLimit); err != nil {
+		file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	g := startGateway(t, nil, options...)
+	client := &http.Client{Timeout: 5 * time.Second}
+	response, err := client.Get("http://" + g.endpoints["Git"] + "/git/github.com/other/project.git/info/refs?service=git-upload-pack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("Git request with a full audit file returned %d, want 503", response.StatusCode)
+	}
+	info, err := os.Stat(audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != credentialbroker.AuditFileLimit {
+		t.Errorf("full audit file changed size to %d bytes", info.Size())
+	}
 }
 
 func TestCredentialBrokerRefusesAndAuditsOtherDestinations(t *testing.T) {
@@ -102,7 +137,8 @@ func TestCredentialBrokerReportsMissingTokenAfterRestart(t *testing.T) {
 		}
 	}
 	assertStatus(false)
-	manage(token+"\n", "put", socket, "work")
+	maxLengthToken := strings.Repeat(token, 86)[:4096]
+	manage(maxLengthToken+"\r\n", "put", socket, "work")
 	assertStatus(true)
 	manage("", "delete", socket, "work")
 	assertStatus(false)

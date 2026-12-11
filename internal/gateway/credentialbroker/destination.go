@@ -1,7 +1,7 @@
 package credentialbroker
 
 import (
-	"fmt"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -46,28 +46,18 @@ func (d destination) address() url.URL {
 func (p Provider) normalize() (Provider, error) {
 	host, err := gateway.NormalizeGitHost(p.Host)
 	if err != nil || !identifier(p.ID) {
-		return Provider{}, fmt.Errorf("a Git provider needs an ID and a host name")
+		return Provider{}, errors.New("a Git provider needs an ID and a host name")
 	}
 	p.Host = host
 	if !asciiLabel(p.Organisation) {
-		return Provider{}, fmt.Errorf("a Git provider needs a valid organisation")
+		return Provider{}, errors.New("a Git provider needs a valid organisation")
 	}
 	p.Organisation = strings.ToLower(p.Organisation)
-	switch p.Kind {
-	case github:
-		if host == "github.com" {
-			return p, nil
-		}
-	case githubEnterprise:
-		if host != "github.com" && !strings.HasSuffix(host, ".github.com") && !isAzureHost(host) {
-			return p, nil
-		}
-	case azureDevOps:
-		if host == azureHost || host == p.Organisation+legacyAzureSuffix {
-			return p, nil
-		}
+	if p.Kind == "" || p.Kind != providerKind(host) ||
+		(p.Kind == azureDevOps && host != azureHost && host != p.Organisation+legacyAzureSuffix) {
+		return Provider{}, errors.New("the Git provider kind, host and organisation do not match")
 	}
-	return Provider{}, fmt.Errorf("the Git provider kind, host and organisation do not match")
+	return p, nil
 }
 
 func identifier(value string) bool {
@@ -179,12 +169,21 @@ func parseDestination(r *http.Request) (destination, bool) {
 	}, true
 }
 
-func isAzureHost(host string) bool {
-	return host == azureHost || strings.HasSuffix(host, legacyAzureSuffix)
+func providerKind(host string) string {
+	switch {
+	case host == "github.com":
+		return github
+	case host == azureHost || strings.HasSuffix(host, legacyAzureSuffix):
+		return azureDevOps
+	case strings.HasSuffix(host, ".github.com"):
+		return ""
+	default:
+		return githubEnterprise
+	}
 }
 
 func repositoryOrganisation(host string, repository []string) (string, bool) {
-	if isAzureHost(host) {
+	if providerKind(host) == azureDevOps {
 		return azureOrganisation(host, repository)
 	}
 	if len(repository) != 2 || !asciiLabel(repository[0]) || !githubRepositoryName(repository[1]) {
@@ -205,6 +204,9 @@ func azureOrganisation(host string, repository []string) (string, bool) {
 		org = strings.TrimSuffix(host, legacyAzureSuffix)
 		if !asciiLabel(org) {
 			return "", false
+		}
+		if len(repository) >= 3 && repository[0] == "DefaultCollection" {
+			repository = repository[1:]
 		}
 	}
 	// The project segment is optional. The organisation is the first
