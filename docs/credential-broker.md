@@ -12,7 +12,7 @@ The gateway's DNS and TLS forwarding services are separate from this endpoint. C
 
 Keep the provider file, management socket and audit file in gateway-owned paths outside the agent container. Use an absolute socket path in a directory dedicated to that gateway process. Create the directory with mode `0700` and give the gateway user ownership. Put the audit file, a regular file with mode `0600`, on the gateway's audit volume so events survive replacement of the gateway container. Collection and storage of runtime audit events are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
-For live rotation, give the gateway user write access to the audit file's parent directory and use a filesystem that supports hard links. The gateway creates the replacement file there and preserves the previous one as a hard link.
+Give the gateway user write access to the audit file's parent directory. Use a filesystem that supports syncing directories to disk. Live rotation also needs hard links so the gateway can preserve the previous file while it installs the replacement.
 
 The provider configuration is a JSON array with one entry per connection.
 
@@ -160,5 +160,7 @@ podman exec example-gateway \
 ```
 
 The command prints the previous file's path, with `.previous` appended. Before rotating again, have the workstation or server administrator collect the previous file from the audit volume and move it to storage outside that volume. The gateway records new events at the configured path with fresh allowances. If the gateway has replaced the file but cannot confirm the directory change reached disk, the command still prints the archive path and warns on standard error.
+
+If rotation fails before it prints an archive path, check the volume's free space and look for filesystem I/O errors. Verify that the gateway user can write to the audit directory and that the filesystem supports hard links and directory sync. Retry rotation after fixing the volume.
 
 The audit volume uses a separate file for each runtime event source. The workstation CLI will collect from those files into its audit log and record operator actions, including token handover, replacement, withdrawal and audit rotation. Archive acknowledgement through the management channel belongs to that collection work. [Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14) · [ADR 0010](adr/0010-audit-log-from-two-sources.md)
