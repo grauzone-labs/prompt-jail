@@ -63,9 +63,9 @@ reads the file once, when it starts.
 
 When it starts, the gateway prints how many host names it allows and where
 it listens. The credential broker records Git events in its audit file and
-warns when it approaches or reaches an audit allowance. The gateway runs
-until it is stopped with Ctrl+C or receives SIGTERM, the signal used to stop
-a container.
+warns when it approaches or reaches an audit allowance. Capacity warnings
+contain no request data. The gateway runs until it is stopped with Ctrl+C or
+receives SIGTERM, the signal used to stop a container.
 
 Exit codes:
   0  the command succeeded or the gateway stopped normally
