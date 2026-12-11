@@ -4,7 +4,7 @@ AI coding agents, such as Claude Code or Codex CLI, run commands, install packag
 
 prompt-jail runs agents in sandboxes. A sandbox isolates an agent: the agent sees only the files, network addresses and secrets you opened for it. Everything else is closed by default. prompt-jail creates and manages sandboxes with the same commands on Linux, on Windows and on Proxmox VE, a server system that runs containers and virtual machines. You need no container knowledge to use it. The [glossary](CONTEXT.md) defines "sandbox" and the other words the project uses.
 
-> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The repository contains the interface for backend adapters. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version.
+> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. The repository contains the interface for backend adapters.
 >
 > The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach. Both programs can be started by hand. Sandbox creation and automatic startup are planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
 
@@ -81,6 +81,13 @@ prompt-jail doctor
 
 # Preview the fixes for Podman on Linux
 prompt-jail setup --backend podman --dry-run
+```
+
+A definition is a YAML file that describes a module, an agent or a tool you can install into a sandbox. To try `definition preview`, save the example from the [definition guide](docs/definitions.md) as `team-tools.yaml`.
+
+```sh
+# Show what a definition installs, without installing anything
+prompt-jail definition preview team-tools.yaml
 ```
 
 Every command follows the same rules:
@@ -204,9 +211,11 @@ go test ./...
 
 The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go, Git, and loopback networking on machines without a container runtime or an internet connection.
 
-The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` example in sync with the command, and exercise gateway startup, shutdown, DNS answers, connection refusals, and the credential broker.
+The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, connection refusals, and the credential broker.
 
-The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands. They exercise `doctor` and `setup` with example prerequisite checks, including checks that use temporary folders.
+The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands. They exercise `doctor` and `setup` with example prerequisite checks, including checks that use temporary folders. Some preview tests construct definitions that the parser would reject and check that the preview escapes their values.
+
+The tests in `internal/definition` check the parser and schema with their own definitions.
 
 The tests in and below `internal/backend` need none of the real backends. They run the contract suite, the rules every backend must keep, against a backend that lives in memory. They also run the suite against backends that each break one rule, to show that it finds the breach. The suite checks what a backend does and reports through the interface. In the temporary folders it asks the backend to share, it also compares directory entries, file contents and the file modes reported by Go. That a sandbox is in fact isolated is for later tests to show, which look from inside a sandbox.
 
@@ -234,6 +243,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `internal/backend/fake` | A backend that lives in memory, for tests. It is not part of the program. |
 | `internal/cli` | The command-line interface: commands, options, help, output and errors. Its package comment in `cli.go` lists the rules and the steps to add a command. |
 | `internal/commandline` | Exit codes and command-line diagnostics shared by `prompt-jail` and `prompt-jail-gateway`. |
+| `internal/definition` | Definitions: reads one from YAML, checks it against the schema and derives the hosts it needs. |
 | `internal/gateway` | The gateway: DNS answers from the allow-list, and forwarding of TLS and plain HTTP by host name. Its package comment in `doc.go` says what it does and what it does not. |
 | `internal/gateway/credentialbroker` | Git requests to connected providers and management of brokered secrets. |
 | `internal/helper` | The helper: it supervises services, acts as the first process of the agent container and serves the management endpoint. |
@@ -244,6 +254,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `docs/adr` | Architecture decision records. |
 | `docs/concept` | The concept document. |
 | `docs/credential-broker.md` | Provider configuration, Git remote URLs, and live token management. |
+| `docs/definitions.md` | The format of a definition and its preview. |
 | `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |
 
 ## Licence
