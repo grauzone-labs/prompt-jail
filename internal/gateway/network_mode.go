@@ -38,7 +38,7 @@ func (g *Gateway) accessForName(named string) (string, hostAccess) {
 	}
 	name, listed := g.allowList.allowed(named)
 	switch {
-	case isWorkstationName(name):
+	case isReservedWorkstationName(name):
 		return name, hostReservedForWorkstation
 	case listed:
 		return name, hostExplicitlyAllowed

@@ -49,6 +49,16 @@ func TestGatewayRejectsInvalidDedicatedPortConfiguration(t *testing.T) {
 			"is reserved for workstation services",
 		},
 		{
+			"forward to a container runtime alias",
+			Config{TCPForwards: []TCPForward{{ListenPort: 15432, Host: "HOST.CONTAINERS.INTERNAL.", Port: 5432}}},
+			"is reserved for workstation services",
+		},
+		{
+			"forward to a numeric address",
+			Config{TCPForwards: []TCPForward{{ListenPort: 15432, Host: "192.0.2.1", Port: 5432}}},
+			"use a DNS host name for the destination",
+		},
+		{
 			"workstation name with two labels",
 			Config{WorkstationServices: []WorkstationService{{Name: "model.example", Destination: netip.MustParseAddrPort("192.0.2.7:11434")}}},
 			"must be one DNS label",

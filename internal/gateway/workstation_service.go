@@ -18,7 +18,11 @@ type WorkstationService struct {
 	Destination netip.AddrPort
 }
 
-func isWorkstationName(host string) bool {
+func isReservedWorkstationName(host string) bool {
+	switch host {
+	case "host.containers.internal", "host.docker.internal", "gateway.containers.internal", "gateway.docker.internal":
+		return true
+	}
 	return host == workstationDomain || strings.HasSuffix(host, "."+workstationDomain)
 }
 

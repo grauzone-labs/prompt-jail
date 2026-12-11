@@ -93,7 +93,7 @@ _Avoid_: Backend, platform
 ### Openings
 
 **Opening**:
-Any explicit grant that widens what a sandbox may reach: a shared folder, an allow-list entry, a granted credential, a published port or an access path. Every opening is visible in `inspect` and can be closed.
+Any explicit grant that widens what a sandbox may reach: a shared folder, an allow-list entry, a TCP forward, a workstation service, a granted credential, a published port or an access path. Every opening is visible in `inspect` and can be closed.
 _Avoid_: Permission, exception, hole
 
 **Allow-list**:

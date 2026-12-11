@@ -115,7 +115,7 @@ Run "prompt-jail --help" for usage.
 
 A sandbox runs two containers. The agent runs in the agent container, and its network traffic goes through the gateway beside it. The gateway container runs `prompt-jail-gateway`. For now, running that program directly is the only way to start it. Startup through the `prompt-jail` CLI is planned.
 
-The gateway decides by host name what an agent may reach. In the default `allowlist` mode, it uses an allow-list, a file with host names such as `api.example.com`. It also allows configured TCP forwards and workstation services.
+The gateway decides by host name what an agent may reach. In the default `allowlist` mode, it uses an allow-list of host names such as `api.example.com`, read from a file at startup. It also allows configured TCP forwards and workstation services.
 
 | The agent container | What the gateway does |
 | --- | --- |
@@ -185,7 +185,7 @@ When the gateway cannot reach an allowed host, it gives a reason in the HTTP res
 - **Whole host names.** `example.com` allows that host alone, not `www.example.com`. There are no wildcards.
 - **Names, not addresses.** An address such as `192.0.2.1` cannot be on the list.
 - **Host names alone.** The file enables TLS on port 443 and plain HTTP on port 80 of each listed host. Configure other TCP protocols with `--forward`.
-- **Workstation service names.** The gateway reserves `workstation.internal` and its subdomains. A line with one of these names prevents startup.
+- **Reserved names.** The gateway reserves `workstation.internal` and its subdomains, along with `host.containers.internal`, `gateway.containers.internal`, `host.docker.internal` and `gateway.docker.internal`. A line with any of these names prevents startup. Configure a workstation service to grant access to one workstation port.
 - **One name per line.** Upper and lower case make no difference. Empty lines and lines that start with `#` are skipped, so a comment goes on a line of its own.
 
 The gateway reads the allow-list once, when it starts. If a line holds no host name, the gateway does not start, and names the line and what is wrong with it.
@@ -198,9 +198,9 @@ Set `--network-mode` at startup.
 | --- | --- |
 | `allowlist` (default) | HTTP and TLS to listed host names, plus configured TCP forwards and workstation services. |
 | `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
-| `full` | HTTP and TLS by host name, plus configured TCP forwards and workstation services. Permitted outbound attempts are audited. For HTTP or TLS access to a private destination or an address in a well-known IPv6 transition range, add its name to the file passed to `--allow-list`. Connect to a TCP forward on its dedicated port. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
+| `full` | HTTP and TLS by host name, plus configured TCP forwards and workstation services. Permitted outbound attempts are audited. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
 
-In `full`, DNS answers every valid external host name with the gateway's address. Names under `workstation.internal` resolve only for configured workstation services. When an agent connects by external name, the gateway looks up the destination and checks that an address is permitted before dialing. Unlisted names require a public address.
+In `full`, DNS answers valid external host names with the gateway's address, except for the reserved container aliases listed above. Names under `workstation.internal` resolve only for configured workstation services. When an agent connects by external name, the gateway looks up the destination and checks that an address is permitted before dialing. Unlisted names require a public address. For HTTP or TLS access to a non-public address, such as a private address or an address in a well-known IPv6 transition range, add the destination's name to the file passed to `--allow-list`. Connect to configured TCP forwards on their dedicated ports.
 
 For example, stop any earlier gateway using these ports, then start this one in `full` mode and send an HTTPS request from a second terminal. The gateway prints an event such as `{"event":"egress","host":"example.com","at":"2026-12-11T12:00:00.123Z"}` on stderr.
 
@@ -214,7 +214,7 @@ In `full` mode without `--audit-events`, the gateway writes outbound audit event
 
 #### TCP forward
 
-`--forward 15432=db.example:5432` makes `db.example` resolve to the gateway. The agent connects to `db.example:15432` and reaches port 5432 on the destination. Use a DNS host name as the destination. Choose a gateway port distinct from DNS, TLS, HTTP and every other dedicated port. Add the bare name to the allow-list to enable HTTP or TLS through the standard listeners in `allowlist`, or to grant those protocols access to a private destination in `full`.
+`--forward 15432=db.example:5432` makes `db.example` resolve to the gateway. The agent connects to `db.example:15432` and reaches port 5432 on the destination. Use a DNS host name as the destination. Choose a gateway port distinct from DNS, TLS, HTTP and every other dedicated port. Add the bare name to the allow-list to enable HTTP or TLS through the standard listeners in `allowlist`, or to grant those protocols access to a non-public address in `full`.
 
 To try a TCP forward by hand, stop any earlier gateway listening on these ports, then start this one from the first terminal. From a second terminal, check the DNS answer and send an HTTP request through the dedicated port.
 
@@ -245,7 +245,7 @@ TCP forwards and workstation services send bytes to a destination fixed at start
   An ECH refusal closes TLS without an alert. If HTTPS fails in the browser while plain HTTP or another TLS client works for the same host, check the browser's ECH setting.
 
   For Google Chrome on Linux, including the full browser running headless, put `{"EncryptedClientHelloEnabled": false}` in a JSON file in `/etc/opt/chrome/policies/managed/` inside the agent container and restart Chrome. For Chromium use `/etc/chromium/policies/managed/`, and for Chrome for Testing use `/etc/opt/chrome_for_testing/policies/managed/`. If your browser cannot use the policy, use a client that sends neither ECH nor GREASE ECH. [Chrome policy](https://chromeenterprise.google/policies/encrypted-client-hello-enabled/) · [Linux policy directories](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/enterprise/policies.md#policy-sources)
-- **The host's DNS server chooses its addresses.** When dialing by host name, the gateway skips its own addresses, loopback, link-local, multicast and unspecified addresses. It checks its current interface addresses before dialing and again before forwarding. In `full` mode an unlisted name must lead to a permitted public address. An explicit allow-list entry or TCP forward can reach a private address, such as a company service. If a network supplies only translated IPv6 addresses for IPv4 destinations, those destinations need explicit grants even in `full`. The backend handles isolation for its own translation prefixes, including local-use NAT64.
+- **The host's DNS server chooses its addresses.** Whoever controls DNS for an allow-list entry or TCP forward destination can point the name at a private machine on your network. When dialing by host name, the gateway skips its own addresses, loopback, link-local, multicast and unspecified addresses. It checks its current interface addresses before dialing and again before forwarding. If it cannot read them, it refuses to forward. In `full` mode an unlisted name must lead to a permitted public address. If a network supplies only known IPv6 translation addresses for IPv4 destinations, those destinations need explicit grants even in `full`. Isolating the workstation and other sandboxes, including when a network uses its own translation prefixes, requires the network that the backend will build. That integration is tracked in [issue #20](https://github.com/grauzone-labs/prompt-jail/issues/20) and [issue #27](https://github.com/grauzone-labs/prompt-jail/issues/27).
 - **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
 - **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation in [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md) relies on the surrounding network stopping that traffic.
 

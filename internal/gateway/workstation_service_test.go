@@ -83,7 +83,7 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 				world.resolvesTo("unlisted.example", address.String())
 				status, body := request(t, g, "GET / HTTP/1.1\r\nHost: unlisted.example\r\n\r\n")
 				if status != http.StatusBadGateway ||
-					!strings.Contains(body, "no permitted destination was found") ||
+					!strings.Contains(body, "no permitted public address was found") ||
 					strings.Contains(body, "workstation") {
 					t.Errorf("HTTP to an unlisted workstation name = %d %q, want a general 502 refusal", status, body)
 				}

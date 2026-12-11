@@ -706,7 +706,7 @@ func TestDefaultResolverLooksUpAnAllowedHost(t *testing.T) {
 }
 
 // Guard against use of common network APIs outside outbound.go, where the
-// gateway does lookups and opens connections behind the allow-list. This
+// gateway does lookups and opens connections only after its access checks. This
 // source check complements the assertions about actual DNS behavior.
 func TestOnlyTheOutboundCodeLooksUpNamesAndOpensConnections(t *testing.T) {
 	files, err := filepath.Glob("*.go")
@@ -737,7 +737,7 @@ func TestOnlyTheOutboundCodeLooksUpNamesAndOpensConnections(t *testing.T) {
 				continue
 			}
 			if reachingOut.MatchString(line) {
-				t.Errorf("%s:%d reaches out: %s\nLooking up names and opening connections belongs in outbound.go, behind the allow-list", file, number+1, strings.TrimSpace(line))
+				t.Errorf("%s:%d reaches out: %s\nLooking up names and opening connections belongs in outbound.go, after the access checks", file, number+1, strings.TrimSpace(line))
 			}
 		}
 	}

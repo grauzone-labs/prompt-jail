@@ -49,11 +49,12 @@ What the gateway does:
   - It forwards a TLS connection (HTTPS, for example) to port 443 of the host
     that the connection names when it begins, and a plain HTTP connection to
     port 80 of the host in its Host header, when the network mode permits it.
-    Explicit TCP forwards each use a dedicated port.
+  - It uses a dedicated port for each configured TCP forward and workstation
+    service. Each port forwards to one destination.
   - It never decrypts TLS: it has no key and no certificate, and passes the
     encrypted bytes on unchanged.
 
-The allow-list is a text file with one host name per line, such as
+Write the allow-list in a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:
 example.com does not allow www.example.com. Upper and lower case make no
 difference. Empty lines and lines that start with # are skipped. The gateway
@@ -66,7 +67,7 @@ Network modes:
              services.
   full       Allow HTTP and TLS to public destinations by host name, plus
              configured TCP forwards and workstation services. Audit each
-             permitted outbound attempt. For HTTP or TLS to a private
+             permitted outbound attempt. For HTTP or TLS to a non-public
              address, add its name to the --allow-list file. TCP forwards
              use their own ports. TLS still refuses ECH and GREASE ECH.
              Chrome and Chromium need ECH disabled in their policy.
@@ -77,6 +78,8 @@ name=address:port grant. Connect to name.workstation.internal on that same
 port. Both kinds of dedicated port must differ from the gateway's DNS,
 TLS and HTTP ports (53, 443 and 80 by default) and from each other. Dedicated
 listeners pass bytes to a fixed target without reading a TLS handshake.
+The gateway reserves workstation.internal, its subdomains, and the host
+and gateway aliases under containers.internal and docker.internal.
 
 At startup the gateway prints the active mode or allow-list size and where
 it listens. With --audit-events, it appends outbound audit events with host

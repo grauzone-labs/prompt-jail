@@ -148,8 +148,8 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 		if status != tc.want {
 			t.Errorf("HTTP to %s = %d, want %d", tc.host, status, tc.want)
 		}
-		if tc.want == http.StatusBadGateway && !strings.Contains(body, "add an allow-list entry for HTTP or TLS access") {
-			t.Errorf("HTTP refusal for %s = %q, want the private address grant option", tc.host, body)
+		if tc.want == http.StatusBadGateway && !strings.Contains(body, "For HTTP or TLS access to a non-public address, add an allow-list entry") {
+			t.Errorf("HTTP refusal for %s = %q, want the non-public address grant option", tc.host, body)
 		}
 		switch tc.host {
 		case "unlisted.example":
@@ -161,6 +161,33 @@ func TestNetworkModeFullRequiresAnExplicitGrantForPrivateDestinations(t *testing
 		}
 	}
 	world.expectReached(t, "lookup unlisted.example.", "lookup missing.example.", "lookup granted.example.", "connect 10.0.2.2:80")
+}
+
+func TestContainerRuntimeAliasesAreReserved(t *testing.T) {
+	world := &outside{}
+	g := startConfiguredGateway(t, world, Config{Mode: ModeFull, EgressAudit: io.Discard})
+	for _, name := range []string{
+		"host.containers.internal", "host.docker.internal", "gateway.containers.internal", "gateway.docker.internal",
+	} {
+		t.Run(name, func(t *testing.T) {
+			world.resolvesTo(name, "93.184.216.34")
+			for _, transport := range transports {
+				answer := ask(t, g, transport, query{name: name + ".", qtype: dnsmessage.TypeA})
+				if answer.RCode != dnsmessage.RCodeNameError {
+					t.Errorf("%s DNS code = %v, want NXDOMAIN", transport, answer.RCode)
+				}
+			}
+			status, body := request(t, g, "GET / HTTP/1.1\r\nHost: "+name+"\r\n\r\n")
+			if status != http.StatusForbidden || !strings.Contains(body, "reserved for dedicated workstation service ports") {
+				t.Errorf("HTTP refusal = %d %q, want 403 explaining the reservation", status, body)
+			}
+			_, err := ParseAllowList(strings.NewReader(strings.ToUpper(name) + ".\n"))
+			if err == nil || !strings.Contains(err.Error(), "is reserved for workstation services") {
+				t.Errorf("allow-list error = %v, want an explanation of the reservation", err)
+			}
+		})
+	}
+	world.expectUntouched(t)
 }
 
 func TestNetworkModeNoneLeavesDedicatedPortsClosed(t *testing.T) {

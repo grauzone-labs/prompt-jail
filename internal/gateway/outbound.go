@@ -39,7 +39,7 @@ func (u unreached) Error() string { return string(u) }
 const (
 	noAddress                  unreached = "no address was found for its name"
 	noAddressOutside           unreached = "its name leads to no address outside the sandbox"
-	noPermittedDestination     unreached = "no permitted destination was found for its name: for a private destination, add an allow-list entry for HTTP or TLS access, or connect to its dedicated TCP forward port"
+	noPermittedDestination     unreached = "no permitted public address was found for its name. For HTTP or TLS access to a non-public address, add an allow-list entry. A configured TCP forward uses its dedicated port"
 	workstationAddressReserved unreached = "its name resolves to a reserved workstation address: use the workstation service's internal name and configured port"
 	noConnection               unreached = "every connection attempt failed"
 	connectionTimeUp           unreached = "the time for connecting ran out"
