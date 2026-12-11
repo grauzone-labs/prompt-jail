@@ -20,7 +20,7 @@ import (
 type Config struct {
 	// Mode defaults to ModeAllowList when empty.
 	Mode NetworkMode
-	// EgressAudit receives a JSON line for each authorized outbound attempt.
+	// EgressAudit receives a JSON line for each permitted outbound attempt.
 	// It is required in ModeFull and must return promptly on each Write.
 	// The caller owns the writer and may close it after Gateway.Close.
 	EgressAudit io.Writer
@@ -160,7 +160,7 @@ func (e *ListenError) Unwrap() error { return e.Err }
 
 // Gateway is a running gateway.
 type Gateway struct {
-	policy         egressPolicy
+	outbound       outboundAccess
 	egressAudit    io.Writer
 	auditMu        sync.Mutex
 	dedicatedPorts []dedicatedPort
@@ -264,7 +264,7 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Gateway{
-		policy:             egressPolicy{mode: cfg.Mode, allowList: cfg.AllowList},
+		outbound:           outboundAccess{mode: cfg.Mode, allowList: cfg.AllowList},
 		egressAudit:        cfg.EgressAudit,
 		addresses:          addresses,
 		interfaceAddresses: interfaceAddresses,

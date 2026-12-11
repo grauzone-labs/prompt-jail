@@ -95,9 +95,9 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 }
 
 func TestKnownIPv6TranslationsPreserveTheWorkstationAddressReservation(t *testing.T) {
-	policy := egressPolicy{workstationAddresses: map[netip.Addr]struct{}{netip.MustParseAddr("192.0.2.7"): {}}}
+	outbound := outboundAccess{workstationAddresses: map[netip.Addr]struct{}{netip.MustParseAddr("192.0.2.7"): {}}}
 	for _, address := range []string{"64:ff9b::c000:207", "2002:c000:207::1", "::ffff:0:c000:207", "::c000:207"} {
-		if !policy.isWorkstationAddress(netip.MustParseAddr(address)) {
+		if !outbound.isWorkstationAddress(netip.MustParseAddr(address)) {
 			t.Errorf("%s represents the reserved workstation address", address)
 		}
 	}

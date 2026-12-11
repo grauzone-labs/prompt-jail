@@ -92,7 +92,7 @@ func (g *Gateway) forwardConnection(conn net.Conn, p *protocol) {
 		// Any other error is a client that hung up or took too long.
 		return
 	}
-	host, access := g.policy.accessForName(beginning.host)
+	host, access := g.outbound.accessForName(beginning.host)
 	if !access.permitsForwarding() {
 		g.refuse(conn, beginning.refuse, refusal{reason: notAllowed, detail: access.denial(beginning.host)})
 		return

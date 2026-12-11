@@ -384,6 +384,20 @@ func stopGatewayProgram(t *testing.T, g *runningGateway) {
 	}
 }
 
+func TestGatewayProgramStartsFullModeWithTheDefaultAuditWriter(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the gateway runs in Linux containers and the test stops it with SIGTERM")
+	}
+	g := startGateway(t, nil, "--network-mode", "full")
+	if !strings.HasPrefix(g.firstLine, "Network mode full allows public destinations by host name") {
+		t.Errorf("startup line = %q, want full mode", g.firstLine)
+	}
+	stopGatewayProgram(t, g)
+	if got := g.stderr.String(); got != "" {
+		t.Errorf("stderr without outbound attempts = %q, want no audit events", got)
+	}
+}
+
 func TestGatewayProgramAuditsFullModeAttemptsToStderrByDefault(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the audit test requires a loopback-only Linux network namespace")

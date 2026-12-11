@@ -76,11 +76,10 @@
 // interface and stops trying if it cannot read the interface addresses.
 // Configured workstation addresses are accessible through their dedicated
 // listeners only. Explicit allow-list entries and TCP forwards may resolve
-// to private addresses. Keeping the workstation and other sandboxes out of reach,
-// and keeping an answer to a DNS query with a forged sender inside the
-// sandbox, is the task of the network a backend builds around the gateway.
-// ADR 0002's guarantee that DNS cannot carry data out depends on that
-// network blocking forged senders.
+// to private addresses. The backend network isolates the workstation and
+// other sandboxes and blocks forged DNS sender addresses. The gateway
+// answers client DNS queries locally. Full mode can send names from
+// permitted connection attempts to the upstream resolver (ADR 0002).
 //
 // When given a writer for audit events, the gateway records the permitted
 // name before attempting the connection. Audit write errors stop it.

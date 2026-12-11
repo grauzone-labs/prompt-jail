@@ -63,14 +63,14 @@ func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, 
 	if err != nil {
 		found = nil
 	}
-	outside, err := g.policy.destinations(found, g.addresses, access)
+	outside, err := g.outbound.destinations(found, g.addresses, access)
 	if err != nil {
 		return nil, err
 	}
 	return g.dialOutside(ctx, outside, port)
 }
 
-func (policy egressPolicy) destinations(found, own []netip.Addr, access hostAccess) ([]netip.Addr, error) {
+func (outbound outboundAccess) destinations(found, own []netip.Addr, access hostAccess) ([]netip.Addr, error) {
 	if len(found) == 0 {
 		if access == hostPublicOnly {
 			return nil, noPermittedDestination
@@ -80,7 +80,7 @@ func (policy egressPolicy) destinations(found, own []netip.Addr, access hostAcce
 	var outside []netip.Addr
 	refusedWorkstation := false
 	for _, address := range found {
-		if policy.isWorkstationAddress(address) {
+		if outbound.isWorkstationAddress(address) {
 			refusedWorkstation = true
 			continue
 		}

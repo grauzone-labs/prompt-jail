@@ -38,9 +38,9 @@ const (
 	hostInvalid
 )
 
-// egressPolicy decides which names and resolved destinations the gateway
-// can serve. Dedicated ports add their grants during startup.
-type egressPolicy struct {
+// outboundAccess decides which names and destinations the network mode
+// and configured openings permit. Dedicated ports are added at startup.
+type outboundAccess struct {
 	mode                 NetworkMode
 	allowList            *AllowList
 	dedicatedNames       map[string]struct{}
@@ -75,20 +75,20 @@ func (access hostAccess) restriction() string {
 	}
 }
 
-func (policy egressPolicy) accessForName(named string) (string, hostAccess) {
-	if policy.mode == ModeNone {
+func (outbound outboundAccess) accessForName(named string) (string, hostAccess) {
+	if outbound.mode == ModeNone {
 		return "", hostBlockedByMode
 	}
-	name, listed := policy.allowList.allowed(named)
+	name, listed := outbound.allowList.allowed(named)
 	restriction := nameRestriction(name)
 	switch {
 	case restriction != hostUnlisted:
 		return name, restriction
 	case listed:
 		return name, hostExplicitlyAllowed
-	case policy.mode == ModeFull && name != "":
+	case outbound.mode == ModeFull && name != "":
 		return name, hostPublicOnly
-	case policy.mode == ModeFull:
+	case outbound.mode == ModeFull:
 		return "", hostInvalid
 	default:
 		return name, hostUnlisted
@@ -112,8 +112,8 @@ func (access hostAccess) denial(named string) string {
 	}
 }
 
-func (policy egressPolicy) answersName(named string) bool {
-	name, access := policy.accessForName(named)
-	_, dedicated := policy.dedicatedNames[name]
+func (outbound outboundAccess) answersName(named string) bool {
+	name, access := outbound.accessForName(named)
+	_, dedicated := outbound.dedicatedNames[name]
 	return access.permitsForwarding() || (dedicated && (access == hostUnlisted || access == hostWorkstationName))
 }

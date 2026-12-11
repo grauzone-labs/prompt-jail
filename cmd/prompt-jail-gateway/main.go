@@ -82,8 +82,8 @@ The gateway reserves workstation.internal and its subdomains, along with
 host.containers.internal, gateway.containers.internal, host.docker.internal
 and gateway.docker.internal. It refuses localhost and its subdomains.
 
-At startup the gateway prints the active mode or allow-list size and where
-it listens. With --audit-events, it appends outbound audit events with host
+At startup the gateway describes its outbound access and where it listens.
+With --audit-events, it appends outbound audit events with host
 names and timestamps to a file up to 16 MiB. Without that option, full mode
 writes the events to stderr and allowlist writes no events. Stop it with
 Ctrl+C or SIGTERM.

@@ -21,12 +21,12 @@ type WorkstationService struct {
 // isWorkstationAddress recognizes the pinned address and IPv6 forms with
 // a known embedded IPv4 destination. Backend-defined translation is
 // isolated by the surrounding network.
-func (policy egressPolicy) isWorkstationAddress(address netip.Addr) bool {
+func (outbound outboundAccess) isWorkstationAddress(address netip.Addr) bool {
 	address = address.Unmap().WithZone("")
-	if _, configured := policy.workstationAddresses[address]; configured {
+	if _, configured := outbound.workstationAddresses[address]; configured {
 		return true
 	}
-	if len(policy.workstationAddresses) == 0 || !address.Is6() {
+	if len(outbound.workstationAddresses) == 0 || !address.Is6() {
 		return false
 	}
 	bits := address.As16()
@@ -38,7 +38,7 @@ func (policy egressPolicy) isWorkstationAddress(address netip.Addr) bool {
 	default:
 		return false
 	}
-	_, configured := policy.workstationAddresses[address]
+	_, configured := outbound.workstationAddresses[address]
 	return configured
 }
 

@@ -31,8 +31,8 @@ func (port dedicatedPort) description() string {
 }
 
 func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
-	g.policy.dedicatedNames = make(map[string]struct{})
-	g.policy.workstationAddresses = make(map[netip.Addr]struct{})
+	g.outbound.dedicatedNames = make(map[string]struct{})
+	g.outbound.workstationAddresses = make(map[netip.Addr]struct{})
 	used := map[uint16]string{
 		cfg.Ports.DNS: string(ServiceDNS), cfg.Ports.TLS: string(ServiceTLS), cfg.Ports.HTTP: string(ServiceHTTP),
 	}
@@ -41,7 +41,7 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 			return fmt.Errorf("%s cannot use gateway port %d, which is already used by %s", entry.description(), entry.listenPort, service)
 		}
 		g.dedicatedPorts = append(g.dedicatedPorts, entry)
-		g.policy.dedicatedNames[entry.host] = struct{}{}
+		g.outbound.dedicatedNames[entry.host] = struct{}{}
 		used[entry.listenPort] = entry.description()
 		return nil
 	}
@@ -69,19 +69,19 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 		if err != nil {
 			return err
 		}
-		if _, exists := g.policy.dedicatedNames[entry.host]; exists {
+		if _, exists := g.outbound.dedicatedNames[entry.host]; exists {
 			return fmt.Errorf("%s is configured more than once", entry.description())
 		}
 		if err := add(entry); err != nil {
 			return err
 		}
-		g.policy.workstationAddresses[address] = struct{}{}
+		g.outbound.workstationAddresses[address] = struct{}{}
 	}
 	return nil
 }
 
 func (g *Gateway) bindDedicatedPorts(address netip.Addr) ([]func(), error) {
-	if g.policy.mode == ModeNone {
+	if g.outbound.mode == ModeNone {
 		return nil, nil
 	}
 	var serve []func()

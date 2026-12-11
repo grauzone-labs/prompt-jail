@@ -214,8 +214,8 @@ func TestLoopbackNamesAreRefusedBeforeAuditOrLookup(t *testing.T) {
 	expectEgressEvents(t, audit.Bytes())
 }
 
-func TestEgressPolicyAccessAndDNSAnswers(t *testing.T) {
-	policy := egressPolicy{
+func TestOutboundAccessAccessAndDNSAnswers(t *testing.T) {
+	outbound := outboundAccess{
 		allowList: allowList(t, "listed.example"),
 		dedicatedNames: map[string]struct{}{
 			"forward.example": {}, "model.workstation.internal": {},
@@ -242,23 +242,23 @@ func TestEgressPolicyAccessAndDNSAnswers(t *testing.T) {
 		{ModeFull, "192.0.2.1", hostInvalid, false},
 	} {
 		t.Run(string(tc.mode)+"/"+tc.name, func(t *testing.T) {
-			policy.mode = tc.mode
-			_, got := policy.accessForName(tc.name)
+			outbound.mode = tc.mode
+			_, got := outbound.accessForName(tc.name)
 			if got != tc.access {
 				t.Errorf("access = %v, want %v", got, tc.access)
 			}
-			if got := policy.answersName(tc.name); got != tc.dns {
+			if got := outbound.answersName(tc.name); got != tc.dns {
 				t.Errorf("answers DNS = %v, want %v", got, tc.dns)
 			}
 		})
 	}
 }
 
-func TestEgressPolicyKeepsOnlyPermittedDestinations(t *testing.T) {
+func TestOutboundAccessKeepsOnlyPermittedDestinations(t *testing.T) {
 	workstation := netip.MustParseAddr("10.0.0.1")
 	private := netip.MustParseAddr("10.0.0.2")
 	public := netip.MustParseAddr("93.184.216.34")
-	policy := egressPolicy{workstationAddresses: map[netip.Addr]struct{}{workstation: {}}}
+	outbound := outboundAccess{workstationAddresses: map[netip.Addr]struct{}{workstation: {}}}
 	found := []netip.Addr{workstation, loopback, private, public}
 	for _, tc := range []struct {
 		access hostAccess
@@ -267,7 +267,7 @@ func TestEgressPolicyKeepsOnlyPermittedDestinations(t *testing.T) {
 		{hostExplicitlyAllowed, []netip.Addr{private, public}},
 		{hostPublicOnly, []netip.Addr{public}},
 	} {
-		got, err := policy.destinations(found, nil, tc.access)
+		got, err := outbound.destinations(found, nil, tc.access)
 		if err != nil || !slices.Equal(got, tc.want) {
 			t.Errorf("destinations with access %v = %v, %v, want %v", tc.access, got, err, tc.want)
 		}
