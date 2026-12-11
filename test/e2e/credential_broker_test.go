@@ -64,7 +64,7 @@ func TestCredentialBrokerRefusesRequestsWhenAuditFileIsFull(t *testing.T) {
 		t.Errorf("Git request with a full audit file returned %d, want 503", response.StatusCode)
 	}
 	body, err := io.ReadAll(response.Body)
-	if err != nil || !strings.Contains(string(body), "could not write") {
+	if err != nil || !strings.Contains(string(body), "could not write") || !strings.Contains(string(body), "run broker status") {
 		t.Error("response does not identify the audit failure")
 	}
 	info, err := os.Stat(audit)
@@ -185,6 +185,22 @@ func TestCredentialBrokerStatusWarnsAboutFullRefusalAllowance(t *testing.T) {
 	}
 	if got.exitCode != 0 || !strings.Contains(got.stderr, "the audit allowance for other refusals is full") {
 		t.Errorf("status did not warn about the full refusal allowance: %s", got)
+	}
+}
+
+func TestCredentialBrokerStatusWarnsBeforeCredentialUseAllowanceFills(t *testing.T) {
+	options, audit, socket := brokerOptions(t)
+	const line = "{\"version\":1,\"event\":\"git-credential-use\"}\n"
+	history := strings.Repeat(line, (credentialbroker.AuditCredentialUseLimit*4/5)/len(line)+1)
+	if err := os.WriteFile(audit, []byte(history), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	startGateway(t, nil, options...)
+	got := gatewayProgram(t, "broker", "status", socket)
+	var status credentialbroker.BrokerStatus
+	if got.exitCode != 0 || json.Unmarshal([]byte(got.stdout), &status) != nil ||
+		status.Audit.CredentialUse.Exhausted || !strings.Contains(got.stderr, "credential use is at least 80% used") {
+		t.Fatalf("status did not warn before the credential-use allowance filled: %s", got)
 	}
 }
 

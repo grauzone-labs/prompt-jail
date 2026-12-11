@@ -17,7 +17,7 @@ import (
 var discardHTTPLog = log.New(io.Discard, "", 0)
 
 const gitRequestTimeout = 30 * time.Minute
-const auditUnavailable = "the gateway could not write the credential broker audit event"
+const auditUnavailable = "the gateway could not write the credential broker audit event. Ask the gateway operator to run broker status."
 
 func (b *Broker) recordAuditOrRefuse(w http.ResponseWriter, event auditEvent) bool {
 	if err := b.audit.record(event); err != nil {
