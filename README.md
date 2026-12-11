@@ -193,6 +193,7 @@ The gateway reads the allow-list once, when it starts. If a line holds no host n
 - **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
 - **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation in [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md) relies on the surrounding network stopping that traffic.
 - **DNS and forwarding services do not yet record runtime events.** The credential broker writes its Git events to a separate file. [Credential broker audit file](docs/credential-broker.md#audit-file)
+- **Git needs space for its audit records.** The gateway warns before an audit allowance fills and returns 503 for affected requests once it is full. Rotate the audit file to resume. [Credential broker audit file](docs/credential-broker.md#audit-file)
 
 ## Test
 

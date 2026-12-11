@@ -494,7 +494,7 @@ func startBroker(t *testing.T, provider credentialbroker.Provider, certificateHo
 	if auditPath == "" {
 		auditPath = filepath.Join(dir, "audit.jsonl")
 	}
-	audit, err := credentialbroker.OpenAudit(auditPath)
+	audit, err := credentialbroker.OpenAudit(auditPath, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

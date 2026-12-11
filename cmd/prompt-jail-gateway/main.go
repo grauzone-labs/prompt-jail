@@ -62,8 +62,8 @@ difference. Empty lines and lines that start with # are skipped. The gateway
 reads the file once, when it starts.
 
 When it starts, the gateway prints how many host names it allows and where
-it listens. After startup it prints no messages about traffic. The optional
-credential broker records Git events in its audit file. The gateway runs
+it listens. The credential broker records Git events in its audit file and
+warns when it approaches or reaches an audit allowance. The gateway runs
 until it is stopped with Ctrl+C or receives SIGTERM, the signal used to stop
 a container.
 
@@ -236,7 +236,7 @@ func runWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) (cod
 	var broker *credentialbroker.Broker
 	var brokerFailed <-chan struct{}
 	if providers != nil {
-		audit, err := credentialbroker.OpenAudit(o.broker.audit)
+		audit, err := credentialbroker.OpenAudit(o.broker.audit, stderr)
 		if err != nil {
 			return fail("%v", err)
 		}

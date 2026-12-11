@@ -173,4 +173,6 @@ The audit volume uses a separate file for each runtime event source. The worksta
 
 At 200 bytes per event, the 12 MiB credential-use allowance holds about 62,000 requests. Actual capacity depends on the lengths of repository addresses, and a single Git command can make several requests.
 
+The running gateway warns on standard error when a new event takes an allowance to 80% and when a request first exhausts it. These warnings name only the allowance. Use `broker status` to see current usage after a restart.
+
 Unattended operation when the sandbox lifecycle starts the broker (#22) depends on #14 for audit recovery. The collector needs to use the per-allowance `exhausted` flags in `broker status`, collect and acknowledge any existing `.previous` archive, and rotate before affected Git operations can resume. Until then, clearing the archive slot requires an administrator with access to the gateway's audit volume. On Proxmox that is the server administrator.

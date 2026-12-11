@@ -1,6 +1,7 @@
 package credentialbroker
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
@@ -8,6 +9,30 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestAuditFileWarnsOnceAtEachCapacityThreshold(t *testing.T) {
+	var warnings bytes.Buffer
+	audit, err := OpenAudit(filepath.Join(t.TempDir(), "audit.jsonl"), &warnings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { audit.Close() })
+	audit.credential.Limit = 2048
+	for range 40 {
+		err := audit.record(auditEvent{Event: auditCredentialUse, Destination: "https://github.com/team/project.git"})
+		if err != nil && !errors.Is(err, errAuditAllowanceFull) {
+			t.Fatal(err)
+		}
+	}
+	for _, warning := range []string{"credential use is at least 80% used", "credential use is full"} {
+		if strings.Count(warnings.String(), warning) != 1 {
+			t.Errorf("expected exactly one %q warning", warning)
+		}
+	}
+	if strings.Contains(warnings.String(), "project.git") {
+		t.Fatal("an audit warning contained request data")
+	}
+}
 
 type auditAppendFault struct {
 	partialWrite bool
@@ -51,7 +76,7 @@ func TestAuditFileStopsAfterUnrepairableWrites(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "audit.jsonl")
-			audit, err := OpenAudit(path)
+			audit, err := OpenAudit(path, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -82,7 +107,7 @@ func TestAuditFileKeepsExhaustionAfterAnInterruptedAppend(t *testing.T) {
 	if err := os.WriteFile(path, []byte(history), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	audit, err := OpenAudit(path)
+	audit, err := OpenAudit(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +130,7 @@ func TestAuditFileKeepsExhaustionAfterAnInterruptedAppend(t *testing.T) {
 	if err := os.WriteFile(path, append(saved, '{'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	audit, err = OpenAudit(path)
+	audit, err = OpenAudit(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,13 +154,13 @@ func TestAuditFileKeepsExhaustionAfterAnInterruptedAppend(t *testing.T) {
 func TestAuditFileRefusesLinksAndConcurrentWriters(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "audit.jsonl")
-	audit, err := OpenAudit(path)
+	audit, err := OpenAudit(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { audit.Close() })
 
-	if second, err := OpenAudit(path); err == nil {
+	if second, err := OpenAudit(path, nil); err == nil {
 		second.Close()
 		t.Fatal("opened a concurrent writer")
 	}
@@ -147,7 +172,7 @@ func TestAuditFileRefusesLinksAndConcurrentWriters(t *testing.T) {
 	if err := os.Symlink(path, alias); err != nil {
 		t.Fatal(err)
 	}
-	if second, err := OpenAudit(alias); err == nil {
+	if second, err := OpenAudit(alias, nil); err == nil {
 		second.Close()
 		t.Fatal("opened a writer through a symbolic link")
 	}
@@ -159,7 +184,7 @@ func TestAuditFileExplainsWhyRotationNeedsDirectoryWriteAccess(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "audit.jsonl")
-	audit, err := OpenAudit(path)
+	audit, err := OpenAudit(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +203,7 @@ func TestAuditFileExplainsWhyRotationNeedsDirectoryWriteAccess(t *testing.T) {
 
 func TestAuditFileDetectsMovedActiveFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	audit, err := OpenAudit(path)
+	audit, err := OpenAudit(path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

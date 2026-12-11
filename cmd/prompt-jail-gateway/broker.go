@@ -112,10 +112,8 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			{"destination refusals", status.Audit.DestinationRefusals},
 			{"other refusals", status.Audit.OtherRefusals},
 		} {
-			if allowance.usage.Exhausted {
-				fmt.Fprintf(stderr, "prompt-jail-gateway: warning: the audit allowance for %s is full. Run broker rotate-audit to resume.\n", allowance.name)
-			} else if allowance.usage.Bytes >= allowance.usage.Limit*4/5 {
-				fmt.Fprintf(stderr, "prompt-jail-gateway: warning: the audit allowance for %s is at least 80%% used. Plan a rotation before it fills.\n", allowance.name)
+			if warning := allowance.usage.Warning(allowance.name); warning != "" {
+				fmt.Fprintf(stderr, "prompt-jail-gateway: warning: %s\n", warning)
 			}
 		}
 	case len(args) == 2 && args[0] == "rotate-audit":

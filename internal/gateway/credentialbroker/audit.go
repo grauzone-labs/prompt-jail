@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -64,6 +66,7 @@ type AuditFile struct {
 	mu          sync.Mutex
 	file        *os.File
 	path        string
+	warnings    io.Writer
 	problem     error
 	credential  auditAllowance
 	destination auditAllowance
@@ -90,6 +93,36 @@ type AuditAllowanceStatus struct {
 	Bytes     int64 `json:"bytes"`
 	Limit     int64 `json:"limit"`
 	Exhausted bool  `json:"exhausted"`
+}
+
+type auditCapacity uint8
+
+const (
+	auditAvailable auditCapacity = iota
+	auditNearlyFull
+	auditFull
+)
+
+func (s AuditAllowanceStatus) capacity() auditCapacity {
+	if s.Exhausted {
+		return auditFull
+	}
+	if s.Limit > 0 && s.Bytes >= s.Limit*4/5 {
+		return auditNearlyFull
+	}
+	return auditAvailable
+}
+
+// Warning returns operator guidance when this allowance is near or at capacity.
+func (s AuditAllowanceStatus) Warning(name string) string {
+	switch s.capacity() {
+	case auditNearlyFull:
+		return fmt.Sprintf("the audit allowance for %s is at least 80%% used. Plan a rotation before it fills.", name)
+	case auditFull:
+		return fmt.Sprintf("the audit allowance for %s is full. Run broker rotate-audit to resume.", name)
+	default:
+		return ""
+	}
 }
 
 func (a *AuditFile) allowance(event auditEvent) *auditAllowance {
@@ -178,6 +211,14 @@ func (a *AuditFile) record(event auditEvent) error {
 	}
 	if allowance.Exhausted {
 		return errAuditAllowanceFull
+	}
+	if a.warnings != nil {
+		capacity := allowance.capacity()
+		defer func() {
+			if allowance.capacity() != capacity {
+				fmt.Fprintf(a.warnings, "prompt-jail-gateway: warning: %s\n", allowance.Warning(strings.ReplaceAll(allowance.name, "-", " ")))
+			}
+		}()
 	}
 
 	event.Version = auditVersion
