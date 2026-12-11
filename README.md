@@ -210,14 +210,14 @@ Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web inte
 
 | Field | When it can change | Value |
 | --- | --- | --- |
-| `listen` | Startup | The gateway's access listener IP address and port. |
-| `agent_container` | Startup | The agent container's IP address on its internal network. |
-| `user_facing_ssh_port` | Startup | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable user-facing SSH. |
+| `listen` | When the access listener opens | The gateway's access listener IP address and port. |
+| `agent_container` | When the access listener opens | The agent container's IP address on its internal network. |
+| `user_facing_ssh_port` | When the access listener opens | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable user-facing SSH. |
 | `token` | Reload | The per-sandbox token for inbound requests. |
 | `routes` | Reload | A map from each tool's `.localhost` host name to the port its service listens on in the agent container. |
 | `user_facing_ssh` | Reload | Whether the user-facing SSH relay is enabled. Defaults to `false`. |
 
-Each complete access configuration requires `listen`, `agent_container` and `token`. The access listener and agent container use different IP addresses, and neither can use an egress address given to `--listen`.
+Each complete access configuration requires `listen`, `agent_container` and `token`. The access listener and agent container use different IP addresses, and neither can use an egress address given to `--listen`. Restart the gateway to change an address or port while the access listener is open.
 
 Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes `Authorization` and `Proxy-Authorization` before forwarding and replaces the tool's cache policy with `Cache-Control: no-store`. It issues the Basic challenge itself and suppresses authentication challenges from the tool. A tool can use its own session cookies for authentication.
 
@@ -225,7 +225,7 @@ Route names must end in `.localhost`. They match exactly, ignoring case and a tr
 
 #### Try inbound access directly on Linux
 
-This example uses Python 3, OpenSSL and curl. Use separate loopback addresses for egress, access and the service. In one terminal, start a sample service that serves only a disposable directory.
+This example uses Python 3, OpenSSL, curl and jq. Use separate loopback addresses for egress, access and the service. In one terminal, start a sample service that serves only a disposable directory.
 
 ```sh
 demo_site=$(mktemp -d)
@@ -233,7 +233,7 @@ printf 'Editor demo\n' > "$demo_site/index.html"
 python3 -m http.server 8080 --bind 127.0.0.3 --directory "$demo_site"
 ```
 
-In a second terminal, create an owner-only access configuration and start the gateway. Keep the printed path for the next terminal.
+In a second terminal, create an owner-only access configuration and start the gateway in the background. Keep the printed path for the next terminal.
 
 ```sh
 demo_access=$(mktemp -d)
@@ -247,7 +247,8 @@ EOF
 )
 printf 'Demo access file: %s\n' "$demo_access/access.json"
 bin/prompt-jail-gateway --listen 127.0.0.4 --dns-port 0 --tls-port 0 \
-  --http-port 0 --access-config "$demo_access/access.json"
+  --http-port 0 --access-config "$demo_access/access.json" &
+gateway_pid=$!
 ```
 
 Startup prints `Allowing 0 host names.` and the egress listener addresses with their assigned ports. The access listener is the last line.
@@ -264,13 +265,32 @@ curl --noproxy '*' -i \
   --user prompt-jail http://editor.sandbox.localhost:7000/
 ```
 
-Stop both programs with Ctrl+C when finished. Remove the sample directory with `rm -r -- "$demo_site"` in the first terminal and the private access configuration directory with `rm -r -- "$demo_access"` in the second.
+In the second terminal, replace the route and reload the running gateway. The temporary file is readable only by its owner and is moved over the old file before the signal is sent.
+
+```sh
+(
+  umask 077
+  jq '.routes = {"editor-next.sandbox.localhost": 8080}' \
+    "$demo_access/access.json" > "$demo_access/access.next" &&
+  mv "$demo_access/access.next" "$demo_access/access.json" &&
+  kill -HUP "$gateway_pid"
+)
+```
+
+In the third terminal, use the same token for both requests. After the reload, the old address returns 404 and the new address returns `Editor demo` with status 200. If the gateway is still applying the update, retry the requests.
+
+```sh
+curl --noproxy '*' -i --user prompt-jail http://editor.sandbox.localhost:7000/
+curl --noproxy '*' -i --user prompt-jail http://editor-next.sandbox.localhost:7000/
+```
+
+In the second terminal, run `kill -TERM "$gateway_pid"` and `wait "$gateway_pid"`, then remove the private access configuration with `rm -r -- "$demo_access"`. In the first terminal, stop the sample service with Ctrl+C and run `rm -r -- "$demo_site"`.
 
 #### User-facing SSH and live updates
 
-User-facing SSH uses the same published port. OpenSSH can use a `ProxyCommand` client that speaks HTTP CONNECT. The client sends `CONNECT prompt-jail-ssh:22` over HTTP/1.x and supplies the same Basic credentials in `Proxy-Authorization`. A missing or invalid token yields a `407 Proxy Authentication Required` challenge. OpenSSH's user-facing SSH configuration is part of the [user-facing SSH commands](https://github.com/grauzone-labs/prompt-jail/issues/32).
+User-facing SSH uses the same published port. OpenSSH can use a `ProxyCommand` client that speaks HTTP CONNECT. The client always sends `CONNECT prompt-jail-ssh:22` over HTTP/1.x, using that exact case-sensitive authority regardless of the configured target port. It supplies the same Basic credentials in `Proxy-Authorization`. A missing or invalid token yields a `407 Proxy Authentication Required` challenge. OpenSSH's user-facing SSH configuration is part of the [user-facing SSH commands](https://github.com/grauzone-labs/prompt-jail/issues/32).
 
-The gateway returns `200 Connection Established` when the relay is enabled and its target is reachable. A valid token with the relay disabled gets 404. An unreachable target gets 502. Configure `user_facing_ssh_port` for the user-facing SSH server, which authenticates the connecting user. The helper's management endpoint uses its own port.
+The gateway returns `200 Connection Established` when the relay is enabled and its target is reachable. A valid token with the relay disabled gets 404. An unreachable target gets 502. Set `user_facing_ssh_port` to the port of the user-facing SSH server, which authenticates the connecting user. Reserve a separate port for the helper's management endpoint.
 
 To add or remove a route, rotate the token, or switch user-facing SSH on or off, write a new mode-0600 file in the same directory and move it over the old file. Send the gateway `SIGHUP` after startup prints the egress listeners. A successful reload is silent when the access listener is already open. Rejected updates leave the last access policy in effect and print a diagnostic. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests, including user-facing SSH tunnels. Disabling user-facing SSH closes its tunnels.
 

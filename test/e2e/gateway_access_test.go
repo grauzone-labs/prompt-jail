@@ -33,6 +33,9 @@ type gatewayAccessFile struct {
 const gatewayWithAccessEndpoints = 4
 
 func TestGatewayAccessRequiresTokenOnEveryRequest(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the gateway access file uses Unix permission bits")
+	}
 	var requests atomic.Int32
 	agentContainer := serveAgentContainerHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)

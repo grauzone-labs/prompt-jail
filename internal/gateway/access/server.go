@@ -205,7 +205,7 @@ var (
 // an active request closes that connection.
 func (s *Server) Update(config Config) error {
 	if config.EndpointConfig.normalized() != s.endpoints {
-		return errors.New("the listener, agent container address and user-facing SSH port can change only at startup")
+		return errors.New("the listener address, agent container address and user-facing SSH port are set when the access listener opens")
 	}
 	return s.applyPolicy(config.Policy)
 }
@@ -229,7 +229,7 @@ func (s *Server) applyPolicy(settings Policy) error {
 		// Browsers send fetch metadata on potentially trustworthy origins.
 		// On this plain-HTTP listener, require a name under .localhost.
 		if !strings.HasSuffix(name, ".localhost") {
-			return errors.New("an access route needs a host name under .localhost")
+			return fmt.Errorf("access route %q needs a host name under .localhost", name)
 		}
 		if port == 0 {
 			return fmt.Errorf("access route %q needs a nonzero port", name)
