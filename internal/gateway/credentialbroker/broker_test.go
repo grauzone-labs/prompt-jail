@@ -16,6 +16,7 @@ import (
 	"net/http/cgi"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,13 +40,17 @@ func TestGitUsesTheCurrentTokenForEachConnectedProvider(t *testing.T) {
 		repo     string
 	}{
 		{credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}, "/team/project.git"},
-		{credentialbroker.Provider{ID: "enterprise", Kind: "github-enterprise", Host: "git.example"}, "/team/project.git"},
-		{credentialbroker.Provider{ID: "azure", Kind: "azure-devops", Host: "dev.azure.com", Organisation: "team"}, "/TEAM/Project%20Name/_git/Repo%20Name"},
+		{credentialbroker.Provider{ID: "enterprise", Kind: "github-enterprise", Host: "git.example", Organisation: "team"}, "/team/project.git"},
+		{credentialbroker.Provider{ID: "azure", Kind: "azure-devops", Host: "dev.azure.com", Organisation: "team"}, "/TEAM/Project%20%28West%29/_git/Repo%20%26%20Tools%27"},
 		{credentialbroker.Provider{ID: "azure-legacy", Kind: "azure-devops", Host: "team.visualstudio.com", Organisation: "team"}, "/_git/Repo%20Name"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.provider.ID, func(t *testing.T) {
 			dir := t.TempDir()
+			wantPath, err := url.PathUnescape(tc.repo)
+			if err != nil {
+				t.Fatal(err)
+			}
 			cgiRoot := filepath.Join(dir, "server")
 			bare := filepath.Join(cgiRoot, "project.git")
 			gitRun(t, git, dir, "init", "--bare", bare)
@@ -64,16 +69,17 @@ func TestGitUsesTheCurrentTokenForEachConnectedProvider(t *testing.T) {
 					http.Error(w, "missing or incorrect broker authorization", http.StatusUnauthorized)
 					return
 				}
-				if r.Host != tc.provider.Host || !strings.HasPrefix(r.URL.EscapedPath(), tc.repo+"/") {
+				if r.Host != tc.provider.Host || !strings.HasPrefix(r.URL.Path, wantPath+"/") {
 					http.Error(w, "unexpected repository", http.StatusNotFound)
 					return
 				}
-				if r.Header.Get("Cookie") != "" || r.Header.Get("X-Forwarded-Host") != "" {
+				if r.Header.Get("Cookie") != "" || r.Header.Get("X-Forwarded-Host") != "" ||
+					!strings.HasPrefix(r.Header.Get("Accept"), "application/x-git-") || !strings.HasPrefix(r.UserAgent(), "git/") {
 					http.Error(w, "unexpected headers", http.StatusBadRequest)
 					return
 				}
 				authenticated.Add(1)
-				r.URL.Path = "/project.git/" + strings.TrimPrefix(r.URL.EscapedPath(), tc.repo+"/")
+				r.URL.Path = "/project.git/" + strings.TrimPrefix(r.URL.Path, wantPath+"/")
 				r.URL.RawPath = ""
 				backend.ServeHTTP(w, r)
 			})
@@ -164,6 +170,54 @@ func TestBrokerRefusesToUseATokenWithoutAnAuditEvent(t *testing.T) {
 	_, got := b.request(t, http.MethodGet, b.gitURL+path, nil)
 	if got != http.StatusServiceUnavailable || calls.Load() != 0 {
 		t.Fatalf("credential use without audit returned %d and reached provider %d times", got, calls.Load())
+	}
+}
+
+func TestBrokerRefusesOversizeProviderHeaders(t *testing.T) {
+	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
+	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+		w.Header().Set("X-Example", strings.Repeat("a", 70<<10))
+	}), io.Discard)
+	b.manage(t, http.MethodPut, provider.ID, fakePAT())
+	_, status := b.request(t, http.MethodGet, b.gitURL+"/git/github.com/team/project.git/info/refs?service=git-upload-pack", nil)
+	if status != http.StatusBadGateway {
+		t.Errorf("oversize provider headers returned %d, want 502", status)
+	}
+}
+
+func TestBrokerRejectsOversizeManagementToken(t *testing.T) {
+	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
+	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("request reached provider after rejected handover")
+	}), io.Discard)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "http://gateway/providers/cloud", strings.NewReader(strings.Repeat("a", 4097)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := b.socket.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("oversize handover returned %d, want 400", resp.StatusCode)
+	}
+	_, status := b.request(t, http.MethodGet, b.gitURL+"/git/github.com/team/project.git/info/refs?service=git-upload-pack", nil)
+	if status != http.StatusServiceUnavailable {
+		t.Errorf("request after rejected handover returned %d, want 503", status)
+	}
+}
+
+func TestEveryProviderNeedsAnOrganisation(t *testing.T) {
+	for _, entry := range []credentialbroker.Provider{
+		{ID: "cloud", Kind: "github", Host: "github.com"},
+		{ID: "enterprise", Kind: "github-enterprise", Host: "git.example"},
+		{ID: "azure", Kind: "azure-devops", Host: "dev.azure.com"},
+	} {
+		if _, err := credentialbroker.NewProviders([]credentialbroker.Provider{entry}); err == nil {
+			t.Errorf("%s allowed an empty organisation", entry.Kind)
+		}
 	}
 }
 

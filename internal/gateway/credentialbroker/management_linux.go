@@ -1,6 +1,7 @@
 package credentialbroker
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -11,13 +12,41 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func listenManagement(socket string) (net.Listener, func(), error) {
+func openManagementDirectory(socket string) (*os.File, error) {
 	if !filepath.IsAbs(socket) || filepath.Clean(socket) != socket {
-		return nil, nil, errors.New("use an absolute, clean path for the credential broker management socket")
+		return nil, errors.New("use an absolute, clean path for the credential broker management socket")
 	}
 	dir, err := os.Open(filepath.Dir(socket))
 	if err != nil {
-		return nil, nil, errors.New("cannot open the credential broker management directory")
+		return nil, errors.New("cannot open the credential broker management directory")
+	}
+	info, err := dir.Stat()
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 ||
+		info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		dir.Close()
+		return nil, errors.New("the credential broker management directory must be private and owned by the gateway user")
+	}
+	return dir, nil
+}
+
+// DialManagement opens the private socket as the gateway user.
+func DialManagement(ctx context.Context, socket string) (net.Conn, error) {
+	dir, err := openManagementDirectory(socket)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	info, err := os.Lstat(socket)
+	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm()&0o077 != 0 {
+		return nil, errors.New("the gateway's private management socket is unavailable")
+	}
+	return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+}
+
+func listenManagement(socket string) (net.Listener, func(), error) {
+	dir, err := openManagementDirectory(socket)
+	if err != nil {
+		return nil, nil, err
 	}
 	// The lock is tied to the open directory. It protects the socket across
 	// concurrent starts, and the kernel releases it when the gateway exits.
@@ -27,11 +56,6 @@ func listenManagement(socket string) (net.Listener, func(), error) {
 			dir.Close()
 		}
 	}()
-	info, err := dir.Stat()
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 ||
-		info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-		return nil, nil, errors.New("the credential broker management directory must be private and owned by the gateway user")
-	}
 	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, nil, errors.New("cannot lock the credential broker management directory")
 	}

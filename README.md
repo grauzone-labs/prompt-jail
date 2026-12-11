@@ -101,9 +101,9 @@ The gateway decides by host name what an agent may reach. It holds an allow-list
 | Asks for the address of a host name (a DNS query) | For a name on the allow-list, it answers with its own address, so that the connection comes to the gateway. For every other name, it answers that the name does not exist. It asks no other server for either, so the gateway passes no query on to the outside. |
 | Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name that the connection states at its beginning, before the encryption starts. If the allow-list holds that host, it connects to port 443 of the host and passes every byte on unchanged. Otherwise it refuses the connection. |
 | Sends a plain HTTP request | It reads the host name in the request's `Host` header. If the allow-list holds that host, it connects to port 80 of the host and passes every byte on unchanged. Otherwise it answers with an error that says why. |
-| Tries anything else | Nothing else passes. The gateway offers these three services only. |
+| Sends a Git request to the credential broker | If configured, the broker checks the connected host and organisation and authenticates a Git request over HTTPS. |
 
-The gateway never decrypts TLS. It holds no key or certificate. Traffic encrypted between the agent container and an allowed host stays unreadable to the gateway.
+The gateway passes the agent container's TLS connections through unchanged, so their contents stay unreadable to it. Git uses a separate endpoint to reach connected providers. [Configure and use the credential broker.](docs/credential-broker.md)
 
 ### Try it out
 
@@ -207,7 +207,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | Path | Content |
 | --- | --- |
 | `cmd/prompt-jail` | The program of the command-line interface; it only starts it. Its alias `pjail` is a link to it, not a program of its own. |
-| `cmd/prompt-jail-gateway` | The gateway program: its command line, and nothing else. |
+| `cmd/prompt-jail-gateway` | The gateway program and its management commands. |
 | `cmd/prompt-jail-helper` | The helper program, built for Linux `amd64` and `arm64`. It only starts the helper. |
 | `internal/backend` | The backend interface: what prompt-jail asks of a technology that runs sandboxes, and the capabilities a backend declares. Its package comment in `backend.go` describes the interface and lists the steps to add an adapter, the code that drives one backend. |
 | `internal/backend/backendtest` | The contract suite: the rules of the backend interface as tests that every adapter must pass. |
@@ -215,6 +215,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `internal/cli` | The command-line interface: commands, options, help, output and errors. Its package comment in `cli.go` lists the rules and the steps to add a command. |
 | `internal/commandline` | Exit codes and command-line diagnostics shared by `prompt-jail` and `prompt-jail-gateway`. |
 | `internal/gateway` | The gateway: DNS answers from the allow-list, and forwarding of TLS and plain HTTP by host name. Its package comment in `doc.go` says what it does and what it does not. |
+| `internal/gateway/credentialbroker` | Git requests to connected providers and management of brokered secrets. |
 | `internal/helper` | The helper: it supervises services, acts as the first process of the agent container and serves the management endpoint. |
 | `internal/terminal` | Escaping for text shown in a terminal. |
 | `internal/version` | The version of the running build. |
@@ -223,6 +224,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `docs/adr` | Architecture decision records. |
 | `docs/concept` | The concept document. |
 | `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |
+| `docs/credential-broker.md` | Provider configuration, Git remote URLs, and live token management. |
 
 ## Licence
 

@@ -3,12 +3,32 @@ package main
 import (
 	"bytes"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 
 	"github.com/grauzone-labs/prompt-jail/internal/gateway"
 )
+
+func TestReadProvidersRejectsAnOversizeFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "providers.json")
+	const provider = `[{"id":"work","kind":"github","host":"github.com","organisation":"team"}]`
+	boundary := provider + strings.Repeat(" ", (1<<20)-len(provider))
+	if err := os.WriteFile(path, []byte(boundary), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readProviders(path); err != nil {
+		t.Fatalf("provider file at the limit: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(boundary+" "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readProviders(path); err == nil {
+		t.Fatal("read an oversize provider file")
+	}
+}
 
 type panickingOutput struct{}
 

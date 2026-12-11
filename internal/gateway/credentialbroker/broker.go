@@ -48,11 +48,6 @@ func NewProviders(entries []Provider) (*Providers, error) {
 		p.byID[provider.ID] = provider
 		p.byScope[key] = provider
 	}
-	for key := range p.byScope {
-		if _, ok := p.byScope[scope{host: key.host}]; key.organisation != "" && ok {
-			return nil, errors.New("a Git provider host cannot have both host-wide and organisation scopes")
-		}
-	}
 	return p, nil
 }
 
@@ -65,14 +60,6 @@ func (p *Providers) Hosts() []string {
 	}
 	slices.Sort(hosts)
 	return slices.Compact(hosts)
-}
-
-func (p *Providers) matching(key scope) (Provider, bool) {
-	if provider, ok := p.byScope[key]; ok {
-		return provider, true
-	}
-	provider, ok := p.byScope[scope{host: key.host}]
-	return provider, ok
 }
 
 // Config supplies the broker's trusted configuration. Reach connects only
@@ -96,7 +83,7 @@ type Broker struct {
 	transport *http.Transport
 	git       *http.Server
 	manage    *http.Server
-	listeners []net.Listener
+	listeners []brokerListener
 	running   sync.WaitGroup
 	failed    chan struct{}
 	failOnce  sync.Once
@@ -110,6 +97,11 @@ type Broker struct {
 
 	auditMu sync.Mutex
 	audit   *json.Encoder
+}
+
+type brokerListener struct {
+	net.Listener
+	server *http.Server
 }
 
 // Start opens the Git listeners and a separate, local management socket.
@@ -143,13 +135,9 @@ func Start(cfg Config) (*Broker, error) {
 		b.Close()
 		return nil, err
 	}
-	for i, listener := range b.listeners {
-		server := b.git
-		if i == len(b.listeners)-1 {
-			server = b.manage
-		}
+	for _, listener := range b.listeners {
 		b.running.Go(func() {
-			if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+			if err := listener.server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 				b.fail(errors.New("a credential broker listener stopped"))
 			}
 		})
@@ -168,7 +156,7 @@ func (b *Broker) bind(cfg Config) error {
 			return fmt.Errorf("cannot listen for Git on %s: %w", at, err)
 		}
 		b.endpoints = append(b.endpoints, listener.Addr().(*net.TCPAddr).AddrPort())
-		b.listeners = append(b.listeners, netutil.LimitListener(listener, 128))
+		b.listeners = append(b.listeners, brokerListener{netutil.LimitListener(listener, 128), b.git})
 	}
 
 	socket, unlock, err := listenManagement(cfg.Socket)
@@ -176,7 +164,7 @@ func (b *Broker) bind(cfg Config) error {
 		return err
 	}
 	b.unlock = unlock
-	b.listeners = append(b.listeners, netutil.LimitListener(socket, 16))
+	b.listeners = append(b.listeners, brokerListener{netutil.LimitListener(socket, 16), b.manage})
 	return nil
 }
 

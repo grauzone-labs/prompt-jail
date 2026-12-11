@@ -5,7 +5,10 @@ organisation using a brokered secret. The Git remote points to a dedicated HTTP
 endpoint on the gateway's internal network. The gateway checks each Git request
 against the connected provider and authenticates a separate HTTPS request using
 the token. Provider certificates are verified using the gateway's system trust
-store. Git receives the provider's Git protocol response.
+store. Git receives the provider's Git protocol response. For a provider
+using a private certificate authority, include its public CA certificate in
+the gateway's trust store. On Linux, `SSL_CERT_FILE` can point the gateway
+process at a CA bundle that includes that certificate.
 
 The gateway's DNS and TLS forwarding services are separate from this endpoint.
 Connecting a Git provider creates no allow-list entry and requires no certificate
@@ -16,8 +19,10 @@ in the agent container.
 Keep the provider file, management socket and audit file in gateway-owned paths
 outside the agent container. The management socket's parent directory must be
 owned by the gateway user and private, with mode `0700`. Use a directory
-dedicated to that gateway process. Mount the audit file on the audit volume if
-events need to survive replacement of the gateway container.
+dedicated to that gateway process. Put the audit file on the gateway's audit
+volume so events survive replacement of the gateway container.
+Collection and storage of runtime audit events are tracked in
+[issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
 Save the provider configuration as a JSON array, for example:
 
@@ -29,11 +34,11 @@ Save the provider configuration as a JSON array, for example:
 ]
 ```
 
-The `id` identifies the provider in management commands. Use lower-case ASCII
-letters, digits and hyphens. GitHub and Azure DevOps require an organisation.
-For GitHub Enterprise Server, omitting `organisation` opens Git repositories
-across the configured host. The host can have either a host-wide connection or
-organisation-specific connections. Azure DevOps also accepts the legacy
+The `id` identifies the provider in management commands. Use 1 to 63
+lower-case ASCII letters, digits and hyphens. Start and end with a letter
+or digit. Supply the organisation for each connected
+provider. A host can have multiple connections, each scoped to one
+organisation. Azure DevOps also accepts the legacy
 `<organisation>.visualstudio.com` host when configured explicitly.
 
 ```sh
@@ -43,7 +48,8 @@ prompt-jail-gateway --listen 10.89.0.2 \
   --broker-audit /var/log/prompt-jail/git.jsonl
 ```
 
-The Git endpoint listens on port 9418 by default. From the agent container, use
+The Git endpoint listens for HTTP on port 9418 by default. Set `--git-port`
+to choose a different HTTP port. From the agent container, use
 `http://<gateway>:9418/git/<provider-host>/<repository-path>` as the Git remote.
 Keep the provider's host and repository path, including any escaped spaces, and
 omit the provider URL's user information. For example:
@@ -55,18 +61,21 @@ http://10.89.0.2:9418/git/dev.azure.com/example-team/Project%20Name/_git/Repo
 http://10.89.0.2:9418/git/example-team.visualstudio.com/Project%20Name/_git/Repo
 ```
 
-The endpoint serves Git smart HTTP clone, fetch and push. Redirects from the
-provider are refused, so use the repository's current clone URL. The broker is
+The endpoint serves Git smart HTTP clone, fetch and push. Each Git request
+can run for up to 30 minutes. Use the repository's current clone URL because
+the gateway refuses provider redirects. The broker is
 enabled only when the provider file, management socket and audit file are all
-configured.
+configured. Automatic remote rewriting and the workstation's Git commands are
+tracked in [issue #28](https://github.com/grauzone-labs/prompt-jail/issues/28).
 
 ## Manage tokens in a running gateway
 
-Run the gateway binary through the management channel. Supply a personal access
-token on standard input to `put`. The provider file, command arguments and
-environment should contain no token.
+Run the gateway binary through the management channel. Pipe a personal access
+token to `put` on standard input from the process that has it in memory. Keep
+the token out of the provider file, command arguments and environment.
 
 ```sh
+# Invoke put with standard input connected to the token source.
 prompt-jail-gateway broker put /run/prompt-jail/credentials.sock github-work
 prompt-jail-gateway broker status /run/prompt-jail/credentials.sock
 prompt-jail-gateway broker delete /run/prompt-jail/credentials.sock github-work
@@ -78,7 +87,16 @@ finish with it. Status returns the ID and token presence of every connected
 provider. After a restart, each provider reports `"hasToken":false` until the
 management channel hands a token over again.
 
-The gateway appends Git credential use and refusals as JSON lines. A destination
-event records the validated repository address and operation. The audit file
-contains no authorization headers or request bodies. If an event cannot be
-recorded, the request fails before the broker contacts the provider.
+The gateway appends one JSON line per request. Each event has a UTC timestamp
+(`at`) and an `event` name. The validated repository URL is `destination`,
+and `operation` is `info/refs`, `git-upload-pack` or `git-receive-pack`.
+
+| Event | When it is written | Additional fields |
+| --- | --- | --- |
+| `git-credential-use` | About to contact the provider with a token | `provider`, `destination`, `operation` |
+| `git-refused-destination` | Host or organisation is outside the configured scope | `destination`, `operation` |
+| `git-refused-missing-token` | Connected provider has no token | `provider`, `destination`, `operation` |
+| `git-refused-invalid` | Request does not match the Git endpoint | `host`, if the host name could be validated |
+
+The audit file contains no authorization headers or request bodies. If an event
+cannot be recorded, the request fails before the broker contacts the provider.

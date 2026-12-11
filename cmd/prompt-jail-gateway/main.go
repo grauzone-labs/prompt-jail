@@ -173,7 +173,7 @@ func runWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) (cod
 	}
 	switch {
 	case *showHelp:
-		if err := writeOutput(help, flags.FlagUsages()); err != nil {
+		if err := writeOutput(help, flags.FlagUsagesWrapped(80)); err != nil {
 			return fail("%v", err)
 		}
 		return commandline.ExitOK
@@ -189,11 +189,15 @@ func runWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) (cod
 	case flags.Changed("allow-list") && o.allowList == "":
 		return usage("option --allow-list has an empty value: give the path of the file, or leave the option out to allow nothing")
 	}
-	if first, second, shared := samePort(o.ports); shared != 0 {
-		return usage("options %s and %s name the same port %d: each service needs a port of its own", first, second, shared)
-	}
-	if err := o.broker.validate(flags, o.ports); err != nil {
+	if err := o.broker.validate(flags); err != nil {
 		return usage("%v", err)
+	}
+	var gitPort uint16
+	if o.broker.configured() {
+		gitPort = o.broker.port
+	}
+	if first, second, shared := samePort(o.ports, gitPort); shared != 0 {
+		return usage("options %s and %s name the same port %d: each service needs a port of its own", first, second, shared)
 	}
 
 	allowList, err := readAllowList(o.allowList)
@@ -271,11 +275,11 @@ func internalError(stderr io.Writer, description string) int {
 
 // samePort returns the first two options that name the same port, and that
 // port. A port of 0 is no port: the system chooses a different one for each.
-func samePort(ports gateway.Ports) (first, second string, shared uint16) {
+func samePort(ports gateway.Ports, gitPort uint16) (first, second string, shared uint16) {
 	all := []struct {
 		option string
 		port   uint16
-	}{{"--dns-port", ports.DNS}, {"--tls-port", ports.TLS}, {"--http-port", ports.HTTP}}
+	}{{"--dns-port", ports.DNS}, {"--tls-port", ports.TLS}, {"--http-port", ports.HTTP}, {"--git-port", gitPort}}
 	for i, a := range all {
 		for _, b := range all[i+1:] {
 			if a.port != 0 && a.port == b.port {

@@ -35,9 +35,9 @@
 //     host from its Host header and, if the allow-list holds that host,
 //     connects to port 80 of it and passes every byte on unchanged.
 //
-// The gateway never terminates TLS. It holds no key and no certificate, and
-// takes no part in a handshake: all it ever sends in TLS is the unencrypted
-// alert with which it refuses a name. This package is built without a TLS
+// This package never terminates TLS. It holds no key and no certificate, and
+// takes no part in a handshake. It sends only the unencrypted alert with
+// which it refuses a name. This package is built without a TLS
 // implementation, and a test checks that. A client's encrypted traffic
 // stays unreadable to it.
 //
@@ -71,8 +71,8 @@
 // ADR 0002's guarantee that DNS cannot carry data out depends on that
 // network blocking forged senders.
 //
-// Anything that is neither TLS with a host name nor plain HTTP does not
-// pass: the gateway listens on three ports and understands nothing else.
+// The DNS and forwarding services listen on three ports and forward only
+// named TLS connections and plain HTTP.
 //
 // The DNS and forwarding services do not yet emit runtime audit events.
 // The credential broker lives in the credentialbroker package. It runs on

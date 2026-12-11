@@ -19,11 +19,11 @@ type Provider struct {
 }
 
 const (
-	github           = "github"
-	githubEnterprise = "github-enterprise"
-	azureDevOps      = "azure-devops"
-	azureHost        = "dev.azure.com"
-	legacyAzureHost  = ".visualstudio.com"
+	github            = "github"
+	githubEnterprise  = "github-enterprise"
+	azureDevOps       = "azure-devops"
+	azureHost         = "dev.azure.com"
+	legacyAzureSuffix = ".visualstudio.com"
 )
 
 type scope struct {
@@ -48,21 +48,21 @@ func (p Provider) normalize() (Provider, error) {
 		return Provider{}, fmt.Errorf("a Git provider needs an ID and a host name")
 	}
 	p.Host = host
-	if p.Organisation != "" && !organisation(p.Organisation) {
-		return Provider{}, fmt.Errorf("a Git provider has an invalid organisation")
+	if !asciiLabel(p.Organisation) {
+		return Provider{}, fmt.Errorf("a Git provider needs a valid organisation")
 	}
 	p.Organisation = strings.ToLower(p.Organisation)
 	switch p.Kind {
 	case github:
-		if host == "github.com" && p.Organisation != "" {
+		if host == "github.com" {
 			return p, nil
 		}
 	case githubEnterprise:
-		if host != "github.com" && host != azureHost && !strings.HasSuffix(host, legacyAzureHost) {
+		if host != "github.com" && !strings.HasSuffix(host, ".github.com") && !isAzureHost(host) {
 			return p, nil
 		}
 	case azureDevOps:
-		if p.Organisation != "" && (host == azureHost || host == p.Organisation+legacyAzureHost) {
+		if host == azureHost || host == p.Organisation+legacyAzureSuffix {
 			return p, nil
 		}
 	}
@@ -70,10 +70,10 @@ func (p Provider) normalize() (Provider, error) {
 }
 
 func identifier(value string) bool {
-	return organisation(value) && value == strings.ToLower(value)
+	return asciiLabel(value) && value == strings.ToLower(value)
 }
 
-func organisation(value string) bool {
+func asciiLabel(value string) bool {
 	if value == "" || len(value) > 63 || value[0] == '-' || value[len(value)-1] == '-' {
 		return false
 	}
@@ -89,19 +89,30 @@ func asciiLetterOrDigit(c rune) bool {
 	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
 }
 
-func repositorySegment(value string, azure bool) bool {
-	if value == "" || value == "." || value == ".." || strings.TrimSpace(value) != value ||
-		(azure && strings.HasSuffix(value, ".")) {
+func githubRepositoryName(value string) bool {
+	if value == "" || value == "." || value == ".." {
 		return false
 	}
 	for _, c := range value {
-		if asciiLetterOrDigit(c) || strings.ContainsRune("._-", c) {
-			continue
+		if !asciiLetterOrDigit(c) && !strings.ContainsRune("._-", c) {
+			return false
 		}
-		if azure && (c == ' ' || unicode.IsLetter(c) || unicode.IsNumber(c) || unicode.IsMark(c)) {
-			continue
-		}
+	}
+	return true
+}
+
+// Azure names allow spaces and punctuation inside a single path segment.
+// Punctuation with URL or path semantics stays out of the rebuilt address.
+func azureRepositorySegment(value string) bool {
+	if value == "" || strings.TrimSpace(value) != value ||
+		strings.HasPrefix(value, ".") || strings.HasPrefix(value, "_") || strings.HasSuffix(value, ".") {
 		return false
+	}
+	for _, c := range value {
+		if !unicode.IsLetter(c) && !unicode.IsNumber(c) && !unicode.IsMark(c) &&
+			!strings.ContainsRune(" ._-'()&!", c) {
+			return false
+		}
 	}
 	return true
 }
@@ -119,11 +130,15 @@ func parseDestination(r *http.Request) (destination, bool) {
 		return d, false
 	}
 	parts := strings.Split(path, "/")
-	if len(parts) < 4 || len(parts) > 7 || strings.Contains(parts[0], "%") {
+	if strings.Contains(parts[0], "%") {
 		return d, false
 	}
 	host, err := gateway.NormalizeGitHost(parts[0])
 	if err != nil {
+		return d, false
+	}
+	d.host = host
+	if len(parts) < 4 || len(parts) > 7 {
 		return d, false
 	}
 	for i := 1; i < len(parts); i++ {
@@ -161,11 +176,15 @@ func parseDestination(r *http.Request) (destination, bool) {
 	}, true
 }
 
+func isAzureHost(host string) bool {
+	return host == azureHost || strings.HasSuffix(host, legacyAzureSuffix)
+}
+
 func repositoryOrganisation(host string, repository []string) (string, bool) {
-	if host == azureHost || strings.HasSuffix(host, legacyAzureHost) {
+	if isAzureHost(host) {
 		return azureOrganisation(host, repository)
 	}
-	if len(repository) != 2 || !organisation(repository[0]) || !repositorySegment(repository[1], false) {
+	if len(repository) != 2 || !asciiLabel(repository[0]) || !githubRepositoryName(repository[1]) {
 		return "", false
 	}
 	return strings.ToLower(repository[0]), true
@@ -174,23 +193,23 @@ func repositoryOrganisation(host string, repository []string) (string, bool) {
 func azureOrganisation(host string, repository []string) (string, bool) {
 	var org string
 	if host == azureHost {
-		if len(repository) < 3 || !organisation(repository[0]) {
+		if len(repository) < 3 || !asciiLabel(repository[0]) {
 			return "", false
 		}
 		org = strings.ToLower(repository[0])
 		repository = repository[1:]
 	} else {
-		org = strings.TrimSuffix(host, legacyAzureHost)
-		if !organisation(org) {
+		org = strings.TrimSuffix(host, legacyAzureSuffix)
+		if !asciiLabel(org) {
 			return "", false
 		}
 	}
 	// The project segment is optional. The organisation is the first
 	// segment on dev.azure.com and is in the host on visualstudio.com.
-	if len(repository) == 3 && repositorySegment(repository[0], true) {
+	if len(repository) == 3 && azureRepositorySegment(repository[0]) && !strings.ContainsRune(repository[0], '\'') {
 		repository = repository[1:]
 	}
-	if len(repository) != 2 || repository[0] != "_git" || !repositorySegment(repository[1], true) {
+	if len(repository) != 2 || repository[0] != "_git" || !azureRepositorySegment(repository[1]) {
 		return "", false
 	}
 	return org, true

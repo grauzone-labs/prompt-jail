@@ -11,14 +11,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/spf13/pflag"
 
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
-	"github.com/grauzone-labs/prompt-jail/internal/gateway"
 	"github.com/grauzone-labs/prompt-jail/internal/gateway/credentialbroker"
 )
 
@@ -39,21 +37,13 @@ func (o *brokerOptions) flags(flags *pflag.FlagSet) {
 
 func (o brokerOptions) configured() bool { return o.providers != "" }
 
-func (o brokerOptions) validate(flags *pflag.FlagSet, ports gateway.Ports) error {
+func (o brokerOptions) validate(flags *pflag.FlagSet) error {
 	if !flags.Changed("broker-providers") && !flags.Changed("broker-socket") &&
 		!flags.Changed("broker-audit") && !flags.Changed("git-port") {
 		return nil
 	}
 	if o.providers == "" || o.socket == "" || o.audit == "" {
 		return errors.New("give --broker-providers, --broker-socket and --broker-audit together to enable the credential broker")
-	}
-	for _, option := range []struct {
-		name string
-		port uint16
-	}{{"dns-port", ports.DNS}, {"tls-port", ports.TLS}, {"http-port", ports.HTTP}} {
-		if o.port != 0 && option.port == o.port {
-			return fmt.Errorf("--git-port and --%s name the same port", option.name)
-		}
 	}
 	return nil
 }
@@ -64,10 +54,11 @@ func readProviders(path string) (*credentialbroker.Providers, error) {
 		return nil, errors.New("cannot read the credential broker provider file")
 	}
 	defer file.Close()
-	d := json.NewDecoder(io.LimitReader(file, 1<<20))
+	reader := &io.LimitedReader{R: file, N: 1<<20 + 1}
+	d := json.NewDecoder(reader)
 	d.DisallowUnknownFields()
 	var providers []credentialbroker.Provider
-	if err := d.Decode(&providers); err != nil || d.Decode(new(json.RawMessage)) != io.EOF {
+	if err := d.Decode(&providers); err != nil || d.Decode(new(json.RawMessage)) != io.EOF || reader.N == 0 {
 		return nil, errors.New("the credential broker provider file must contain one JSON array of provider definitions")
 	}
 	return credentialbroker.NewProviders(providers)
@@ -117,17 +108,6 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		return commandline.ExitFailure
 	}
 	socket := args[1]
-	if !filepath.IsAbs(socket) || filepath.Clean(socket) != socket {
-		return fail("use an absolute, clean path for the management socket")
-	}
-	dir, err := os.Stat(filepath.Dir(socket))
-	if err != nil || !dir.IsDir() || dir.Mode().Perm()&0o077 != 0 {
-		return fail("the management socket needs a private directory (mode 0700)")
-	}
-	info, err := os.Lstat(socket)
-	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm()&0o077 != 0 {
-		return fail("the gateway's private management socket is unavailable")
-	}
 	var body io.Reader
 	if method != http.MethodGet {
 		id := args[2]
@@ -137,6 +117,12 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		path += "/" + url.PathEscape(id)
 	}
 	if method == http.MethodPut {
+		if file, ok := stdin.(*os.File); ok {
+			info, err := file.Stat()
+			if err != nil || info.Mode()&os.ModeCharDevice != 0 {
+				return fail("pipe the token on standard input through the management channel")
+			}
+		}
 		token, err := io.ReadAll(io.LimitReader(stdin, credentialbroker.MaxTokenBytes+1))
 		defer clear(token)
 		if err != nil || len(token) > credentialbroker.MaxTokenBytes {
@@ -154,8 +140,7 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var dialer net.Dialer
-			return dialer.DialContext(ctx, "unix", socket)
+			return credentialbroker.DialManagement(ctx, socket)
 		},
 		DisableKeepAlives: true,
 	}

@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -20,6 +21,7 @@ type auditEvent struct {
 	At          time.Time `json:"at"`
 	Event       string    `json:"event"`
 	Provider    string    `json:"provider,omitempty"`
+	Host        string    `json:"host,omitempty"`
 	Destination string    `json:"destination,omitempty"`
 	Operation   string    `json:"operation,omitempty"`
 }
@@ -43,14 +45,14 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	}
 	dest, valid := parseDestination(r)
 	if !valid {
-		if b.record(w, auditEvent{Event: "git-refused-invalid"}) {
+		if b.record(w, auditEvent{Event: "git-refused-invalid", Host: dest.host}) {
 			http.Error(w, "the credential broker expects a Git smart HTTP request", http.StatusBadRequest)
 		}
 		return
 	}
 	address := dest.address()
 	event := auditEvent{Destination: address.String(), Operation: dest.operation}
-	provider, ok := b.providers.matching(dest.scope)
+	provider, ok := b.providers.byScope[dest.scope]
 	if !ok {
 		event.Event = "git-refused-destination"
 		if b.record(w, event) {
@@ -89,6 +91,12 @@ func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.
 	}).WithContext(ctx)
 	// A nonempty user name works with GitHub and with Azure DevOps PATs.
 	req.SetBasicAuth("git", token)
+	req.Header.Set("Accept", dest.mediaType)
+	if userAgent := r.UserAgent(); gitUserAgent(userAgent) {
+		req.Header.Set("User-Agent", userAgent)
+	} else {
+		req.Header.Set("User-Agent", "git/prompt-jail")
+	}
 	if r.Method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/x-"+dest.operation+"-request")
 		if r.Header.Get("Content-Encoding") == "gzip" {
@@ -126,4 +134,17 @@ func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.
 		// Mark a partial stream as incomplete even on a chunked response.
 		panic(http.ErrAbortHandler)
 	}
+}
+
+func gitUserAgent(value string) bool {
+	version, ok := strings.CutPrefix(value, "git/")
+	if !ok || len(version) == 0 || len(version) > 40 || version[0] < '0' || version[0] > '9' {
+		return false
+	}
+	for _, c := range version {
+		if !asciiLetterOrDigit(c) && c != '.' && c != '-' {
+			return false
+		}
+	}
+	return true
 }

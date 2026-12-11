@@ -51,11 +51,19 @@ func TestCredentialBrokerRefusesAndAuditsOtherDestinations(t *testing.T) {
 			t.Errorf("%s returned %d, want 403", destination, response.StatusCode)
 		}
 	}
+	response, err := httpClient.Get("http://" + endpoint + "/git/unsupported.example/group/team/project.git/info/refs?service=git-upload-pack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusBadRequest {
+		t.Errorf("unsupported repository path returned %d, want 400", response.StatusCode)
+	}
 	log, err := os.ReadFile(audit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"https://another.example/team/project.git", "https://github.com/other/project.git"} {
+	for _, want := range []string{"https://another.example/team/project.git", "https://github.com/other/project.git", `"host":"unsupported.example"`} {
 		if !strings.Contains(string(log), want) {
 			t.Errorf("audit event for %s is missing", want)
 		}
