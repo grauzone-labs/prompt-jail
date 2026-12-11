@@ -222,20 +222,23 @@ func (s *Server) applyPolicy(settings Policy) error {
 		routes: make(map[string]route, len(settings.Routes)),
 	}
 	for host, port := range settings.Routes {
+		// Quote the key as written to help find it in the file. Omit the
+		// current configuration's token if it was pasted into a route key.
+		routeName := strings.ReplaceAll(host, settings.Token, "<access token>")
 		name, err := hostname.Normalize(host)
 		if err != nil {
-			return fmt.Errorf("an access route has an invalid host name: it %w", err)
+			return fmt.Errorf("access route %q has an invalid host name: it %w", routeName, err)
 		}
 		// Browsers send fetch metadata on potentially trustworthy origins.
 		// On this plain-HTTP listener, require a name under .localhost.
 		if !strings.HasSuffix(name, ".localhost") {
-			return fmt.Errorf("access route %q needs a host name under .localhost", name)
+			return fmt.Errorf("access route %q needs a host name under .localhost", routeName)
 		}
 		if port == 0 {
-			return fmt.Errorf("access route %q needs a nonzero port", name)
+			return fmt.Errorf("access route %q needs a nonzero port", routeName)
 		}
 		if _, present := next.routes[name]; present {
-			return fmt.Errorf("access route %q names a host already configured", host)
+			return fmt.Errorf("access route %q names a host already configured", routeName)
 		}
 		next.routes[name] = route{port, s.proxy(port)}
 	}
