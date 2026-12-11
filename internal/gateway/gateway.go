@@ -121,8 +121,8 @@ const (
 	ServiceDNS         Service = "DNS"
 	ServiceTLS         Service = "TLS"
 	ServiceHTTP        Service = "HTTP"
-	ServiceTCPForward  Service = "TCP"
-	ServiceWorkstation Service = "Workstation"
+	ServiceTCPForward  Service = "TCP forward"
+	ServiceWorkstation Service = "workstation service"
 
 	dedicatedTCPGroup Service = "dedicated TCP group"
 )

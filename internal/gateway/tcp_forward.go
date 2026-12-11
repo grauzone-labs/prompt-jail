@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strings"
 )
 
 // TCPForward opens one dedicated gateway port for a named TCP destination.
@@ -51,6 +52,9 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 		}
 		if isWorkstationName(host) {
 			return fmt.Errorf("TCP forwarding host %q is reserved for workstation services", host)
+		}
+		if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+			return fmt.Errorf("TCP forward for %q points to loopback. Use a host name outside the gateway", host)
 		}
 		if entry.ListenPort == 0 || entry.Port == 0 {
 			return fmt.Errorf("TCP forwarding for %q needs a nonzero gateway port and destination port", host)

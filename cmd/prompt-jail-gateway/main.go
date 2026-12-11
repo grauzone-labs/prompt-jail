@@ -62,7 +62,8 @@ reads the file once, when it starts.
 Network modes:
   allowlist  Use the allow-list, TCP forwards and workstation services
              (default).
-  none       Block all egress, including explicit TCP forwards.
+  none       Block all egress, including TCP forwards and workstation
+             services.
   full       Allow HTTP and TLS to public destinations by host name and
              audit outbound attempts. To reach a private destination, add
              its name with --allow-list or use --forward. The TLS listener
@@ -183,8 +184,8 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	flags.Var(&o.listen, "listen", "Listen on `address`, one this machine has (required)")
 	flags.StringVar(&o.allowList, "allow-list", "", "Grant access to the host names in `file`")
 	flags.StringVar(&o.mode, "network-mode", string(gateway.ModeAllowList), "Use network `mode`: allowlist, none or full")
-	flags.StringArrayVar(&o.forwards, "forward", nil, "Forward one dedicated TCP port with `gateway-port=host:port` (repeatable)")
-	flags.StringArrayVar(&o.workstationServices, "workstation-service", nil, "Forward a workstation service with `name=address:port` (repeatable)")
+	flags.StringArrayVar(&o.forwards, "forward", nil, "Add a TCP forward `entry` (repeatable)")
+	flags.StringArrayVar(&o.workstationServices, "workstation-service", nil, "Add a workstation service `entry` (repeatable)")
 	flags.StringVar(&o.auditEvents, "audit-events", "", "Append outbound audit events to `file`")
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
 	flags.Var((*port)(&o.ports.TLS), "tls-port", "Accept TLS connections on `port`")

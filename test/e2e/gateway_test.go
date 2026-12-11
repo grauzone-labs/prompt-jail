@@ -65,9 +65,9 @@ type runningGateway struct {
 	process *exec.Cmd
 	// firstLine is the first line the program printed.
 	firstLine string
-	// endpoints maps "DNS", "TLS" and "HTTP" to the address the program
-	// listens on for it.
+	// endpoints indexes announced listener addresses by service.
 	endpoints map[string]string
+	targets   map[string]string
 	// rest reads what the program prints after that.
 	rest *bufio.Reader
 }
@@ -104,19 +104,25 @@ func startGateway(t *testing.T, allowed []string, options ...string) *runningGat
 		process.Wait()
 	})
 
-	g := &runningGateway{process: process, endpoints: make(map[string]string), rest: bufio.NewReader(stdout)}
+	g := &runningGateway{
+		process: process, endpoints: make(map[string]string), targets: make(map[string]string),
+		rest: bufio.NewReader(stdout),
+	}
 	started := make(chan error, 1)
 	go func() {
 		line, err := g.rest.ReadString('\n')
 		g.firstLine = line
-		for err == nil && len(g.endpoints) < 3 {
+		for err == nil && (g.endpoints["DNS"] == "" || g.endpoints["TLS"] == "" || g.endpoints["HTTP"] == "") {
 			if line, err = g.rest.ReadString('\n'); err == nil {
-				var service, address string
-				if _, err := fmt.Sscanf(line, "Listening for %s on %s\n", &service, &address); err != nil {
+				description, announcement := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "Listening for ")
+				service, where, found := strings.Cut(description, " on ")
+				address, target, _ := strings.Cut(where, " -> ")
+				if !announcement || !found || service == "" || address == "" {
 					started <- fmt.Errorf("unexpected line %q", line)
 					return
 				}
 				g.endpoints[service] = address
+				g.targets[address] = target
 			}
 		}
 		started <- err
@@ -130,6 +136,46 @@ func startGateway(t *testing.T, allowed []string, options ...string) *runningGat
 		t.Fatalf("the gateway did not say where it listens\nstderr: %s", stderr.String())
 	}
 	return g
+}
+
+func TestGatewayProgramAnnouncesDedicatedDestinations(t *testing.T) {
+	var reserved [2]net.Listener
+	var ports [2]string
+	for i := range reserved {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { listener.Close() })
+		reserved[i] = listener
+		ports[i] = fmt.Sprint(listener.Addr().(*net.TCPAddr).Port)
+	}
+	for _, listener := range reserved {
+		listener.Close()
+	}
+	g := startGateway(t, nil,
+		"--forward", ports[0]+"=db.example:5432",
+		"--workstation-service", "model=192.0.2.7:"+ports[1],
+	)
+	for service, want := range map[string]string{
+		"TCP forward":         "db.example:5432",
+		"workstation service": "model.workstation.internal:" + ports[1] + " at 192.0.2.7:" + ports[1],
+	} {
+		if got := g.targets[g.endpoints[service]]; got != want {
+			t.Errorf("%s target = %q, want %q", service, got, want)
+		}
+	}
+}
+
+func TestGatewayProgramRefusesLoopbackForwardTargets(t *testing.T) {
+	for _, host := range []string{"localhost", "db.localhost"} {
+		args := []string{"--listen", "127.0.0.1", "--forward", "15432=" + host + ":5432"}
+		got := gatewayProgram(t, args...)
+		want := fmt.Sprintf("prompt-jail-gateway: TCP forward for %q points to loopback. Use a host name outside the gateway\n", host)
+		if got.exitCode != 1 || got.stderr != want {
+			t.Errorf("prompt-jail-gateway %q = %v, want exit 1 and %q", args, got, want)
+		}
+	}
 }
 
 // resolver returns a resolver that asks the gateway, as the resolver of a
@@ -340,8 +386,8 @@ func TestGatewayProgramShowsHelpWithExamples(t *testing.T) {
 		"  prompt-jail-gateway --listen 10.89.0.2 --allow-list /etc/allow-list\n",
 		"No command of prompt-jail starts the gateway yet",
 		"--network-mode mode ",
-		"--forward gateway-port=host:port ",
-		"--workstation-service name=address:port ",
+		"--forward entry ",
+		"--workstation-service entry ",
 		"--audit-events file ",
 		"SIGTERM",
 		"--allow-list bin/allow-list.txt",
