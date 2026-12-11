@@ -19,6 +19,9 @@ import (
 type Config struct {
 	// AllowList holds the host names the sandbox may reach. Nil allows none.
 	AllowList *AllowList
+	// GitHosts are the credential broker's configured HTTPS destinations.
+	// They do not open DNS or forwarding for the agent container.
+	GitHosts []string
 	// Addresses are the gateway's addresses on the sandbox's internal
 	// network, at least one. The gateway listens on each of them and gives
 	// them as the answer to a DNS query for an allowed name.
@@ -42,8 +45,8 @@ type Config struct {
 	// both sides when the client finishes sending.
 	//
 	// Resolve and Connect are the only two ways by which the gateway looks
-	// anything up or opens a connection. It calls them for a host on the
-	// allow-list alone, and it never hands Connect a loopback, link-local,
+	// anything up or opens a connection. It calls them for an allowed
+	// forwarding or Git destination, and never hands Connect a loopback, link-local,
 	// unspecified or multicast address, nor an address found on the gateway's
 	// machine when it checks before connecting. Both must return when their
 	// context ends. The gateway ends it when the time for reaching a host
@@ -141,6 +144,7 @@ func (e *ListenError) Unwrap() error { return e.Err }
 // Gateway is a running gateway.
 type Gateway struct {
 	allowList *AllowList
+	gitHosts  map[string]struct{}
 	// addresses are those the gateway listens on and answers DNS queries
 	// with.
 	addresses []netip.Addr
@@ -228,9 +232,18 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	if _, err := interfaceAddresses(); err != nil {
 		return nil, fmt.Errorf("the gateway cannot read the addresses of its own machine, to which it must not forward: %w", err)
 	}
+	gitHosts := make(map[string]struct{}, len(cfg.GitHosts))
+	for _, input := range cfg.GitHosts {
+		host, err := NormalizeGitHost(input)
+		if err != nil {
+			return nil, err
+		}
+		gitHosts[host] = struct{}{}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Gateway{
 		allowList:          cfg.AllowList,
+		gitHosts:           gitHosts,
 		addresses:          addresses,
 		interfaceAddresses: interfaceAddresses,
 		resolve:            cfg.Resolve,

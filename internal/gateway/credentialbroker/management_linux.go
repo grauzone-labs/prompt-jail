@@ -1,0 +1,72 @@
+package credentialbroker
+
+import (
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func listenManagement(socket string) (net.Listener, func(), error) {
+	if !filepath.IsAbs(socket) || filepath.Clean(socket) != socket {
+		return nil, nil, errors.New("use an absolute, clean path for the credential broker management socket")
+	}
+	dir, err := os.Open(filepath.Dir(socket))
+	if err != nil {
+		return nil, nil, errors.New("cannot open the credential broker management directory")
+	}
+	// The lock is tied to the open directory. It protects the socket across
+	// concurrent starts, and the kernel releases it when the gateway exits.
+	closeDir := true
+	defer func() {
+		if closeDir {
+			dir.Close()
+		}
+	}()
+	info, err := dir.Stat()
+	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 ||
+		info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return nil, nil, errors.New("the credential broker management directory must be private and owned by the gateway user")
+	}
+	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return nil, nil, errors.New("cannot lock the credential broker management directory")
+	}
+	if err := removeStaleSocket(socket); err != nil {
+		return nil, nil, err
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		return nil, nil, errors.New("cannot open the credential broker management socket")
+	}
+	if err := os.Chmod(socket, 0o600); err != nil {
+		listener.Close()
+		return nil, nil, errors.New("cannot restrict the credential broker management socket")
+	}
+	closeDir = false
+	return listener, func() { dir.Close() }, nil
+}
+
+func removeStaleSocket(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return errors.New("the credential broker management socket path is already in use")
+	}
+	connection, err := net.DialTimeout("unix", path, time.Second)
+	if err == nil {
+		connection.Close()
+	}
+	if !errors.Is(err, unix.ECONNREFUSED) {
+		return errors.New("the credential broker management socket is already in use")
+	}
+	if err := os.Remove(path); err != nil {
+		return errors.New("cannot remove the stopped credential broker's management socket")
+	}
+	return nil
+}

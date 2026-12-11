@@ -74,8 +74,10 @@
 // Anything that is neither TLS with a host name nor plain HTTP does not
 // pass: the gateway listens on three ports and understands nothing else.
 //
-// The gateway will emit runtime events for the audit log on the workstation
-// in a later version.
+// The DNS and forwarding services do not yet emit runtime audit events.
+// The credential broker lives in the credentialbroker package. It runs on
+// a dedicated Git endpoint and opens its own HTTPS connections to configured
+// providers, without changing how this package forwards TLS.
 //
 // # Limits
 //
@@ -96,9 +98,9 @@
 //
 // # Use
 //
-// Start runs a gateway from a Config and returns it; Close stops it. The
-// gateway keeps no state: what it allows is the AllowList it was started
-// with.
+// Start runs a gateway from a Config and returns it; Close stops it.
+// The AllowList controls forwarding and GitHosts controls HTTPS connections
+// for the credential broker. Neither list changes while the gateway runs.
 //
 // # Changing this package
 //

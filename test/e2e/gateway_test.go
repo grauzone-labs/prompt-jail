@@ -65,8 +65,8 @@ type runningGateway struct {
 	process *exec.Cmd
 	// firstLine is the first line the program printed.
 	firstLine string
-	// endpoints maps "DNS", "TLS" and "HTTP" to the address the program
-	// listens on for it.
+	// endpoints maps DNS, TLS, HTTP and optional Git to the addresses the
+	// program listens on for each service.
 	endpoints map[string]string
 	// rest reads what the program prints after that.
 	rest *bufio.Reader
@@ -75,7 +75,7 @@ type runningGateway struct {
 // startGateway starts prompt-jail-gateway on the loopback address, on ports
 // the system chooses, with the given host names on its allow-list. A nil
 // allow-list starts it without the option. The test stops it.
-func startGateway(t *testing.T, allowed []string) *runningGateway {
+func startGateway(t *testing.T, allowed []string, options ...string) *runningGateway {
 	t.Helper()
 	if err := watchSources(); err != nil {
 		t.Fatal(err)
@@ -88,7 +88,7 @@ func startGateway(t *testing.T, allowed []string) *runningGateway {
 		}
 		args = append(args, "--allow-list", file)
 	}
-	process := exec.Command(filepath.Join(releaseBuild, fileName("prompt-jail-gateway")), args...)
+	process := exec.Command(filepath.Join(releaseBuild, fileName("prompt-jail-gateway")), append(args, options...)...)
 	stdout, err := process.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -104,11 +104,15 @@ func startGateway(t *testing.T, allowed []string) *runningGateway {
 	})
 
 	g := &runningGateway{process: process, endpoints: make(map[string]string), rest: bufio.NewReader(stdout)}
+	serviceCount := 3
+	if slices.Contains(options, "--broker-providers") {
+		serviceCount++
+	}
 	started := make(chan error, 1)
 	go func() {
 		line, err := g.rest.ReadString('\n')
 		g.firstLine = line
-		for err == nil && len(g.endpoints) < 3 {
+		for err == nil && len(g.endpoints) < serviceCount {
 			if line, err = g.rest.ReadString('\n'); err == nil {
 				var service, address string
 				if _, err := fmt.Sscanf(line, "Listening for %s on %s\n", &service, &address); err != nil {

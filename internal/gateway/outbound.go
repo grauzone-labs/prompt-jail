@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -50,7 +51,34 @@ const (
 // A dial can return after its share of the time and still be usable while
 // time remains on the overall budget and the context is active.
 func (g *Gateway) reach(host string, port uint16) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(g.ctx, g.limits.dial)
+	return g.reachContext(g.ctx, host, port)
+}
+
+// NormalizeGitHost checks a host name for the credential broker without
+// including the supplied value in errors.
+func NormalizeGitHost(input string) (string, error) {
+	host, err := hostName(input)
+	if err != nil {
+		return "", errors.New("use a Git provider host name without a scheme, port or path")
+	}
+	return host, nil
+}
+
+// ReachGitHost opens a connection to port 443 of a configured Git provider.
+// The credential broker checks the organisation and owns the HTTPS session.
+func (g *Gateway) ReachGitHost(ctx context.Context, host string) (net.Conn, error) {
+	if _, ok := g.gitHosts[host]; !ok {
+		return nil, errors.New("Git provider host is not configured")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(g.ctx, cancel)
+	defer stop()
+	defer cancel()
+	return g.reachContext(ctx, host, tlsPort)
+}
+
+func (g *Gateway) reachContext(ctx context.Context, host string, port uint16) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, g.limits.dial)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
 	// The dot at the end makes the name complete, so that the resolver

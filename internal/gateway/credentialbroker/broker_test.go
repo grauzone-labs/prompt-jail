@@ -1,0 +1,327 @@
+package credentialbroker_test
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/grauzone-labs/prompt-jail/internal/gateway"
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/credentialbroker"
+)
+
+func TestGitUsesTheCurrentTokenForEachConnectedProvider(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal("git is required to exercise clone, fetch and push")
+	}
+	cases := []struct {
+		provider credentialbroker.Provider
+		repo     string
+	}{
+		{credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}, "/team/project.git"},
+		{credentialbroker.Provider{ID: "enterprise", Kind: "github-enterprise", Host: "git.example"}, "/team/project.git"},
+		{credentialbroker.Provider{ID: "azure", Kind: "azure-devops", Host: "dev.azure.com", Organisation: "team"}, "/TEAM/Project%20Name/_git/Repo%20Name"},
+		{credentialbroker.Provider{ID: "azure-legacy", Kind: "azure-devops", Host: "team.visualstudio.com", Organisation: "team"}, "/_git/Repo%20Name"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.provider.ID, func(t *testing.T) {
+			dir := t.TempDir()
+			cgiRoot := filepath.Join(dir, "server")
+			bare := filepath.Join(cgiRoot, "project.git")
+			gitRun(t, git, dir, "init", "--bare", bare)
+			gitRun(t, git, bare, "config", "http.receivepack", "true")
+			backend := &cgi.Handler{
+				Path: git, Args: []string{"http-backend"}, Dir: cgiRoot,
+				Env: []string{"GIT_PROJECT_ROOT=" + cgiRoot, "GIT_HTTP_EXPORT_ALL=1"},
+			}
+			var wantToken atomic.Value
+			first, rotated := fakePAT(), fakePAT()
+			wantToken.Store(first)
+			var authenticated atomic.Int32
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				user, token, ok := r.BasicAuth()
+				if !ok || user == "" || token != wantToken.Load().(string) {
+					http.Error(w, "missing or incorrect broker authorization", http.StatusUnauthorized)
+					return
+				}
+				if r.Host != tc.provider.Host || !strings.HasPrefix(r.URL.EscapedPath(), tc.repo+"/") {
+					http.Error(w, "unexpected repository", http.StatusNotFound)
+					return
+				}
+				if r.Header.Get("Cookie") != "" || r.Header.Get("X-Forwarded-Host") != "" {
+					http.Error(w, "unexpected headers", http.StatusBadRequest)
+					return
+				}
+				authenticated.Add(1)
+				r.URL.Path = "/project.git/" + strings.TrimPrefix(r.URL.EscapedPath(), tc.repo+"/")
+				r.URL.RawPath = ""
+				backend.ServeHTTP(w, r)
+			})
+			b := startBroker(t, tc.provider, tc.provider.Host, upstream, io.Discard)
+			repoURL := b.gitURL + "/git/" + tc.provider.Host + tc.repo
+
+			b.manage(t, http.MethodPut, tc.provider.ID, first)
+			working := filepath.Join(dir, "working")
+			gitRun(t, git, dir, "clone", repoURL, working)
+			gitRun(t, git, working, "checkout", "-b", "broker-test")
+			gitRun(t, git, working, "-c", "user.name=Broker Test", "-c", "user.email=broker@example.test",
+				"commit", "--allow-empty", "-m", "broker test")
+			gitRun(t, git, working, "push", "origin", "broker-test")
+
+			wantToken.Store(rotated)
+			b.manage(t, http.MethodPut, tc.provider.ID, rotated)
+			second := filepath.Join(dir, "second")
+			gitRun(t, git, dir, "clone", "-b", "broker-test", repoURL, second)
+			gitRun(t, git, second, "fetch", "origin", "broker-test")
+			_, got := b.request(t, http.MethodGet, repoURL+"/info/refs?service=git-upload-pack", nil)
+			if got != http.StatusOK {
+				t.Errorf("after rotation got %d, want 200", got)
+			}
+			beforeWithdrawal := authenticated.Load()
+			b.manage(t, http.MethodDelete, tc.provider.ID, "")
+			body, got := b.request(t, http.MethodGet, repoURL+"/info/refs?service=git-upload-pack", nil)
+			if got != http.StatusServiceUnavailable || !strings.Contains(body, "holds no token") ||
+				authenticated.Load() != beforeWithdrawal {
+				t.Errorf("withdrawal reached the upstream or failed to report the missing token (status %d)", got)
+			}
+		})
+	}
+}
+
+func TestBrokerDoesNotForwardProviderRedirectsOrErrorDetails(t *testing.T) {
+	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
+	token := fakePAT()
+	var calls atomic.Int32
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Location", "https://redirect.example/"+token)
+		w.Header().Set("Set-Cookie", "provider="+token)
+		http.Error(w, token, http.StatusTemporaryRedirect)
+	})
+	audit, err := os.CreateTemp(t.TempDir(), "audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { audit.Close() })
+	b := startBroker(t, provider, provider.Host, upstream, audit)
+	b.manage(t, http.MethodPut, provider.ID, token)
+	path := "/git/github.com/team/project.git/info/refs?service=git-upload-pack"
+	body, got := b.request(t, http.MethodGet, b.gitURL+path, nil)
+	if got != http.StatusBadGateway || strings.Contains(body, token) || calls.Load() != 1 {
+		t.Fatalf("provider redirect went outside the broker's Git response (status %d)", got)
+	}
+	events, err := os.ReadFile(audit.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(events), token) || !strings.Contains(string(events), `"event":"git-credential-use"`) {
+		t.Fatal("credential use audit is missing or contains the token")
+	}
+}
+
+func TestBrokerChecksProviderTLSIdentity(t *testing.T) {
+	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
+	var calls atomic.Int32
+	b := startBroker(t, provider, "another.example", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		calls.Add(1)
+	}), io.Discard)
+	b.manage(t, http.MethodPut, provider.ID, fakePAT())
+	path := "/git/github.com/team/project.git/info/refs?service=git-upload-pack"
+	_, got := b.request(t, http.MethodGet, b.gitURL+path, nil)
+	if got != http.StatusBadGateway || calls.Load() != 0 {
+		t.Fatalf("credential reached a server with the wrong TLS name (status %d)", got)
+	}
+}
+
+func TestBrokerRefusesToUseATokenWithoutAnAuditEvent(t *testing.T) {
+	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
+	var calls atomic.Int32
+	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		calls.Add(1)
+	}), failingAudit{})
+	b.manage(t, http.MethodPut, provider.ID, fakePAT())
+	path := "/git/github.com/team/project.git/info/refs?service=git-upload-pack"
+	_, got := b.request(t, http.MethodGet, b.gitURL+path, nil)
+	if got != http.StatusServiceUnavailable || calls.Load() != 0 {
+		t.Fatalf("credential use without audit returned %d and reached provider %d times", got, calls.Load())
+	}
+}
+
+type failingAudit struct{}
+
+func (failingAudit) Write([]byte) (int, error) { return 0, io.ErrShortWrite }
+
+type brokerFixture struct {
+	gitURL string
+	client *http.Client
+	socket *http.Client
+}
+
+func startBroker(t *testing.T, provider credentialbroker.Provider, certificateHost string, upstream http.Handler, audit io.Writer) brokerFixture {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("the gateway container uses Unix sockets on Linux")
+	}
+	dir, err := os.MkdirTemp("", "pj-broker-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	providers, err := credentialbroker.NewProviders([]credentialbroker.Provider{provider})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cert, roots := testCertificate(t, certificateHost)
+	server := httptest.NewUnstartedServer(upstream)
+	server.Config.ErrorLog = nil
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	loopback := []netip.Addr{netip.MustParseAddr("127.0.0.1")}
+	const outside = "192.0.2.17"
+	var dialer net.Dialer
+	g, err := gateway.Start(gateway.Config{
+		Addresses: loopback, GitHosts: providers.Hosts(),
+		Resolve: func(_ context.Context, name string) ([]netip.Addr, error) {
+			if name != provider.Host+"." {
+				return nil, fmt.Errorf("unexpected provider name")
+			}
+			return []netip.Addr{netip.MustParseAddr(outside)}, nil
+		},
+		Connect: func(ctx context.Context, address netip.AddrPort) (net.Conn, error) {
+			if address.String() != outside+":443" {
+				return nil, fmt.Errorf("unexpected upstream address")
+			}
+			return dialer.DialContext(ctx, "tcp", server.Listener.Addr().String())
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.Close)
+
+	socketPath := filepath.Join(dir, "management.sock")
+	b, err := credentialbroker.Start(credentialbroker.Config{
+		Addresses: loopback, Providers: providers, Socket: socketPath,
+		Audit: audit, Reach: g.ReachGitHost, RootCAs: roots,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(b.Close)
+
+	management := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", socketPath)
+		},
+		DisableKeepAlives: true,
+	}
+	return brokerFixture{
+		gitURL: "http://" + b.Endpoints()[0].String(),
+		client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
+		socket: &http.Client{Timeout: 5 * time.Second, Transport: management},
+	}
+}
+
+func (b brokerFixture) manage(t *testing.T, method, id, input string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, "http://gateway/providers/"+id, strings.NewReader(input))
+	if err != nil {
+		t.Fatal("could not create the management request")
+	}
+	resp, err := b.socket.Do(req)
+	if err != nil {
+		t.Fatal("could not reach the management socket")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("management returned HTTP %d for %s", resp.StatusCode, method)
+	}
+}
+
+func (b brokerFixture) request(t *testing.T, method, target string, input io.Reader) (string, int) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, target, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Header.Get("Location") != "" || resp.Header.Get("Set-Cookie") != "" {
+		t.Fatal("the credential broker forwarded provider response headers outside the Git protocol")
+	}
+	return string(body), resp.StatusCode
+}
+
+func testCertificate(t *testing.T, host string) (tls.Certificate, *x509.CertPool) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), DNSNames: []string{host},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, roots
+}
+
+func fakePAT() string {
+	var secret [24]byte
+	rand.Read(secret[:])
+	return hex.EncodeToString(secret[:])
+}
+
+func gitRun(t *testing.T, git, dir string, args ...string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, git, args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "NO_PROXY=*")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+}

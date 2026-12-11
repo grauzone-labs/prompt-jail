@@ -23,6 +23,7 @@ import (
 
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
 	"github.com/grauzone-labs/prompt-jail/internal/gateway"
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/credentialbroker"
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 	"github.com/grauzone-labs/prompt-jail/internal/version"
 )
@@ -50,8 +51,8 @@ What the gateway does:
     that the connection names when it begins, and a plain HTTP connection to
     port 80 of the host in its Host header, if the allow-list holds that
     host. It refuses every other connection.
-  - It never decrypts TLS: it has no key and no certificate, and passes the
-    encrypted bytes on unchanged.
+  - It passes TLS through unchanged. The optional credential broker accepts
+    Git requests on its own endpoint and opens HTTPS to the connected provider.
 
 The allow-list is a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:
@@ -60,9 +61,10 @@ difference. Empty lines and lines that start with # are skipped. The gateway
 reads the file once, when it starts.
 
 When it starts, the gateway prints how many host names it allows and where
-it listens. After startup it prints no messages about traffic. It runs until
-it is stopped with Ctrl+C or receives SIGTERM, the signal used to stop a
-container.
+it listens. After startup it prints no messages about traffic. The optional
+credential broker records Git events in its audit file. The gateway runs
+until it is stopped with Ctrl+C or receives SIGTERM, the signal used to stop
+a container.
 
 Exit codes:
   0  the gateway was stopped
@@ -96,6 +98,11 @@ for allowed names.
 
 The standard ports are 53 for DNS, 443 for TLS and 80 for plain HTTP. With a
 port of 0 the system chooses a free one, for each address.
+
+To enable the credential broker, supply --broker-providers, --broker-socket,
+and --broker-audit together. See docs/credential-broker.md for the provider
+file format and management commands. Run "prompt-jail-gateway broker --help"
+for management usage.
 `
 
 func main() {
@@ -107,11 +114,19 @@ type options struct {
 	listen    addresses
 	allowList string
 	ports     gateway.Ports
+	broker    brokerOptions
 }
 
 // run executes the command line in args, without the program name, and
 // returns the process exit code.
 func run(args []string, stdout, stderr io.Writer) (code int) {
+	return runWithInput(args, os.Stdin, stdout, stderr)
+}
+
+func runWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) (code int) {
+	if len(args) > 0 && args[0] == "broker" {
+		return runBrokerCommand(args[1:], stdin, stdout, stderr)
+	}
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "prompt-jail-gateway: %s\n", fmt.Sprintf(format, a...))
 		return commandline.ExitFailure
@@ -146,6 +161,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
 	flags.Var((*port)(&o.ports.TLS), "tls-port", "Accept TLS connections on `port`")
 	flags.Var((*port)(&o.ports.HTTP), "http-port", "Accept plain HTTP connections on `port`")
+	o.broker.flags(flags)
 	showVersion := flags.Bool("version", false, "Show the version of prompt-jail-gateway")
 	showHelp := flags.BoolP("help", "h", false, "Show this help")
 
@@ -176,6 +192,9 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	if first, second, shared := samePort(o.ports); shared != 0 {
 		return usage("options %s and %s name the same port %d: each service needs a port of its own", first, second, shared)
 	}
+	if err := o.broker.validate(flags, o.ports); err != nil {
+		return usage("%v", err)
+	}
 
 	allowList, err := readAllowList(o.allowList)
 	if err != nil {
@@ -185,13 +204,40 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(stop)
-	g, err := gateway.Start(gateway.Config{AllowList: allowList, Addresses: o.listen, Ports: o.ports})
+	cfg := gateway.Config{AllowList: allowList, Addresses: o.listen, Ports: o.ports}
+	var providers *credentialbroker.Providers
+	if o.broker.configured() {
+		providers, err = readProviders(o.broker.providers)
+		if err != nil {
+			return fail("%v", err)
+		}
+		cfg.GitHosts = providers.Hosts()
+	}
+	g, err := gateway.Start(cfg)
 	if err != nil {
 		return fail("%s", startProblem(err))
 	}
 	defer g.Close()
 	panicStatus = stoppedMessage
 
+	var broker *credentialbroker.Broker
+	var brokerFailed <-chan struct{}
+	if providers != nil {
+		audit, err := openBrokerAudit(o.broker.audit)
+		if err != nil {
+			return fail("%v", err)
+		}
+		defer audit.Close()
+		broker, err = credentialbroker.Start(credentialbroker.Config{
+			Providers: providers, Addresses: o.listen, Port: o.broker.port,
+			Socket: o.broker.socket, Audit: audit, Reach: g.ReachGitHost,
+		})
+		if err != nil {
+			return fail("%v", err)
+		}
+		defer broker.Close()
+		brokerFailed = broker.Failed()
+	}
 	if err := writeOutput("Allowing %s.\n", count(allowList.Len())); err != nil {
 		return fail("%v", err)
 	}
@@ -200,11 +246,20 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			return fail("%v", err)
 		}
 	}
+	if broker != nil {
+		for _, address := range broker.Endpoints() {
+			if err := writeOutput("Listening for Git on %v\n", address); err != nil {
+				return fail("%v", err)
+			}
+		}
+	}
 	select {
 	case <-stop:
 		return commandline.ExitOK
 	case <-g.Failed():
 		return internalError(stderr, g.Err().Error())
+	case <-brokerFailed:
+		return internalError(stderr, broker.Err().Error())
 	}
 }
 
