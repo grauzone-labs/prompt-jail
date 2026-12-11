@@ -2,7 +2,6 @@ package credentialbroker
 
 import (
 	"errors"
-	"io"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -10,7 +9,7 @@ import (
 
 // OpenAudit opens one gateway's private audit file for append. The writer
 // refuses events that would exceed AuditFileLimit without discarding history.
-func OpenAudit(path string) (io.WriteCloser, error) {
+func OpenAudit(path string) (*AuditLog, error) {
 	flags := unix.O_WRONLY | unix.O_APPEND | unix.O_CREAT | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK
 	fd, err := unix.Open(path, flags, 0o600)
 	if err != nil {
@@ -26,5 +25,5 @@ func OpenAudit(path string) (io.WriteCloser, error) {
 		file.Close()
 		return nil, errors.New("cannot lock the credential broker audit file")
 	}
-	return &auditFile{file: file}, nil
+	return &AuditLog{file: file}, nil
 }

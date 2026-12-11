@@ -6,10 +6,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -82,7 +80,7 @@ type Config struct {
 	Addresses []netip.Addr
 	Port      uint16
 	Socket    string
-	Audit     io.Writer
+	Audit     *AuditLog
 	Reach     func(context.Context, string) (net.Conn, error)
 	// RootCAs verifies provider certificates. Nil uses the system trust store.
 	RootCAs *x509.CertPool
@@ -108,8 +106,7 @@ type Broker struct {
 	mu     sync.RWMutex
 	tokens map[string]string
 
-	auditMu sync.Mutex
-	audit   *json.Encoder
+	audit *AuditLog
 }
 
 type brokerListener struct {
@@ -126,7 +123,7 @@ func Start(cfg Config) (*Broker, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &Broker{
 		providers: cfg.Providers, tokens: make(map[string]string),
-		audit: json.NewEncoder(cfg.Audit), failed: make(chan struct{}), cancel: cancel,
+		audit: cfg.Audit, failed: make(chan struct{}), cancel: cancel,
 		transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 				host, port, err := net.SplitHostPort(address)
@@ -195,6 +192,7 @@ func brokerServer(ctx context.Context, handler http.HandlerFunc, timeout time.Du
 	}
 }
 
+// Endpoints returns the addresses on which the broker serves Git requests.
 func (b *Broker) Endpoints() []netip.AddrPort { return slices.Clone(b.endpoints) }
 
 // Failed closes if a broker listener stops unexpectedly. Err gives the reason.

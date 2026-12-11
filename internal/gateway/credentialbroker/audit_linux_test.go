@@ -1,11 +1,9 @@
-package credentialbroker_test
+package credentialbroker
 
 import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/grauzone-labs/prompt-jail/internal/gateway/credentialbroker"
 )
 
 func TestAuditFilePreservesRecordsAtItsLimit(t *testing.T) {
@@ -14,7 +12,7 @@ func TestAuditFilePreservesRecordsAtItsLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := file.Truncate(credentialbroker.AuditFileLimit - 1); err != nil {
+	if err := file.Truncate(AuditFileLimit - 1); err != nil {
 		file.Close()
 		t.Fatal(err)
 	}
@@ -23,37 +21,41 @@ func TestAuditFilePreservesRecordsAtItsLimit(t *testing.T) {
 	}
 
 	for _, wantWrite := range []bool{true, false} {
-		audit, err := credentialbroker.OpenAudit(path)
+		audit, err := OpenAudit(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		n, writeErr := audit.Write([]byte("\n"))
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeErr := audit.appendLine([]byte("\n"), info.Size())
 		if err := audit.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if wantWrite && (n != 1 || writeErr != nil) || !wantWrite && (n != 0 || writeErr == nil) {
-			t.Errorf("write with space available %v returned (%d, %v)", wantWrite, n, writeErr)
+		if (writeErr == nil) != wantWrite {
+			t.Errorf("write with space available %v returned %v", wantWrite, writeErr)
 		}
 	}
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Size() != credentialbroker.AuditFileLimit {
-		t.Errorf("final file size = %d, want %d", info.Size(), credentialbroker.AuditFileLimit)
+	if info.Size() != AuditFileLimit {
+		t.Errorf("final file size = %d, want %d", info.Size(), AuditFileLimit)
 	}
 }
 
 func TestAuditFileRefusesLinksAndConcurrentWriters(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "audit.jsonl")
-	audit, err := credentialbroker.OpenAudit(path)
+	audit, err := OpenAudit(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { audit.Close() })
 
-	if second, err := credentialbroker.OpenAudit(path); err == nil {
+	if second, err := OpenAudit(path); err == nil {
 		second.Close()
 		t.Fatal("opened a concurrent writer")
 	}
@@ -65,7 +67,7 @@ func TestAuditFileRefusesLinksAndConcurrentWriters(t *testing.T) {
 	if err := os.Symlink(path, alias); err != nil {
 		t.Fatal(err)
 	}
-	if second, err := credentialbroker.OpenAudit(alias); err == nil {
+	if second, err := OpenAudit(alias); err == nil {
 		second.Close()
 		t.Fatal("opened a writer through a symbolic link")
 	}

@@ -38,7 +38,7 @@ func brokerOptions(t *testing.T) (options []string, audit, socket string) {
 }
 
 func TestCredentialBrokerRefusesRequestsWhenAuditFileIsFull(t *testing.T) {
-	options, audit, _ := brokerOptions(t)
+	options, audit, socket := brokerOptions(t)
 	file, err := os.OpenFile(audit, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -52,14 +52,25 @@ func TestCredentialBrokerRefusesRequestsWhenAuditFileIsFull(t *testing.T) {
 	}
 
 	g := startGateway(t, nil, options...)
+	var fake [24]byte
+	rand.Read(fake[:])
+	cmd := exec.CommandContext(t.Context(), filepath.Join(releaseBuild, fileName("prompt-jail-gateway")), "broker", "put", socket, "work")
+	cmd.Stdin = strings.NewReader(hex.EncodeToString(fake[:]))
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("put token: %v", err)
+	}
 	client := &http.Client{Timeout: 5 * time.Second}
-	response, err := client.Get("http://" + g.endpoints["Git"] + "/git/github.com/other/project.git/info/refs?service=git-upload-pack")
+	response, err := client.Get("http://" + g.endpoints["Git"] + "/git/github.com/team/project.git/info/refs?service=git-upload-pack")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("Git request with a full audit file returned %d, want 503", response.StatusCode)
+	}
+	body, err := io.ReadAll(response.Body)
+	if err != nil || !strings.Contains(string(body), "could not write") {
+		t.Error("response does not identify the audit failure")
 	}
 	info, err := os.Stat(audit)
 	if err != nil {

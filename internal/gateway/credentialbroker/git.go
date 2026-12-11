@@ -51,7 +51,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	event.Event = "git-credential-use"
+	event.Event = auditCredentialUse
 	if !b.record(w, event) {
 		return
 	}

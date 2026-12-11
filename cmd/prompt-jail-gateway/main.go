@@ -67,12 +67,14 @@ until it is stopped with Ctrl+C or receives SIGTERM, the signal used to stop
 a container.
 
 Exit codes:
-  0  the gateway was stopped
-  1  the gateway could not start, or stopped because of an error
+  0  success
+  1  the gateway or a credential management command failed
   2  the command line was not understood, and nothing ran
 
 Usage:
   prompt-jail-gateway --listen <address> [options]
+  prompt-jail-gateway broker status <socket>
+  prompt-jail-gateway broker <put|delete> <socket> <provider-id>
 
 Examples:
   # Try it on your workstation with host names from bin/allow-list.txt.

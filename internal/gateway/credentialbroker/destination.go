@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/grauzone-labs/prompt-jail/internal/gateway"
 )
@@ -81,7 +82,9 @@ func asciiLetterOrDigit(c rune) bool {
 }
 
 func githubRepositoryName(value string) bool {
-	if value == "" || value == "." || value == ".." {
+	// GitHub allows 100 characters, plus the Git URL's optional .git suffix.
+	name := strings.TrimSuffix(value, ".git")
+	if name == "" || name == "." || name == ".." || len(name) > 100 {
 		return false
 	}
 	for _, c := range value {
@@ -99,9 +102,15 @@ func azureRepositorySegment(value string) bool {
 		strings.HasPrefix(value, ".") || strings.HasPrefix(value, "_") || strings.HasSuffix(value, ".") {
 		return false
 	}
+	units := 0
 	for _, c := range value {
 		if !unicode.IsLetter(c) && !unicode.IsNumber(c) && !unicode.IsMark(c) &&
 			!strings.ContainsRune(" ._-'()&!", c) {
+			return false
+		}
+		// Azure counts a supplementary character as two UTF-16 units.
+		units += utf16.RuneLen(c)
+		if units > 64 {
 			return false
 		}
 	}

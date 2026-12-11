@@ -316,6 +316,8 @@ func TestGatewayProgramShowsHelpWithExamples(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Usage:\n  prompt-jail-gateway --listen <address> [options]\n",
+		"  prompt-jail-gateway broker status <socket>\n",
+		"  prompt-jail-gateway broker <put|delete> <socket> <provider-id>\n",
 		"Examples:\n",
 		"  prompt-jail-gateway --listen 10.89.0.2 --allow-list /etc/allow-list\n",
 		"No command of prompt-jail starts the gateway yet",
@@ -330,6 +332,7 @@ func TestGatewayProgramShowsHelpWithExamples(t *testing.T) {
 		"(default 53)", "(default 443)", "(default 80)",
 		"(default 8081)",
 		"Exit codes:\n",
+		"  1  the gateway or a credential management command failed\n",
 	} {
 		if !strings.Contains(help.stdout, want) {
 			t.Errorf("--help does not contain %q:\n%s", want, help.stdout)

@@ -84,7 +84,7 @@ func TestGitUsesTheCurrentTokenForEachConnectedProvider(t *testing.T) {
 				r.URL.RawPath = ""
 				backend.ServeHTTP(w, r)
 			})
-			b := startBroker(t, tc.provider, tc.provider.Host, upstream, io.Discard)
+			b := startBroker(t, tc.provider, tc.provider.Host, upstream, "")
 			repoURL := b.gitURL + "/git/" + tc.provider.Host + tc.repo
 
 			b.manage(t, http.MethodPut, tc.provider.ID, first)
@@ -127,11 +127,7 @@ func TestBrokerRefusesPushesOutsideAzureScope(t *testing.T) {
 		t.Run(tt.host, func(t *testing.T) {
 			provider := credentialbroker.Provider{ID: "work", Kind: "azure-devops", Host: tt.host, Organisation: "team"}
 			var reached atomic.Bool
-			audit, err := os.CreateTemp(t.TempDir(), "audit")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { audit.Close() })
+			audit := filepath.Join(t.TempDir(), "audit.jsonl")
 			b := startBroker(t, provider, tt.host, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				reached.Store(true)
 			}), audit)
@@ -150,7 +146,7 @@ func TestBrokerRefusesPushesOutsideAzureScope(t *testing.T) {
 			if res.StatusCode != http.StatusForbidden || reached.Load() {
 				t.Errorf("push outside scope returned %d and reached provider %v", res.StatusCode, reached.Load())
 			}
-			events, err := os.ReadFile(audit.Name())
+			events, err := os.ReadFile(audit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,11 +168,7 @@ func TestBrokerDoesNotForwardProviderRedirectsOrErrorDetails(t *testing.T) {
 		w.Header().Set("Set-Cookie", "provider="+token)
 		http.Error(w, token, http.StatusTemporaryRedirect)
 	})
-	audit, err := os.CreateTemp(t.TempDir(), "audit")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { audit.Close() })
+	audit := filepath.Join(t.TempDir(), "audit.jsonl")
 	b := startBroker(t, provider, provider.Host, upstream, audit)
 	b.manage(t, http.MethodPut, provider.ID, token)
 	path := "/git/github.com/team/project.git/info/refs?service=git-upload-pack"
@@ -184,7 +176,7 @@ func TestBrokerDoesNotForwardProviderRedirectsOrErrorDetails(t *testing.T) {
 	if got != http.StatusBadGateway || strings.Contains(body, token) || calls.Load() != 1 {
 		t.Fatalf("provider redirect went outside the broker's Git response (status %d)", got)
 	}
-	events, err := os.ReadFile(audit.Name())
+	events, err := os.ReadFile(audit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +190,7 @@ func TestBrokerChecksProviderTLSIdentity(t *testing.T) {
 	var calls atomic.Int32
 	b := startBroker(t, provider, "another.example", http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		calls.Add(1)
-	}), io.Discard)
+	}), "")
 	b.manage(t, http.MethodPut, provider.ID, fakePAT())
 	path := "/git/github.com/team/project.git/info/refs?service=git-upload-pack"
 	_, got := b.request(t, http.MethodGet, b.gitURL+path, nil)
@@ -212,7 +204,7 @@ func TestBrokerRefusesToUseATokenWithoutAnAuditEvent(t *testing.T) {
 	var calls atomic.Int32
 	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		calls.Add(1)
-	}), failingAudit{})
+	}), auditSizedTo(t, credentialbroker.AuditFileLimit))
 	b.manage(t, http.MethodPut, provider.ID, fakePAT())
 	path := "/git/github.com/team/project.git/info/refs?service=git-upload-pack"
 	_, got := b.request(t, http.MethodGet, b.gitURL+path, nil)
@@ -221,12 +213,66 @@ func TestBrokerRefusesToUseATokenWithoutAnAuditEvent(t *testing.T) {
 	}
 }
 
+func TestBrokerReservesAuditSpaceForCredentialUse(t *testing.T) {
+	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
+	const startSize = credentialbroker.AuditRefusalLimit - 128
+	audit := auditSizedTo(t, startSize)
+	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+	}), audit)
+	b.manage(t, http.MethodPut, provider.ID, fakePAT())
+
+	const gitRefs = "/project.git/info/refs?service=git-upload-pack"
+	for _, owner := range []string{"other", "different"} {
+		_, status := b.request(t, http.MethodGet, b.gitURL+"/git/github.com/"+owner+gitRefs, nil)
+		if status != http.StatusForbidden {
+			t.Errorf("refusal returned %d, want 403", status)
+		}
+	}
+	_, status := b.request(t, http.MethodGet, b.gitURL+"/git/github.com/team"+gitRefs, nil)
+	if status != http.StatusOK {
+		t.Errorf("brokered Git returned %d after the refusal ceiling, want 200", status)
+	}
+	events, err := os.ReadFile(audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	added := string(events[min(len(events), startSize):])
+	if strings.Count(added, `"event":"git-refusals-suppressed"`) != 1 ||
+		strings.Contains(added, `"event":"git-refused-destination"`) ||
+		!strings.Contains(added, `"event":"git-credential-use"`) {
+		t.Errorf("unexpected audit events after the refusal ceiling: %q", added)
+	}
+}
+
+func TestBrokerAuditsOversizeAzureNamesWithoutThePath(t *testing.T) {
+	provider := credentialbroker.Provider{ID: "azure", Kind: "azure-devops", Host: "dev.azure.com", Organisation: "team"}
+	audit := filepath.Join(t.TempDir(), "audit.jsonl")
+	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("oversize repository reached the provider")
+	}), audit)
+	path := "/git/dev.azure.com/team/Project/_git/" + strings.Repeat("a", 65) + "/info/refs?service=git-upload-pack"
+	_, status := b.request(t, http.MethodGet, b.gitURL+path, nil)
+	if status != http.StatusBadRequest {
+		t.Errorf("oversize repository returned %d, want 400", status)
+	}
+	events, err := os.ReadFile(audit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(events), `"event":"git-refused-invalid"`) ||
+		!strings.Contains(string(events), `"host":"dev.azure.com"`) ||
+		strings.Contains(string(events), `"destination"`) {
+		t.Error("oversize repository audit should report only the validated host")
+	}
+}
+
 func TestBrokerRefusesOversizeProviderHeaders(t *testing.T) {
 	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
 	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
 		w.Header().Set("X-Example", strings.Repeat("a", 70<<10))
-	}), io.Discard)
+	}), "")
 	b.manage(t, http.MethodPut, provider.ID, fakePAT())
 	_, status := b.request(t, http.MethodGet, b.gitURL+"/git/github.com/team/project.git/info/refs?service=git-upload-pack", nil)
 	if status != http.StatusBadGateway {
@@ -238,7 +284,7 @@ func TestBrokerRejectsOversizeManagementToken(t *testing.T) {
 	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
 	b := startBroker(t, provider, provider.Host, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("request reached provider after rejected handover")
-	}), io.Discard)
+	}), "")
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, "http://gateway/providers/cloud", strings.NewReader(strings.Repeat("a", 4097)))
 	if err != nil {
 		t.Fatal(err)
@@ -269,17 +315,25 @@ func TestEveryProviderNeedsAnOrganisation(t *testing.T) {
 	}
 }
 
-type failingAudit struct{}
-
-func (failingAudit) Write([]byte) (int, error) { return 0, io.ErrShortWrite }
-
 type brokerFixture struct {
 	gitURL string
 	client *http.Client
 	socket *http.Client
 }
 
-func startBroker(t *testing.T, provider credentialbroker.Provider, certificateHost string, upstream http.Handler, audit io.Writer) brokerFixture {
+func auditSizedTo(t *testing.T, size int64) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, size); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func startBroker(t *testing.T, provider credentialbroker.Provider, certificateHost string, upstream http.Handler, auditPath string) brokerFixture {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the gateway container uses Unix sockets on Linux")
@@ -323,6 +377,15 @@ func startBroker(t *testing.T, provider credentialbroker.Provider, certificateHo
 		t.Fatal(err)
 	}
 	t.Cleanup(g.Close)
+
+	if auditPath == "" {
+		auditPath = filepath.Join(dir, "audit.jsonl")
+	}
+	audit, err := credentialbroker.OpenAudit(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { audit.Close() })
 
 	socketPath := filepath.Join(dir, "management.sock")
 	b, err := credentialbroker.Start(credentialbroker.Config{

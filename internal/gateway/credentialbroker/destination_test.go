@@ -7,6 +7,32 @@ import (
 	"testing"
 )
 
+func TestGitRepositoryURLNameLimits(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		ok   bool
+	}{
+		{"GitHub maximum with suffix", "github.com/team/" + strings.Repeat("a", 100) + ".git", true},
+		{"GitHub over maximum", "github.com/team/" + strings.Repeat("a", 101) + ".git", false},
+		{"GitHub suffix without a name", "github.com/team/.git", false},
+		{"Azure maximum with supplementary letters", "dev.azure.com/team/Project/_git/" + strings.Repeat("𐐀", 32), true},
+		{"Azure over maximum with supplementary letters", "dev.azure.com/team/Project/_git/" + strings.Repeat("𐐀", 33), false},
+		{"Azure project over maximum", "dev.azure.com/team/" + strings.Repeat("a", 65) + "/_git/Repo", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			request, err := http.NewRequest(http.MethodGet, "/git/"+tt.path+"/info/refs?service=git-upload-pack", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, valid := parseDestination(request); valid != tt.ok {
+				t.Errorf("destination accepted = %v, want %v", valid, tt.ok)
+			}
+		})
+	}
+}
+
 func FuzzGitRequestDestination(f *testing.F) {
 	f.Add("/git/github.com/team/project.git/info/refs?service=git-upload-pack", false)
 	f.Add("/git/dev.azure.com/team/Project%20Name/_git/Repo/info/refs?service=git-receive-pack", false)

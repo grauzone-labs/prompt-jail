@@ -26,8 +26,10 @@ The `id` identifies the provider in management commands. Use 1 to 63 lower-case 
 | Kind | Host |
 | --- | --- |
 | `github` | `github.com` |
-| `github-enterprise` | Your GitHub Enterprise Server host. GitHub.com and its subdomains, and Azure DevOps hosts, are reserved for the other kinds. |
+| `github-enterprise` | Your GitHub Enterprise Server host. Subdomains of `github.com` are refused. |
 | `azure-devops` | `dev.azure.com` or the legacy `<organisation>.visualstudio.com` host for the configured organisation |
+
+To enable the broker, supply the provider file, management socket and audit file together. Using any broker option without all three is a usage error (exit code 2).
 
 ```sh
 prompt-jail-gateway --listen 10.89.0.2 \
@@ -46,7 +48,11 @@ http://10.89.0.2:8081/git/example-team.visualstudio.com/Project%20Name/_git/Repo
 http://10.89.0.2:8081/git/example-team.visualstudio.com/DefaultCollection/Project%20Name/_git/Repo
 ```
 
-The endpoint serves Git smart HTTP clone, fetch and push. Each request can run for up to 30 minutes, and the provider has one minute to start replying after the gateway sends the request. Use the repository's current clone URL because the gateway refuses provider redirects. To enable the broker, supply the provider file, management socket and audit file together. Using any broker option without all three is a usage error (exit code 2). Set the remote URL explicitly when using the gateway binary. Workstation Git commands and sandbox creation from a repository are tracked in [issue #28](https://github.com/grauzone-labs/prompt-jail/issues/28).
+The endpoint serves Git smart HTTP clone, fetch and push. Each request can run for up to 30 minutes. The provider has one minute to start replying after the gateway sends the request.
+
+The broker accepts GitHub repository names up to 100 ASCII characters, with an optional `.git` URL suffix. Azure DevOps project and repository names can use up to 64 UTF-16 code units each. [GitHub repository names](https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-new-repository) · [Azure DevOps naming restrictions](https://learn.microsoft.com/en-us/azure/devops/organizations/settings/naming-restrictions)
+
+Use the repository's current clone URL because the gateway refuses provider redirects. Set the remote URL explicitly when using the gateway binary. Workstation Git commands and sandbox creation from a repository are tracked in [issue #28](https://github.com/grauzone-labs/prompt-jail/issues/28).
 
 ## Manage tokens in a running gateway
 
@@ -72,11 +78,11 @@ The first `put` hands the token over. A subsequent `put` replaces it, and `delet
 [{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}]
 ```
 
-Git receives 400 for an unsupported request, 403 for a host or organisation outside the configured scope, and 503 when the gateway holds no token. A 404 means the provider could not find the repository. A 502 means the provider could not be reached or failed to return a Git response.
+Git receives 400 for an unsupported request, 403 for a host or organisation outside the configured scope, and 503 when the gateway holds no token. A 404 means the provider could not find the repository. A 502 means the provider refused the request, could not be reached, or did not return a Git response. An expired token or insufficient repository permissions can cause a provider refusal. `broker status` reports token presence only. Use `broker put` with a replacement token if the provider rejects the current one.
 
 ## Audit log
 
-The gateway appends one JSON line per request. Each event has a UTC timestamp (`at`) and an `event` name. The validated repository URL is `destination`, and `operation` is `info/refs`, `git-upload-pack` or `git-receive-pack`.
+The gateway appends Git events as JSON lines. Each event has a UTC timestamp (`at`) and an `event` name. The validated repository URL is `destination`, and `operation` is `info/refs`, `git-upload-pack` or `git-receive-pack`.
 
 | Event | When it is written | Additional fields |
 | --- | --- | --- |
@@ -84,5 +90,8 @@ The gateway appends one JSON line per request. Each event has a UTC timestamp (`
 | `git-refused-destination` | Host or organisation is outside the configured scope | `destination`, `operation` |
 | `git-refused-missing-token` | Connected provider has no token | `provider`, `destination`, `operation` |
 | `git-refused-invalid` | Request does not match the Git endpoint | `host`, if the host name could be validated |
+| `git-refusals-suppressed` | The gateway reached the refusal logging ceiling | None |
 
-The audit file contains no authorization headers or request bodies. Each file holds up to 16 MiB. The broker preserves existing events and returns 503 when an event would exceed that limit or cannot be written. It never contacts the provider in that case. To resume, stop the gateway, archive the audit file and start the gateway again with an empty file. The management channel must hand over tokens again after restart.
+The audit file contains no authorization headers or request bodies. Refusals can use the first 4 MiB of each file, including space for a suppression marker. At that ceiling, the gateway writes the marker if space remains and continues refusing requests without individual audit entries. The space above 4 MiB is reserved for credential use.
+
+Each file holds up to 16 MiB. If the gateway cannot record credential use, it returns 503 before contacting the provider. To resume, stop the gateway and move the audit file aside. When the gateway restarts it creates a new file at the configured path with mode `0600`. The management channel must hand over tokens again after restart.
