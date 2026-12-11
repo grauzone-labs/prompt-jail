@@ -181,7 +181,7 @@ The gateway reads the allow-list once, when it starts. If a line holds no host n
 
 ### Inbound access
 
-Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces. The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. The backend must keep the access listener unreachable from the agent container and publish it on the workstation's loopback address. The gateway also rejects connections directly from the configured agent container IP.
+Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces. The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. The backend must keep the access listener unreachable from the agent container and publish it on the workstation's loopback address (`127.0.0.1` or `::1`). The gateway also rejects connections directly from the configured agent container IP.
 
 ```json
 {
@@ -205,7 +205,7 @@ Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web inte
 
 Each complete access configuration requires `listen`, `agent_container` and `token`. The access listener and agent container use different IP addresses, and neither can use an egress address given to `--listen`.
 
-Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes its `Authorization` header before forwarding and replaces the tool's cache policy with `Cache-Control: no-store`. It issues the Basic challenge itself and suppresses authentication challenges from the tool. A tool can use its own session cookies for authentication.
+Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes `Authorization` and `Proxy-Authorization` before forwarding and replaces the tool's cache policy with `Cache-Control: no-store`. It issues the Basic challenge itself and suppresses authentication challenges from the tool. A tool can use its own session cookies for authentication.
 
 Route names must end in `.localhost`. They match exactly, ignoring case and a trailing dot. A request to an unknown host gets 404 after authentication. Each tool's service must listen on the agent container's internal address. Use a distinct host name for each sandbox, such as `editor.<sandbox-name>.localhost`. Browsers can share cookies across ports that use the same host name.
 
@@ -227,27 +227,26 @@ demo_access=$(mktemp -d)
   umask 077
   token=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
   cat > "$demo_access/access.json" <<EOF
-{"listen":"127.0.0.2:7000","agent_container":"127.0.0.3",
+{"listen":"127.0.0.1:7000","agent_container":"127.0.0.3",
  "token":"$token","routes":{"editor.sandbox.localhost":8080}}
 EOF
 )
 printf 'Demo access file: %s\n' "$demo_access/access.json"
-bin/prompt-jail-gateway --listen 127.0.0.1 --dns-port 0 --tls-port 0 \
+bin/prompt-jail-gateway --listen 127.0.0.4 --dns-port 0 --tls-port 0 \
   --http-port 0 --access-config "$demo_access/access.json"
 ```
 
 Startup prints `Allowing 0 host names.` and the egress listener addresses with their assigned ports. The access listener is the last line.
 
 ```text
-Listening for access on 127.0.0.2:7000
+Listening for access on 127.0.0.1:7000
 ```
 
-In a third terminal, open the private access configuration at the printed path and read its `token` field. The first request returns 401. Enter the demo token when the second request prompts for a password. It returns `Editor demo`.
+In a third terminal, open the private access configuration at the printed path and read its `token` field. The first request returns 401. Enter the demo token when the second request prompts for a password. It returns `Editor demo`. You can also open `http://editor.sandbox.localhost:7000/` directly in a browser and enter `prompt-jail` and the token at the login prompt.
 
 ```sh
-curl --noproxy '*' --resolve editor.sandbox.localhost:7000:127.0.0.2 -i \
-  http://editor.sandbox.localhost:7000/
-curl --noproxy '*' --resolve editor.sandbox.localhost:7000:127.0.0.2 -i \
+curl --noproxy '*' -i http://editor.sandbox.localhost:7000/
+curl --noproxy '*' -i \
   --user prompt-jail http://editor.sandbox.localhost:7000/
 ```
 
@@ -267,7 +266,9 @@ If the file is absent or invalid when the gateway starts, DNS and egress still s
 
 The access listener uses plain HTTP on the published loopback port. For remote use, carry that port inside an encrypted tunnel and keep the browser URL on `http://`. An HTTPS front end needs its own origin handling. The gateway refuses cross-origin and same-site browser requests identified by `Origin` or `Sec-Fetch-Site`, including requests between two tool host names. It requires `.localhost` route names so browsers that treat them as trustworthy can send fetch metadata over HTTP. Use a browser that sends these headers. [Secure Contexts](https://www.w3.org/TR/secure-contexts/#is-origin-trustworthy) · [Fetch Metadata](https://www.w3.org/TR/fetch-metadata/#sec-fetch-site-header)
 
-Tools serve content from the agent container. The gateway drops Early Hints and sends a Content Security Policy that limits resource loads, WebSockets and form submissions to the tool's origin, with allowances for embedded data, blob URLs for tool resources and inline or dynamically evaluated scripts. Tools that load assets from a CDN need to serve those assets from their own origin. Browser navigation uses the workstation's network. WebRTC and DNS prefetch can also use that network in browsers that ignore the gateway's WebRTC and DNS-prefetch controls. A program on the workstation can temporarily use all 512 inbound connection slots by keeping connections open. [Content Security Policy](https://www.w3.org/TR/CSP3/#directive-webrtc) · [DNS prefetch control](https://secure-headers-project.owasp.org/response-headers/)
+Tools serve content from the agent container. The gateway drops Early Hints and sends a Content Security Policy that limits resource loads, WebSockets and form submissions to the tool's origin, with allowances for embedded data, blob URLs for tool resources and inline or dynamically evaluated scripts. Tools that load assets from a CDN need to serve those assets from their own origin. Browser navigation uses the workstation's network. WebRTC and DNS prefetch can also use that network in browsers that ignore the gateway's WebRTC and DNS-prefetch controls. [Content Security Policy](https://www.w3.org/TR/CSP3/#directive-webrtc) · [DNS prefetch control](https://secure-headers-project.owasp.org/response-headers/)
+
+A local program can temporarily exhaust all 512 inbound connection slots. Unauthenticated connections have a 10-second header deadline, and the gateway closes refused requests without waiting for the rest of their bodies. Repeated connection attempts can still keep the listener busy.
 
 ## Test
 
