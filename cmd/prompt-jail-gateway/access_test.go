@@ -3,10 +3,12 @@ package main
 import (
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAccessConfigurationLimitsAndDiagnostics(t *testing.T) {
@@ -26,6 +28,8 @@ func TestAccessConfigurationLimitsAndDiagnostics(t *testing.T) {
 		{"over size limit", atLimit + " ", 0o600, "larger than 64 KiB"},
 		{"shared file", valid, 0o644, "accessible only to its owner"},
 		{"malformed JSON", `{"token":"private-value", @}`, 0o600, "invalid JSON at byte"},
+		{"listen as a name", strings.Replace(valid, "127.0.0.2:7000", "private-value:7000", 1), 0o600, "listen needs an IP address and port"},
+		{"agent container as a name", strings.Replace(valid, "127.0.0.3", "private-value", 1), 0o600, "agent_container needs an IP address"},
 		{"unknown key", `{"token":"private-value","typo":1}`, 0o600, "unknown field"},
 		{"wrong type", `{"token":{"private-value":1}}`, 0o600, "invalid JSON value at byte"},
 		{"second object", valid + valid, 0o600, "one JSON object"},
@@ -54,5 +58,29 @@ func TestAccessConfigurationLimitsAndDiagnostics(t *testing.T) {
 				t.Error("configuration diagnostic exposed a token")
 			}
 		})
+	}
+}
+
+func TestAccessConfigurationRejectsANamedPipeBeforeOpeningIt(t *testing.T) {
+	mkfifo, err := exec.LookPath("mkfifo")
+	if err != nil {
+		t.Skip("mkfifo is unavailable")
+	}
+	file := filepath.Join(t.TempDir(), "access.json")
+	if output, err := exec.Command(mkfifo, "-m", "600", file).CombinedOutput(); err != nil {
+		t.Fatalf("creating a named pipe: %v: %s", err, output)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := readAccessFile(file, nil)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "must be a regular file") {
+			t.Errorf("named pipe error = %v, want a regular-file diagnostic", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reading access configuration blocked while opening a named pipe")
 	}
 }

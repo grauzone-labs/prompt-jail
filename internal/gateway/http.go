@@ -241,3 +241,15 @@ func writeRequestRefusal(w io.Writer, r refusal, headersOnly bool) (wrote bool) 
 		"\r\n%s", status, length, body)
 	return err == nil
 }
+
+// lowerASCII turns the letters A to Z into lower case and leaves every other
+// byte as it is.
+func lowerASCII(s string) string {
+	lowered := []byte(s)
+	for i, c := range lowered {
+		if 'A' <= c && c <= 'Z' {
+			lowered[i] = c + ('a' - 'A')
+		}
+	}
+	return string(lowered)
+}

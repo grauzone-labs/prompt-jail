@@ -23,7 +23,7 @@ const requestHostName = "editor.sandbox.localhost"
 func testConfig() Config {
 	return Config{
 		Listen:         netip.MustParseAddrPort("127.0.0.2:0"),
-		AgentContainer: netip.MustParseAddr("127.0.0.1"),
+		AgentContainer: netip.MustParseAddr("127.0.0.3"),
 		Token:          testToken,
 	}
 }
@@ -97,7 +97,7 @@ func TestAccessRefusesMalformedRequests(t *testing.T) {
 }
 
 func TestAccessLimitsRequestAndResponseHeaders(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/large-response" {
 			w.Header().Set("X-Rule-Test", strings.Repeat("b", 72<<10))
 		} else {
@@ -105,7 +105,6 @@ func TestAccessLimitsRequestAndResponseHeaders(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	t.Cleanup(upstream.Close)
 	server := proxyAccessTo(t, upstream)
 	for _, tc := range []struct {
 		name, path string
@@ -152,10 +151,9 @@ func TestAccessClosesAnIncompleteRequestHeader(t *testing.T) {
 
 func TestAccessTimesOutBeforeReceivingUpstreamHeaders(t *testing.T) {
 	t.Parallel()
-	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	upstream := serveTestTool(t, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	}))
-	t.Cleanup(upstream.Close)
 	server := proxyAccessTo(t, upstream)
 	client := &http.Client{Timeout: 18 * time.Second}
 	defer client.CloseIdleConnections()
@@ -223,7 +221,7 @@ func TestAccessBoundsDialTime(t *testing.T) {
 		}
 		return observedDial
 	}
-	_, err = server.dialHTTP(t.Context(), "tcp", "127.0.0.1:8080")
+	_, err = server.dialHTTP(t.Context(), "tcp", "127.0.0.3:8080")
 	if !errors.Is(err, observedDial) {
 		t.Fatalf("dial error = %v, want the error from the socket control hook", err)
 	}
@@ -245,16 +243,15 @@ func TestAccessBoundsIdleConnections(t *testing.T) {
 }
 
 func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	t.Cleanup(upstream.Close)
 	server := proxyAccessTo(t, upstream)
 	rejected := testConfig()
 	rejected.Token = "replacement-token-that-would-close-old-access"
-	rejected.Routes = map[string]uint16{"127.0.0.1": 8080}
+	rejected.Routes = map[string]uint16{"localhost.": 8080}
 	if err := server.Update(rejected); err == nil {
-		t.Fatal("gateway accepted an IP address route")
+		t.Fatal("gateway accepted a local single-label route")
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	defer client.CloseIdleConnections()
@@ -265,5 +262,84 @@ func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusNoContent {
 		t.Errorf("last good route returned %d after invalid update, want 204", response.StatusCode)
+	}
+}
+
+func TestAccessUsesTheStandardProxyAuthenticationChallenge(t *testing.T) {
+	server := listenAccess(t, testConfig())
+	conn := accessConn(t, server, 5*time.Second)
+	if _, err := io.WriteString(conn, "CONNECT prompt-jail-ssh:22 HTTP/1.1\r\nHost: prompt-jail-ssh:22\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusProxyAuthRequired || response.Header.Get("Proxy-Authenticate") != `Basic realm="prompt-jail"` {
+		t.Errorf("CONNECT status and challenge = %d, %q, want 407 and the proxy's Basic realm", response.StatusCode, response.Header.Get("Proxy-Authenticate"))
+	}
+}
+
+func TestAccessKeepsBrowserRestrictionsOnToolResponses(t *testing.T) {
+	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Security-Policy", "script-src 'none'")
+		w.Header().Set("WWW-Authenticate", `Basic realm="prompt-jail"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	server := proxyAccessTo(t, upstream)
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	req := newToolRequest(t, server, "/")
+	req.Host = "editor.sandbox.localhost:7000"
+	response, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized || response.Header.Get("WWW-Authenticate") != "" {
+		t.Errorf("tool status and challenge = %d, %q, want 401 with no challenge", response.StatusCode, response.Header.Get("WWW-Authenticate"))
+	}
+	policies := response.Header.Values("Content-Security-Policy")
+	if len(policies) != 2 || policies[0] != "script-src 'none'" ||
+		!strings.Contains(policies[1], "default-src 'self'") ||
+		!strings.Contains(policies[1], "connect-src 'self' ws://editor.sandbox.localhost:7000") ||
+		!strings.Contains(policies[1], "form-action 'self'") ||
+		!strings.Contains(policies[1], "frame-ancestors 'self'") ||
+		!strings.Contains(policies[1], "base-uri 'self'") {
+		t.Errorf("the tool's CSP and the gateway's outbound restrictions did not both survive: %v", policies)
+	}
+}
+
+func serveTestTool(t *testing.T, handler http.Handler) *httptest.Server {
+	t.Helper()
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 3)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &httptest.Server{Listener: listener, Config: &http.Server{Handler: handler}}
+	server.Start()
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestAccessRefusesTheAgentContainerAsAnInboundClient(t *testing.T) {
+	config := testConfig()
+	server := listenAccess(t, config)
+	dialer := net.Dialer{
+		LocalAddr: &net.TCPAddr{IP: net.IP(config.AgentContainer.AsSlice())},
+		Timeout:   5 * time.Second,
+	}
+	conn, err := dialer.DialContext(t.Context(), "tcp", server.Address().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = conn.Read(make([]byte, 1))
+	if err != io.EOF {
+		t.Errorf("agent container connection read = %v, want the gateway to close it before HTTP", err)
 	}
 }

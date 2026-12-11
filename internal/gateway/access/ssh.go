@@ -3,7 +3,6 @@ package access
 import (
 	"bufio"
 	"context"
-	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -57,8 +56,5 @@ type bufferedConn struct {
 func (c bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
 
 func (c bufferedConn) CloseWrite() error {
-	if conn, ok := c.Conn.(relay.HalfCloser); ok {
-		return conn.CloseWrite()
-	}
-	return errors.ErrUnsupported
+	return relay.CloseWrite(c.Conn)
 }

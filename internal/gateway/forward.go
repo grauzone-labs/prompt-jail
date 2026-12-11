@@ -145,8 +145,7 @@ func (g *Gateway) refuse(conn net.Conn, write refusalWriter, r refusal) {
 	// reset it, and the reset can overtake the answer. So say that the
 	// gateway is done sending, and take what the client still sends for a
 	// moment.
-	sending, ok := conn.(relay.HalfCloser)
-	if !ok || sending.CloseWrite() != nil || conn.SetReadDeadline(time.Now().Add(g.limits.farewell)) != nil {
+	if relay.CloseWrite(conn) != nil || conn.SetReadDeadline(time.Now().Add(g.limits.farewell)) != nil {
 		return
 	}
 	_, _ = io.CopyN(io.Discard, conn, maxFarewell)
