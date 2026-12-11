@@ -117,21 +117,22 @@ func TestGatewayCollectsItsInterfaceAddresses(t *testing.T) {
 	if !slices.Contains(own, loopback) {
 		t.Errorf("interface addresses = %v, want to include %v", own, loopback)
 	}
-	interfaces, err := net.InterfaceAddrs()
-	if err != nil {
-		t.Fatal(err)
+}
+
+func TestInterfaceAddressesNormalizeIPNetAndIPAddr(t *testing.T) {
+	interfaces := []net.Addr{
+		&net.IPNet{IP: net.IP{192, 0, 2, 1}, Mask: net.CIDRMask(24, 32)},
+		&net.IPAddr{IP: net.ParseIP("::ffff:192.0.2.2")},
+		&net.IPAddr{IP: net.ParseIP("2001:db8::1")},
+		&net.UnixAddr{Name: "not-an-ip"},
 	}
-	for _, block := range interfaces {
-		if _, ok := block.(*net.IPNet); !ok {
-			continue
-		}
-		prefix, err := netip.ParsePrefix(block.String())
-		if err != nil {
-			t.Fatalf("parse interface address %v: %v", block, err)
-		}
-		if address := prefix.Addr().Unmap(); !slices.Contains(own, address) {
-			t.Errorf("interface address %v missing from %v", address, own)
-		}
+	want := []netip.Addr{
+		netip.MustParseAddr("192.0.2.1"),
+		netip.MustParseAddr("192.0.2.2"),
+		netip.MustParseAddr("2001:db8::1"),
+	}
+	if got := interfaceIPs(interfaces); !slices.Equal(got, want) {
+		t.Errorf("interface addresses = %v, want %v", got, want)
 	}
 }
 
@@ -526,7 +527,7 @@ func TestAllowedHostThatDoesNotAnswerInTimeIsNotWaitedFor(t *testing.T) {
 
 	status, body := request(t, g, "GET / HTTP/1.1\r\nHost: allowed.example\r\n\r\n")
 
-	if want := `prompt-jail: the host "allowed.example" is on the allow-list of this sandbox, but the gateway could not reach it: every connection attempt failed.` + "\n"; status != http.StatusBadGateway || body != want {
+	if want := `prompt-jail: the host "allowed.example" is on the allow-list of this sandbox, but the gateway could not reach it: the time for connecting ran out.` + "\n"; status != http.StatusBadGateway || body != want {
 		t.Errorf("response = %d %q, want 502 %q", status, body, want)
 	}
 	// That an answer came at all shows that the gateway gave up: this host
@@ -534,6 +535,18 @@ func TestAllowedHostThatDoesNotAnswerInTimeIsNotWaitedFor(t *testing.T) {
 	if waited := time.Since(began); waited < impatient.dial {
 		t.Errorf("the gateway answered after %v, want it to give the host %v", waited, impatient.dial)
 	}
+}
+
+func TestPromptConnectionRefusalIsNotATimeout(t *testing.T) {
+	world := &outside{}
+	world.resolvesTo("allowed.example", "203.0.113.8")
+	g := startGateway(t, world, "allowed.example")
+
+	status, body := request(t, g, "GET / HTTP/1.1\r\nHost: allowed.example\r\n\r\n")
+	if status != http.StatusBadGateway || !strings.Contains(body, "every connection attempt failed") {
+		t.Errorf("response = %d %q, want 502 with a connection failure", status, body)
+	}
+	world.expectReached(t, "lookup allowed.example.", "connect 203.0.113.8:80")
 }
 
 func TestGatewayForwardsOnlyToAddressesOutsideTheSandbox(t *testing.T) {

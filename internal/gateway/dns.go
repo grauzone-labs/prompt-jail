@@ -227,11 +227,28 @@ type ednsQuery struct {
 // expects an OPT record in reply, and may retry without EDNS if it gets
 // none. This gateway speaks EDNS(0) and advertises maxQuerySize.
 func readEDNS(parser *dnsmessage.Parser) (ednsQuery, error) {
-	if err := parser.SkipAllAnswers(); err != nil {
-		return ednsQuery{}, err
-	}
-	if err := parser.SkipAllAuthorities(); err != nil {
-		return ednsQuery{}, err
+	for _, section := range []struct {
+		header func() (dnsmessage.ResourceHeader, error)
+		skip   func() error
+	}{
+		{parser.AnswerHeader, parser.SkipAnswer},
+		{parser.AuthorityHeader, parser.SkipAuthority},
+	} {
+		for {
+			header, err := section.header()
+			if err == dnsmessage.ErrSectionDone {
+				break
+			}
+			if err != nil {
+				return ednsQuery{}, err
+			}
+			if header.Type == dnsmessage.TypeOPT {
+				return ednsQuery{present: true}, errors.New("DNS OPT record belongs in the Additional section")
+			}
+			if err := section.skip(); err != nil {
+				return ednsQuery{}, err
+			}
+		}
 	}
 	var edns ednsQuery
 	for {

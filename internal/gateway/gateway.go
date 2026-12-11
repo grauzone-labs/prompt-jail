@@ -183,7 +183,8 @@ type Gateway struct {
 	failed  chan struct{}
 	failure error
 
-	mu sync.Mutex
+	mu       sync.Mutex
+	stopOnce sync.Once
 	// open holds the listeners and every connection, so that stopping ends
 	// them.
 	open    map[*trackedCloser]struct{}
@@ -416,13 +417,14 @@ func (g *Gateway) Err() error {
 // returns nil and closes c when the gateway has stopped already.
 func (g *Gateway) track(c closer) *trackedCloser {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.stopped {
+		g.mu.Unlock()
 		c.Close()
 		return nil
 	}
 	open := &trackedCloser{c}
 	g.open[open] = struct{}{}
+	g.mu.Unlock()
 	return open
 }
 
@@ -441,14 +443,17 @@ func (g *Gateway) Endpoints() []Endpoint {
 
 // stop closes the gateway's ports and every connection. It does not wait.
 func (g *Gateway) stop() {
-	g.cancel()
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.stopped = true
-	for c := range g.open {
-		c.Close()
-	}
-	clear(g.open)
+	g.stopOnce.Do(func() {
+		g.cancel()
+		g.mu.Lock()
+		g.stopped = true
+		open := g.open
+		g.open = nil
+		g.mu.Unlock()
+		for c := range open {
+			c.Close()
+		}
+	})
 }
 
 // Close stops the gateway: it closes its ports and every connection, and

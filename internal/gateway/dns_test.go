@@ -70,7 +70,12 @@ var transports = []string{"udp", "tcp"}
 // returns what comes back, or nil if nothing does within wait.
 func exchange(t *testing.T, g *Gateway, transport string, message []byte, wait time.Duration) []byte {
 	t.Helper()
-	conn, err := net.DialTimeout(transport, endpoint(t, g, ServiceDNS), patience)
+	return exchangeAt(t, endpoint(t, g, ServiceDNS), transport, message, wait)
+}
+
+func exchangeAt(t *testing.T, address, transport string, message []byte, wait time.Duration) []byte {
+	t.Helper()
+	conn, err := net.DialTimeout(transport, address, patience)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +138,12 @@ func TestBoundDNSWaitsForServingToStart(t *testing.T) {
 // ask sends q to the gateway and returns its answer.
 func ask(t *testing.T, g *Gateway, transport string, q query) dnsmessage.Message {
 	t.Helper()
-	packed := exchange(t, g, transport, q.message(t), patience)
+	return askAt(t, endpoint(t, g, ServiceDNS), transport, q)
+}
+
+func askAt(t *testing.T, address, transport string, q query) dnsmessage.Message {
+	t.Helper()
+	packed := exchangeAt(t, address, transport, q.message(t), patience)
 	if packed == nil {
 		t.Fatalf("no answer to %+v over %s", q, transport)
 	}
@@ -303,11 +313,20 @@ func TestGatewayOnAnIPv6AddressAnswersWithIt(t *testing.T) {
 	}
 	defer g.Close()
 
-	for qtype, want := range map[dnsmessage.Type]netip.Addr{dnsmessage.TypeA: loopback, dnsmessage.TypeAAAA: ipv6} {
-		answer := ask(t, g, "udp", query{name: "allowed.example.", qtype: qtype})
+	endpoints := g.Endpoints()
+	index := slices.IndexFunc(endpoints, func(endpoint Endpoint) bool {
+		return endpoint.Service == ServiceDNS && endpoint.Address.Addr() == ipv6
+	})
+	if index == -1 {
+		t.Fatal("the gateway did not announce a DNS endpoint on IPv6")
+	}
+	for _, transport := range transports {
+		for qtype, want := range map[dnsmessage.Type]netip.Addr{dnsmessage.TypeA: loopback, dnsmessage.TypeAAAA: ipv6} {
+			answer := askAt(t, endpoints[index].Address.String(), transport, query{name: "allowed.example.", qtype: qtype})
 
-		if got := addresses(t, answer); !slices.Equal(got, []netip.Addr{want}) {
-			t.Errorf("%v: addresses %v, want %v", qtype, got, want)
+			if got := addresses(t, answer); !slices.Equal(got, []netip.Addr{want}) {
+				t.Errorf("%s %v: addresses %v, want %v", transport, qtype, got, want)
+			}
 		}
 	}
 }
@@ -437,6 +456,46 @@ func TestMalformedOPTGetsFORMERRWithAnOPTReply(t *testing.T) {
 		})
 	}
 	world.expectUntouched(t)
+}
+
+func TestOPTOutsideAdditionalGetsFORMERRWithAnOPTReply(t *testing.T) {
+	g := startGateway(t, &outside{}, "allowed.example")
+	root := dnsmessage.MustNewName(".")
+	opt := dnsmessage.Resource{
+		Header: dnsmessage.ResourceHeader{Name: root, Class: 1232},
+		Body:   &dnsmessage.OPTResource{},
+	}
+	for _, section := range []string{"Answer", "Authority"} {
+		t.Run(section, func(t *testing.T) {
+			message := dnsmessage.Message{
+				Questions: []dnsmessage.Question{{
+					Name: dnsmessage.MustNewName("allowed.example."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET,
+				}},
+				Additionals: []dnsmessage.Resource{opt},
+			}
+			if section == "Answer" {
+				message.Answers = []dnsmessage.Resource{opt}
+			} else {
+				message.Authorities = []dnsmessage.Resource{opt}
+			}
+			packed, err := message.Pack()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, transport := range transports {
+				var reply dnsmessage.Message
+				if err := reply.Unpack(exchange(t, g, transport, packed, patience)); err != nil {
+					t.Fatal(err)
+				}
+				if reply.RCode != dnsmessage.RCodeFormatError || len(reply.Answers) != 0 {
+					t.Errorf("%s reply = %v, want FORMERR without answers", transport, reply)
+				}
+				if len(reply.Additionals) != 1 || reply.Additionals[0].Header.Type != dnsmessage.TypeOPT || reply.Additionals[0].Header.Name != root {
+					t.Errorf("%s additional records = %v, want one root OPT", transport, reply.Additionals)
+				}
+			}
+		})
+	}
 }
 
 // A resolver that announces EDNS(0) gets an answer that does the same, so

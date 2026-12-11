@@ -126,6 +126,9 @@ func (g *Gateway) dialOutside(ctx context.Context, outside []netip.Addr, port ui
 		}
 		conn.Close()
 	}
+	if ctx.Err() != nil || !time.Now().Before(deadline) {
+		return nil, connectionTimeUp
+	}
 	return nil, result
 }
 
@@ -164,11 +167,15 @@ func outsideAddress(to netip.Addr, own []netip.Addr) netip.Addr {
 
 // systemInterfaceAddresses reads the machine's current interface addresses.
 func systemInterfaceAddresses() ([]netip.Addr, error) {
-	var own []netip.Addr
 	interfaces, err := net.InterfaceAddrs()
 	if err != nil {
 		return nil, err
 	}
+	return interfaceIPs(interfaces), nil
+}
+
+func interfaceIPs(interfaces []net.Addr) []netip.Addr {
+	var own []netip.Addr
 	for _, each := range interfaces {
 		var ip net.IP
 		switch each := each.(type) {
@@ -181,5 +188,5 @@ func systemInterfaceAddresses() ([]netip.Addr, error) {
 			own = append(own, address.Unmap())
 		}
 	}
-	return own, nil
+	return own
 }
