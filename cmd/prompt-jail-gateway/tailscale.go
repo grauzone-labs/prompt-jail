@@ -9,11 +9,9 @@ import (
 	"net/netip"
 	"os"
 	"time"
-
-	"github.com/grauzone-labs/prompt-jail/internal/gateway/access"
 )
 
-// Only the embedded library needs the raw enrollment input.
+// Only the embedded library needs the raw Tailscale auth key.
 type tailscaleAuthKey string
 
 func (tailscaleAuthKey) Format(out fmt.State, _ rune) {
@@ -89,8 +87,8 @@ func (a *tailscaleAccess) recovery() string {
 	return " Tailscale access is closed. " + restartTailscale
 }
 
-func (a *tailscaleAccess) start(server *access.Server, stderr io.Writer) <-chan string {
-	if a == nil {
+func (a *tailscaleAccess) start(server accessListener, stderr io.Writer) <-chan string {
+	if a == nil || a.key == "" {
 		return nil
 	}
 	ready := make(chan string)
@@ -123,6 +121,17 @@ func (a *tailscaleAccess) start(server *access.Server, stderr io.Writer) <-chan 
 		}
 	}()
 	return ready
+}
+
+// stop cancels the sole attempt and reports whether cleanup is pending.
+// Remember the attempt for reload diagnostics after the workstation listener stops.
+func (a *tailscaleAccess) stop() bool {
+	if a == nil || a.cancel == nil {
+		return false
+	}
+	a.cancel()
+	a.cancel = nil
+	return true
 }
 
 // Give tsnet its five-second shutdown window plus a margin. An unresponsive

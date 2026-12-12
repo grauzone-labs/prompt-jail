@@ -39,13 +39,13 @@ func TestTailscaleNodeIsPrivateAndEphemeral(t *testing.T) {
 }
 
 type fakeNode struct {
-	fail             bool
-	closed           bool
-	network, address string
+	failUp, failListen bool
+	closed             bool
+	network, address   string
 }
 
 func (n *fakeNode) Up(context.Context) (*ipnstate.Status, error) {
-	if n.fail {
+	if n.failUp {
 		return nil, errors.New("enrollment failed")
 	}
 	return &ipnstate.Status{TailscaleIPs: []netip.Addr{netip.MustParseAddr("fd7a:115c:a1e0::1")}}, nil
@@ -53,6 +53,9 @@ func (n *fakeNode) Up(context.Context) (*ipnstate.Status, error) {
 
 func (n *fakeNode) Listen(network, address string) (net.Listener, error) {
 	n.network, n.address = network, address
+	if n.failListen {
+		return nil, errors.New("private listener failed")
+	}
 	return net.Listen("tcp4", "127.0.0.1:0")
 }
 
@@ -66,8 +69,7 @@ func TestTailnetEnrollmentAndCleanup(t *testing.T) {
 		t.Fatal("expected tmpfs error")
 	}
 	var previous string
-	for _, fail := range []bool{false, true} {
-		node := &fakeNode{fail: fail}
+	for _, node := range []*fakeNode{{}, {failUp: true}, {failListen: true}} {
 		var dir string
 		endpoint, err := enroll(t.Context(), 7000, "/dev/shm", func(path, name string) privateNode {
 			dir = path
@@ -87,8 +89,8 @@ func TestTailnetEnrollmentAndCleanup(t *testing.T) {
 				t.Error("wrong private listener or announcement")
 			}
 		}
-		if fail != (err != nil) {
-			t.Fatalf("enrollment failure=%t, got %v", fail, err)
+		if (node.failUp || node.failListen) != (err != nil) {
+			t.Fatalf("failUp=%t failListen=%t, got %v", node.failUp, node.failListen, err)
 		}
 		if _, err := os.Stat(dir); !os.IsNotExist(err) || !node.closed {
 			t.Error("node or working directory left behind")

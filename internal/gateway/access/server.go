@@ -124,12 +124,12 @@ func Start(config Config, reserved Reservations, history *RouteHistory) (*Server
 	if err != nil {
 		return nil, err
 	}
-	const reservedAddress = " cannot use a gateway egress address or a workstation service address. Choose an address outside those reservations and any enabled tailnet ranges"
+	const reservationMessage = " cannot use a gateway egress address or a workstation service address. Choose an address outside those reservations and any enabled tailnet ranges"
 	if reserved.ReservesAddress(s.endpoints.Listen.Addr()) {
-		return nil, errors.New("listen" + reservedAddress)
+		return nil, errors.New("listen" + reservationMessage)
 	}
 	if reserved.ReservesAddress(s.endpoints.AgentContainer) {
-		return nil, errors.New("agent_container" + reservedAddress)
+		return nil, errors.New("agent_container" + reservationMessage)
 	}
 	listener, err := listenForAccess(s.endpoints.Listen, reserved)
 	if err != nil {

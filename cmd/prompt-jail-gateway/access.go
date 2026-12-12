@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"reflect"
@@ -17,6 +18,7 @@ import (
 )
 
 type accessListener interface {
+	ServePrivateListener(net.Listener)
 	Address() netip.AddrPort
 	Done() <-chan struct{}
 	Err() error
@@ -43,11 +45,9 @@ func (a *inboundAccess) close() {
 	if a.server == nil {
 		return
 	}
-	if node := a.tailnet; node != nil && node.cancel != nil {
-		node.cancel()
-		defer node.waitForCleanup()
+	if a.tailnet.stop() {
+		defer a.tailnet.waitForCleanup()
 	}
-	a.tailnet = nil
 	a.announcement = nil
 	a.server.Close()
 	a.server = nil
@@ -94,11 +94,18 @@ func (a *inboundAccess) load(path string, egress access.Reservations, stdout, st
 		return err
 	}
 	a.server = server
-	if _, err := fmt.Fprintf(stdout, "Listening for access on %v\n", server.Address()); err != nil {
-		fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce inbound access: %s\n", terminal.Line(err.Error()))
-	}
+	announceAccess(stdout, stderr, "inbound access", fmt.Sprintf("Listening for access on %v", server.Address()))
 	a.announcement = a.tailnet.start(server, stderr)
+	if a.tailnet != nil && a.announcement == nil {
+		fmt.Fprintln(stderr, "prompt-jail-gateway: workstation access reopened."+a.tailnet.recovery())
+	}
 	return nil
+}
+
+func announceAccess(stdout, stderr io.Writer, name, line string) {
+	if _, err := fmt.Fprintln(stdout, line); err != nil {
+		fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce %s: %s\n", name, terminal.Line(err.Error()))
+	}
 }
 
 // readAccessFile reads the private JSON file without echoing its values.

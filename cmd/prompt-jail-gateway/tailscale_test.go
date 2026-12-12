@@ -403,3 +403,79 @@ func TestTailscaleShutdownDiscardsPendingAnnouncement(t *testing.T) {
 		t.Error("pending listener was not closed")
 	}
 }
+
+func TestTailscaleAnnouncementReportsBrokenOutput(t *testing.T) {
+	reader, writer := io.Pipe()
+	reader.Close()
+	defer writer.Close()
+	var stderr bytes.Buffer
+	announceAccess(writer, &stderr, "Tailscale access", "Listening for Tailscale access")
+	if !strings.Contains(stderr.String(), "cannot announce Tailscale access") {
+		t.Error("missing diagnostic for failed Tailscale announcement")
+	}
+}
+
+func TestTailscaleRecoveryAfterListenerLoss(t *testing.T) {
+	requireInboundAccess(t)
+	node := &tailscaleAccess{join: unexpectedJoin, key: tailscaleAuthKey(rand.Text())}
+	if !strings.Contains(node.recovery(), "waits for inbound access") {
+		t.Error("expected guidance for delayed enrollment")
+	}
+	node.key = ""
+	_, node.cancel = context.WithCancel(t.Context())
+	node.done = make(chan struct{})
+	close(node.done)
+	inbound := inboundAccess{server: &stoppedListener{}, tailnet: node}
+	inbound.close()
+	if !strings.Contains(inbound.tailnet.recovery(), restartTailscale) {
+		t.Error("missing restart hint on later unsuccessful reload")
+	}
+	if inbound.tailnet.start(&stoppedListener{}, io.Discard) != nil {
+		t.Error("must not retry enrollment after closing Tailscale access")
+	}
+	defer inbound.close()
+	var stderr bytes.Buffer
+	if err := inbound.load(tailscaleAccessFile(t), allowAccess{}, io.Discard, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr.String(), restartTailscale) {
+		t.Error("missing restart hint when only workstation access reopens")
+	}
+}
+
+func TestTailnetAcceptFailureKeepsWorkstationListener(t *testing.T) {
+	requireInboundAccess(t)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A closed listener returns a permanent Accept error on the first call.
+	ln.Close()
+	join := func(context.Context, tailscaleAuthKey, uint16) (tailnetEndpoint, error) {
+		return tailnetEndpoint{listener: ln, node: ln, address: ln.Addr().(*net.TCPAddr).AddrPort()}, nil
+	}
+	inbound := inboundAccess{tailnet: &tailscaleAccess{join: join, key: tailscaleAuthKey(rand.Text())}}
+	defer inbound.close()
+	var stderr bytes.Buffer
+	if err := inbound.load(tailscaleAccessFile(t), allowAccess{}, io.Discard, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-inbound.announcement:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing Tailscale announcement")
+	}
+	select {
+	case <-inbound.tailnet.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("tailnet listener still running after Accept failed")
+	}
+	if !strings.Contains(stderr.String(), restartTailscale) {
+		t.Error("missing restart hint after tailnet listener failure")
+	}
+	conn, err := net.DialTimeout("tcp", inbound.server.Address().String(), time.Second)
+	if err != nil {
+		t.Fatal("tailnet Accept failure halted workstation access")
+	}
+	conn.Close()
+}

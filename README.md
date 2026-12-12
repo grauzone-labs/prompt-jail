@@ -397,7 +397,7 @@ Use the private access file described above. Keep the existing workstation liste
 
 Use a short-lived, single-use Tailscale auth key for a temporary device (select **Ephemeral**). If your tailnet requires device approval, use a pre-approved key where your policy allows it or arrange for approval within one minute. Limit access to the gateway port in your tailnet policy. The Tailscale auth key enrolls the gateway. The embedded library can hold it in memory for the lifetime of the process. The separate access token in the private file signs you in to the gateway.
 
-To try this without containers, follow [Try inbound access directly on Linux](#try-inbound-access-directly-on-linux) through creation of the access file. In the second terminal, replace the gateway startup and `gateway_pid` lines with the command below. Leave the sample service running and skip the route change. This example uses systemd's password prompt to avoid echoing the key. Have the key ready before you start. The 10-second limit starts when the gateway launches and includes the time you spend answering the prompt. Keep the key out of command arguments, environment variables, files and logs.
+To try this without containers, follow [Try inbound access directly on Linux](#try-inbound-access-directly-on-linux) through creation of the access file. In the second terminal, replace the gateway startup and `gateway_pid` lines with the command below. Leave the sample service running and skip the route change. This example uses systemd's password prompt to avoid echoing the key. Have the key ready before you start. The gateway starts its 10-second timer when it reads standard input, after parsing options and the allow-list. Answer the prompt within 10 seconds of starting the command. Keep the key out of command arguments, environment variables, files and logs.
 
 ```sh
 systemd-ask-password 'Tailscale auth key' | bin/prompt-jail-gateway \
@@ -405,7 +405,7 @@ systemd-ask-password 'Tailscale auth key' | bin/prompt-jail-gateway \
   --access-config "$demo_access/access.json" --tailscale
 ```
 
-The gateway reads one key from a pipe on standard input before opening any ports. Close the pipe within 10 seconds. Use printable ASCII without spaces. The 4096-byte limit includes an optional final newline. In network mode `none`, the gateway skips both the key and the access file and never joins.
+The gateway reads one key from a pipe on standard input before opening any ports. Close the pipe within 10 seconds. Use printable ASCII without spaces. The 4096-byte limit includes an optional final newline (LF only). In network mode `none`, the gateway skips both the key and the access file and never joins.
 
 Wait for `Listening for Tailscale access on`. The gateway prints its Tailscale address, port and a fresh device name beginning with `prompt-jail-`. Use the name to find this gateway in the device list. On another device connected to your tailnet, replace `100.80.20.10` below with the printed address. Keep the brackets around an IPv6 address, for example `[fd7a:115c:a1e0::1]`. If you chose a different port, replace all three occurrences of `7000`. The example uses curl to connect to the gateway while preserving the configured tool name in the HTTP request. Enter the sandbox access token at curl's password prompt. The demo returns `Editor demo`.
 
@@ -429,7 +429,7 @@ Enrollment starts once the workstation listener opens and has a one-minute deadl
 
 If enrollment fails, workstation access and egress continue. Check the tmpfs mount, connectivity and device approval. Restart with a fresh Tailscale auth key to retry enrollment or recover a stopped tailnet listener.
 
-If the workstation listener stops, the tailnet listener closes too. A reload can reopen only the workstation listener. Restart without `--tailscale` to disable Tailscale access.
+If the workstation listener stops, the tailnet listener closes too. A reload can reopen only the workstation listener. The gateway reminds you that restoring Tailscale access requires a fresh key. Restart without `--tailscale` to disable Tailscale access.
 
 #### User-facing SSH
 

@@ -414,7 +414,7 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join ta
 		case <-reload:
 			loadInbound()
 		case line := <-inbound.announcement:
-			fmt.Fprintln(stdout, line)
+			announceAccess(stdout, stderr, "Tailscale access", line)
 		case <-inbound.done():
 			inbound.retireStopped(stderr, retryInbound)
 		case <-g.Failed():
