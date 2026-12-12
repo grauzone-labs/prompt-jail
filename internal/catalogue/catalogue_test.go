@@ -194,8 +194,8 @@ func TestCatalogueRequiresOptInForAutomaticFallback(t *testing.T) {
 		}),
 	}
 	r, err := c.load(t.Context())
-	if !errors.Is(err, ErrRemote) || r.Source() == Fallback {
-		t.Fatalf("got %q, %v, want a download error without automatic fallback", r.Source(), err)
+	if !errors.Is(err, ErrRemote) || !errors.Is(err, ErrUnavailable) || r.Source() == Fallback {
+		t.Fatalf("got %q, %v, want an outage reported without automatic fallback", r.Source(), err)
 	}
 }
 

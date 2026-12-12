@@ -84,7 +84,7 @@ sets "fallback" to true.`, kind, kind, kind),
 			}
 			info := catalogueInfoFor(revision)
 			if info.Fallback {
-				printWarning(cmd.ErrOrStderr(), "could not get a reply from the catalogue server or proxy. Using the embedded baseline, which may be out of date.")
+				printWarning(cmd.ErrOrStderr(), catalogue.ErrUnavailable.Error()+". Using the embedded baseline, which may be out of date.")
 			}
 			items := listComponents(revision, kind)
 			switch kind {

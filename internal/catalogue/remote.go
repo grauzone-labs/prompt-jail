@@ -25,7 +25,8 @@ var ErrConnection = errors.New("could not complete the exchange with the catalog
 // ErrCertificate means the identity of the server or proxy could not be verified.
 var ErrCertificate = errors.New("could not verify the TLS certificate for the catalogue connection")
 
-var errUnavailable = errors.New("could not get a reply from the catalogue server or proxy")
+// ErrUnavailable means no reply arrived and the caller can use the embedded baseline.
+var ErrUnavailable = errors.New("could not get a reply from the catalogue server or proxy")
 
 func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.server.URL, nil)
@@ -72,9 +73,9 @@ func connectionError(err error) error {
 		return proxyError
 	}
 	var network net.Error
-	if errors.Is(err, errUnavailable) || (errors.As(err, &network) && network.Timeout()) ||
+	if errors.Is(err, ErrUnavailable) || (errors.As(err, &network) && network.Timeout()) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || isConnectionReset(err) {
-		return errUnavailable
+		return ErrUnavailable
 	}
 	return ErrConnection
 }
@@ -89,7 +90,7 @@ func newTransport(resolver *net.Resolver) *http.Transport {
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			conn, err := dialer.DialContext(ctx, network, addr)
 			if err != nil {
-				return nil, errUnavailable
+				return nil, ErrUnavailable
 			}
 			return conn, nil
 		},
