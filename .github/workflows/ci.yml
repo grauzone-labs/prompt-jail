@@ -51,4 +51,7 @@ jobs:
 
       # -count=1 makes Go run every test, never reuse an earlier result.
       - name: Run the tests
+        # Fail if the runner loses support for pidfd process-group checks.
+        env:
+          PROMPT_JAIL_TEST_REQUIRE_GROUP_PROBE: "1"
         run: go test -count=1 ./...

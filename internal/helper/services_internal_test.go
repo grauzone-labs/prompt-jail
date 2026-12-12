@@ -4,6 +4,8 @@ package helper
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
@@ -12,6 +14,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func oneService(t *testing.T, d declaration) *services {
@@ -84,7 +88,7 @@ func TestJoinedStartsKeepTheirResultAcrossShutdown(t *testing.T) {
 func TestGroupCheckPanicReleasesThePendingStart(t *testing.T) {
 	s := oneService(t, declaration{Name: "database"})
 	service := s.declared[0]
-	s.draining.remember(service, os.Getpid())
+	s.draining.remember(service, numericGroup(os.Getpid(), unix.ENOSYS))
 	close(service.previous.empty) // releasing this record will panic
 	func() {
 		defer func() {
@@ -225,5 +229,143 @@ func TestWaitingStopLeavesSuccessorAlone(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A group descriptor is needed only until the last member is collected,
+// whether that is the leader itself or a child that outlives it.
+func TestGroupHandleLifetime(t *testing.T) {
+	RequireGroupProbe(t)
+	t.Run("missing group before collection", func(t *testing.T) {
+		leader := groupChild(t, 0)
+		groupChild(t, leader.Process.Pid)
+		group := openGroup(leader.Process.Pid)
+		defer group.close()
+		fd := group.pidfd
+		if fd < 0 {
+			t.Fatal("no group descriptor")
+		}
+		// The leader still holds the number. A probe that cannot see
+		// this group cannot be trusted to detect its end later.
+		group.checkSupport(unix.ESRCH)
+		if group.pidfd >= 0 {
+			t.Fatal("kept a descriptor that missed the unreaped leader")
+		}
+		checkClosed(t, fd)
+		if err := leader.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		if group.refreshAndCheckGone() {
+			t.Fatal("numeric check missed the remaining member")
+		}
+	})
+	t.Run("log each fallback once across services", func(t *testing.T) {
+		var log strings.Builder
+		declarations := []declaration{{Name: "database"}, {Name: "cache"}}
+		s := newServices(declarations, [2]*os.File{os.Stdout, os.Stderr}, testServiceConfig(time.Minute, &log))
+		for _, owner := range s.declared {
+			for range 2 {
+				leader := groupChild(t, 0)
+				id := leader.Process.Pid
+				group := openGroup(id)
+				fd := group.pidfd
+				if fd < 0 {
+					t.Fatal("no group descriptor")
+				}
+				if err := leader.Wait(); err != nil {
+					t.Fatal(err)
+				}
+				// A temporary denial must not hide a later loss of support.
+				group.useNumbers(probeFailed, unix.EPERM)
+				s.logGroupFallback(owner, group)
+				if !group.applyProbeResult(unix.EINVAL) || group.pidfd >= 0 {
+					t.Fatal("failed probe did not fall back to the empty group's number")
+				}
+				s.leaderCollected(owner, group)
+				checkClosed(t, fd)
+			}
+		}
+		for _, warning := range []string{"pidfd probe failed: operation not permitted", "pidfd check unavailable: invalid argument"} {
+			if strings.Count(log.String(), warning) != 1 || !strings.Contains(log.String(), `service "database": using numeric checks for process group `) {
+				t.Errorf("want one %q naming the first service, got %q", warning, log.String())
+			}
+		}
+	})
+	for _, last := range []string{"leader", "member"} {
+		t.Run(last, func(t *testing.T) {
+			leader := groupChild(t, 0)
+			id := leader.Process.Pid
+			var member *exec.Cmd
+			if last == "member" {
+				member = groupChild(t, id)
+			}
+			s := oneService(t, declaration{Name: "database"})
+			var log strings.Builder
+			s.log = testServiceConfig(time.Minute, &log).log
+			group := openGroup(id)
+			fd := group.pidfd
+			if fd < 0 {
+				t.Fatal("no group descriptor")
+			}
+			retryable := []error{unix.EPERM, unix.EACCES, unix.ENOMEM, unix.EINTR}
+			for _, probeErr := range retryable {
+				group.checkSupport(probeErr)
+				if group.pidfd != fd {
+					t.Fatalf("lost pidfd after initial probe error: %v", probeErr)
+				}
+			}
+			if err := leader.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			owner := s.declared[0]
+			s.leaderCollected(owner, group)
+			if member != nil {
+				if owner.previous == nil || owner.previous.probe() != nil {
+					t.Fatal("lost the original group while a member remained")
+				}
+				// A temporary error can affect any one probe.
+				// The handle must still be usable on the next check.
+				for _, probeErr := range retryable {
+					if owner.previous.applyProbeResult(probeErr) {
+						t.Fatalf("failed probe treated group as empty after %v", probeErr)
+					}
+					s.logGroupFallback(owner, group)
+					cause := fmt.Sprintf("pidfd probe failed: %v (numeric check only)", probeErr)
+					if !strings.HasSuffix(owner.previous.timeoutError(time.Second).Error(), cause) {
+						t.Fatalf("failed probe did not use the numeric check after %v", probeErr)
+					}
+					if owner.previous.refreshAndCheckGone() {
+						t.Fatalf("group %d reported empty after %v despite remaining member", id, probeErr)
+					}
+					if got := owner.previous.pidfd; got != fd {
+						t.Fatalf("pidfd after %v = %d, want %d", probeErr, got, fd)
+					}
+					if got := owner.previous.timeoutError(time.Second); strings.Contains(got.Error(), "numeric check only") {
+						t.Fatalf("stale numeric fallback after successful probe following %v: %v", probeErr, got)
+					}
+				}
+				for _, probeErr := range retryable {
+					want := fmt.Sprintf(`service "database": using numeric checks for process group %d: pidfd probe failed: %v`, id, probeErr)
+					if strings.Count(log.String(), want) != 1 {
+						t.Errorf("want one %q in log, got %q", want, log.String())
+					}
+				}
+				if err := member.Wait(); err != nil {
+					t.Fatal(err)
+				}
+				s.memberCollected(id)
+			}
+			if len(s.draining) != 0 || owner.previous != nil {
+				t.Error("empty group still tracked")
+			}
+			checkClosed(t, fd)
+		})
+	}
+}
+
+func checkClosed(t *testing.T, fd int) {
+	t.Helper()
+	if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) {
+		t.Errorf("descriptor %d after close: %v, want EBADF", fd, err)
 	}
 }

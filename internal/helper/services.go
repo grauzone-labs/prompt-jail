@@ -4,7 +4,6 @@ package helper
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/signal"
 	"sync"
@@ -166,6 +165,9 @@ type services struct {
 	// draining maps the IDs of groups whose leaders have been collected
 	// to the remaining groups. Only a new start waits for one of them.
 	draining processGroups
+	// Under mu, log each distinct combination of fallback kind and
+	// system call error once across all services.
+	reportedFallbacks map[string]bool
 	// Closing this channel also wakes starts waiting for a previous run.
 	closing chan struct{}
 	// output holds the writing ends of the pipes for stdout and stderr.
@@ -268,7 +270,7 @@ func (s *services) startService(service *service) (status, error) {
 	case s.shuttingDown():
 		attempt.err = errShuttingDown
 	case service.previous != nil:
-		timeout := fmt.Errorf("processes of the previous run remain in process group %d after waiting %v", service.previous.id, s.stopTimeout)
+		timeout := service.previous.timeoutError(s.stopTimeout)
 		attempt.result, attempt.err = s.failedStartLocked(service, timeout)
 	case err != nil:
 		attempt.result, attempt.err = s.failedStartLocked(service, err)
@@ -329,7 +331,7 @@ func (s *services) waitForStoppingRun(service *service) {
 // waitForPreviousGroup enters and returns with mu held, releasing it
 // while blocked. It reports whether the caller still owns the start.
 func (s *services) waitForPreviousGroup(service *service, attempt *startAttempt) bool {
-	s.draining.releaseIfGone(service)
+	s.releaseIfGone(service)
 	if group := service.previous; group != nil {
 		s.mu.Unlock()
 		select {
@@ -346,7 +348,7 @@ func (s *services) waitForPreviousGroup(service *service, attempt *startAttempt)
 		}
 		// At the deadline another parent may have collected the last
 		// member without the helper receiving a child exit.
-		s.draining.releaseIfGone(service)
+		s.releaseIfGone(service)
 	}
 	return true
 }
@@ -540,12 +542,14 @@ func (s *services) cleanUpOne() bool {
 	}
 	service, isService := s.running[pid]
 	var groupID int
+	var group *groupHandle
 	if isService {
 		// Kill any processes left in the service's process group so they
 		// do not keep running alongside a later start. The ended leader
 		// holds its ID until Wait4 collects it, so the ID cannot refer to
 		// a different group here. The group may already be empty.
 		syscall.Kill(-pid, syscall.SIGKILL)
+		group = openGroup(pid)
 	} else if len(s.draining) != 0 {
 		// An adopted child may have reused an old leader's ID. Retire
 		// that record, then read the child's group before Wait4 removes
@@ -561,11 +565,11 @@ func (s *services) cleanUpOne() bool {
 		_, err = syscall.Wait4(pid, &result, 0, nil)
 	}
 	if !isService {
-		s.draining.memberCollected(groupID)
+		s.memberCollected(groupID)
 		return true
 	}
 	delete(s.running, pid)
-	s.draining.leaderCollected(service, pid)
+	s.leaderCollected(service, group)
 	ended := service.run
 	service.run = nil
 	if ended.kill != nil {

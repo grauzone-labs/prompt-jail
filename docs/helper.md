@@ -104,7 +104,7 @@ Some problems appear only when the program runs as the service's user. For examp
 | `running` | The service's process runs. |
 | `stopped` | The helper stopped the service or [cancelled a pending restart](#stopping-during-a-start) on request. |
 | `exited` | The service's process ended although nobody asked for it. The helper does not start it again by itself. |
-| `failed` | The service could not start. The user or program may be missing, the program may have failed to run, or processes from the previous run may remain after the [restart wait](#when-a-start-waits) reaches `--stop-timeout`. See [Investigate a restart timeout](#investigate-a-restart-timeout). |
+| `failed` | The service could not start. The user or program may be missing, the program may have failed to run, or the [restart wait may have timed out](#investigate-a-restart-timeout). See `error` for the reason. |
 
 ### How a service ends
 
@@ -114,7 +114,7 @@ Linux keeps an ended process's exit code or signal until its parent collects it.
 
 At that point `service stop` answers and `service list` shows `stopped` or `exited` with the original exit code or signal. During shutdown the helper waits for each service's own process to end. It can then exit even if other members of the group remain.
 
-A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only when that group is empty. If the [restart wait](#when-a-start-waits) times out, the start fails. A [stop during that wait](#stopping-during-a-start) cancels the start.
+A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only after it confirms that group is empty. If the [restart wait](#when-a-start-waits) times out, the start fails. A [stop during that wait](#stopping-during-a-start) cancels the start.
 
 A descendant that has left the service's process group, for example by starting a session of its own, can keep running after the service ends, including after a successful `service stop`. When the helper runs as the first process of the container, Linux ends any such processes that are still running when the helper exits.
 
@@ -187,9 +187,9 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 To start a service again, `service start` waits for the previous process and its group to end, checks the account and program, then launches the new run.
 
 1. If the service is still stopping, the helper waits for the service's process to end. The `--stop-timeout` option determines when the helper sends SIGKILL. Linux may take longer to end the process, so this first wait has no fixed deadline.
-2. If the [previous process group](#how-a-service-ends) is already empty, the start proceeds immediately. Otherwise the **restart wait** begins. The helper allows up to `--stop-timeout` for the group to empty, regardless of how long the stop took.
+2. If the helper can confirm that the [previous process group](#how-a-service-ends) is empty, the start proceeds immediately. Otherwise the **restart wait** begins. The helper allows up to `--stop-timeout` for the group to empty, regardless of how long the stop took.
 
-If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
+If the helper cannot confirm that the group is empty by the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
 
 More start requests for the same service during the restart wait or the [account and program checks](#how-a-service-runs) join the first request. The helper launches the service at most once. All callers share the result, except when shutdown or an internal error interrupts a request.
 
@@ -264,7 +264,9 @@ OpenSSH returns the exit status from the helper when it receives one. It returns
 
 ## Investigate a restart timeout
 
-For example, suppose the previous run of `database` left a process in group 60. If the group still has members after the default five-second [restart wait](#when-a-start-waits), `service start database` returns exit status `1`. The client receives this message on stderr and the helper logs the same line.
+Read the timeout message to see which check ran, then [look for remaining processes](#look-for-remaining-processes).
+
+For example, suppose the previous run of `database` left a process in group 60. If the helper confirms that group still has members after the default five-second [restart wait](#when-a-start-waits), `service start database` returns exit status `1`. The client receives this message on stderr and the helper logs the same line.
 
 ```text
 prompt-jail-helper: service "database" could not be started: processes of the previous run remain in process group 60 after waiting 5s
@@ -276,12 +278,59 @@ If `database` is the only service, `service list` then returns this result.
 {"services":[{"name":"database","state":"failed","error":"processes of the previous run remain in process group 60 after waiting 5s"}]}
 ```
 
+This message means the helper confirmed that the original group still had members at the deadline. The group may have emptied by the time you investigate.
+
+A **numeric check** uses only process and group IDs to decide whether the group is empty. If that was the only check available at the deadline, the message on stderr and in the log looks like this instead.
+
+```text
+prompt-jail-helper: service "database" could not be started: could not confirm that process group 60 was empty after waiting 5s: pidfd check unavailable: invalid argument (numeric check only)
+```
+
+The `error` field gives the same reason and ends with `(numeric check only)`. Linux can reuse a group number. If another parent has already collected the replacement group's leader, the number alone cannot tell the two groups apart. A restart can then time out even though the original group is gone. See [when the helper warns about numeric checks](#when-the-helper-warns-about-numeric-checks).
+
+### Look for remaining processes
+
 Use the `ps` command from procps to look for remaining processes. It must be installed where the helper runs. The management endpoint cannot run `ps`.
 
-- If you started the helper [by hand](#try-it-by-hand), run `ps -e -o pid,pgid,stat,comm` in another terminal on the same machine.
-- If you run the helper in a container, use the container's view of process IDs. For example, for a Podman container named `demo` with procps installed, run [`podman exec demo ps -e -o pid,pgid,stat,comm`](https://docs.podman.io/en/latest/markdown/podman-exec.1.html).
+- If you started the helper [by hand](#try-it-by-hand), run `ps -e -o pid,ppid,pgid,stat,comm` in another terminal on the same machine.
+- If you run the helper in an agent container, use the container's view of process IDs. For example, for a Podman container named `demo` with procps installed, run [`podman exec demo ps -e -o pid,ppid,pgid,stat,comm`](https://docs.podman.io/en/latest/markdown/podman-exec.1.html).
 
-Look for the process group ID from the error in the `PGID` column. A [`D` in `STAT`](https://man7.org/linux/man-pages/man1/ps.1.html#PROCESS_STATE_CODES) means an uninterruptible wait, often for disk I/O. The processes may have ended by the time you look. Once the group is empty, try `service start` again.
+Look for the group number from the error in the `PGID` column. Compare program names in `COMMAND` and parent IDs in `PPID` with the service and its logs. These are clues. **Do not kill processes based on the group number alone.**
+
+You can retry `service start database` as soon as the original members are gone. The helper checks again on each attempt. If it can identify the original group, an unrelated group that reused the number does not delay the retry. With numeric checks alone, you may get another timeout until the number disappears from `PGID`.
+
+If the timeout persists, check the [process state](https://man7.org/linux/man-pages/man1/ps.1.html#PROCESS_STATE_CODES) in `STAT` and the program that owns each process.
+
+- **`D` (uninterruptible wait).** The helper already sent SIGKILL to the original group. Sending it again cannot interrupt a disk wait. Check the underlying storage and wait for the operation to finish.
+- **`Z` (zombie).** The process has ended. Find its parent by matching the child's `PPID` to a `PID`. If the parent never collects the result, ask its owner to fix or restart the parent so the child can be collected.
+
+### If a numeric check keeps timing out
+
+If another program appears to have taken the old group number, use `PPID`, `COMMAND` and the service logs to identify which service or tool started each process. If you cannot rule out a process from the original run, wait until the number disappears from `PGID` before retrying.
+
+If the group is unrelated, let it finish or arrange a normal stop with whoever runs that service or tool. You can also restart the helper to make it forget the old group number. Plan for downtime because restarting interrupts all services.
+
+- If the helper runs as process 1, restart the agent container. For the Podman example above, run [`podman restart demo`](https://docs.podman.io/en/latest/markdown/podman-restart.1.html) on the workstation.
+- If you started the helper by hand, press Ctrl+C in its terminal, wait for it to exit and run the same helper command again. Expect a new [host key](#the-host-key). Before reconnecting, follow the instructions for a changed host key in [Try it by hand](#try-it-by-hand).
+
+### When the helper warns about numeric checks
+
+**A warning alone usually needs no action.** If the restart timed out, use the [timeout message](#investigate-a-restart-timeout) to identify the cause.
+
+Linux 6.9 added [process-group checks](https://man7.org/linux/man-pages/man2/pidfd_send_signal.2.html) through a [process file descriptor (pidfd)](https://man7.org/linux/man-pages/man2/pidfd_open.2.html). The helper opens the descriptor before collecting the leader so it can identify the original group even after the leader is gone. A **probe** asks the kernel whether that group still has members. The restart wait still ends at `--stop-timeout`.
+
+- `pidfd check unavailable` means the helper uses numeric checks for the rest of that group's lifetime. It could not open the descriptor, the descriptor was invalid (`bad file descriptor`), or the kernel could not reliably check the group. Older kernels may lack `pidfd_open` (`function not implemented`) or group checks (`invalid argument`). If the first probe reports `no such process` while the leader is still present, the helper also falls back to numbers. Only after collecting the leader can it treat that reply as evidence that the group is empty.
+- `pidfd probe failed` means the helper used a numeric check this time and kept the descriptor to try again at the next check. For example, the kernel may have denied permission to check the group.
+
+The helper logs each combination of warning and system error **once per helper run**, naming the first service and group affected.
+
+A security policy in the agent container can deny a probe even if no restart times out. For example, the helper might log this warning.
+
+```text
+prompt-jail-helper: service "database": using numeric checks for process group 60: pidfd probe failed: operation not permitted
+```
+
+Other services can encounter the same error without another warning. For a particular restart, read the reason in the timeout message.
 
 ## Try it by hand
 
@@ -424,13 +473,29 @@ go test -v ./internal/helper -run 'TestWaitingStopLeavesSuccessorAlone|TestWaiti
 To check the restart cases, run these tests.
 
 ```sh
-go test -v ./internal/helper -run 'TestStartWaitsForPreviousProcessGroup|TestStopCancelsRestartOfStoppedService'
+go test -v ./internal/helper -run 'TestStartWaitsForPreviousProcessGroup|TestStopCancelsRestartOfStoppedService|TestRestartAfterAnotherParentCollectsTheReusedLeader|TestRestartWithoutGroupHandle'
 ```
 
-Both tests run under `beside_other_processes` and `as_process_1`. Each test process logs its results in an indented block.
+These tests run under `beside_other_processes` and `as_process_1`. Each test process logs its results in an indented block. Keep `-v` and look for `PASS` beside each test name. Without `-v`, the package can report `ok` even if a test reported `SKIP`.
 
 - `TestStartWaitsForPreviousProcessGroup` covers `empty`, `empty_at_deadline`, `stop`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. The `stop` case checks that a stop cancels all starts sharing the wait. The [troubleshooting example](#investigate-a-restart-timeout) shows the error message and service state after a timeout.
 - `TestStopCancelsRestartOfStoppedService` checks that a second stop cancels a pending restart even when the service already shows `stopped`. The service stays stopped after the last group member disappears.
+- `TestRestartAfterAnotherParentCollectsTheReusedLeader` simulates reuse of a group number after both leaders have been collected. It verifies that the restart proceeds immediately.
+- `TestRestartWithoutGroupHandle` simulates a kernel without `pidfd_open`, so it tests the numeric fallback on every supported kernel. It checks that a retry succeeds once the unrelated group empties.
+
+Run `go test -v ./internal/helper -run TestGroupHandleLifetime` to check how the helper handles the descriptor and reports fallback errors.
+
+- If the first probe misses the leader, the helper checks for remaining group members by number.
+- The helper keeps the descriptor after a temporary error, including a permission denial. It closes the descriptor when the last member is collected or group checks become unavailable.
+- The timeout reason reflects the latest check. The helper logs each distinct fallback reason once across services.
+
+`TestRestartAfterAnotherParentCollectsTheReusedLeader` and `TestGroupHandleLifetime` need group checks through a pidfd. If either reports `SKIP` because the probe is unavailable, run `uname -r` to check for Linux 6.9 or later. Even on a recent kernel, a seccomp policy can block the check. If you ran the tests in a restricted environment, try them on a Linux workstation that allows the probe. The helper uses numeric checks while the restriction applies.
+
+Linux CI sets `PROMPT_JAIL_TEST_REQUIRE_GROUP_PROBE=1` so these two tests fail if the probe is unavailable. Only `1` requires the probe. The tests can skip if the variable is unset or has any other value, including `0` or `true`. To require the probe locally, run this command.
+
+```sh
+PROMPT_JAIL_TEST_REQUIRE_GROUP_PROBE=1 go test -count=1 -v ./internal/helper -run 'TestRestartAfterAnotherParentCollectsTheReusedLeader|TestGroupHandleLifetime'
+```
 
 The main reaping and signal tests, including the tests for restarts, slow program checks and stop signals during startup, run twice. The first run uses the helper as an ordinary process. The second runs the helper as process 1 of its own process namespace, as it would run in an agent container.
 

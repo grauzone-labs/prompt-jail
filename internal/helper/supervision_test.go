@@ -160,16 +160,7 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 			withGroup(t, func(t *testing.T, start waitingStart) {
 				// Collect the last member outside the helper, as another
 				// parent could. No notification will wake the start.
-				for {
-					_, err := syscall.Wait4(-start.group, nil, 0, nil)
-					if err == syscall.EINTR {
-						continue
-					}
-					if err != nil {
-						t.Fatal(err)
-					}
-					break
-				}
+				collectGroupMember(t, start.group)
 				checkRestart(t, start.services, start.result, time.Now().Add(timeout))
 			})
 		})
@@ -190,10 +181,24 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 			})
 		})
 		t.Run("timeout", func(t *testing.T) {
+			hasPIDFD := helper.GroupProbeAvailable(t)
 			withGroup(t, func(t *testing.T, start waitingStart) {
+				const fallback = "using numeric checks for process group "
+				if !hasPIDFD && !strings.Contains(start.services.Log.String(), fallback) {
+					t.Error("numeric fallback was not logged before timeout")
+				}
 				then := time.Now()
 				got := <-start.result
 				cause := fmt.Sprintf("processes of the previous run remain in process group %d after waiting 5s", start.group)
+				if !hasPIDFD {
+					prefix := fmt.Sprintf("%s%d: ", fallback, start.group)
+					_, message, found := strings.Cut(start.services.Log.String(), prefix)
+					reason, _, _ := strings.Cut(message, "\n")
+					if !found || reason == "" {
+						t.Fatal("missing numeric fallback reason")
+					}
+					cause = fmt.Sprintf("could not confirm that process group %d was empty after waiting 5s: %s (numeric check only)", start.group, reason)
+				}
 				if time.Since(then) != timeout || got.exitStatus != 1 || !strings.Contains(got.stderr, cause) || !strings.Contains(start.services.Log.String(), cause) {
 					t.Errorf("start after %v = %+v, log %q", time.Since(then), got, start.services.Log.String())
 				}
@@ -208,6 +213,13 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 				assertPending(t, retry, "after cancelling the earlier retry")
 				start.services.ReapChild(t)
 				checkRestart(t, start.services, retry, time.Now())
+				want := 0
+				if !hasPIDFD {
+					want = 1
+				}
+				if got := strings.Count(start.services.Log.String(), fallback); got != want {
+					t.Errorf("numeric fallback logged %d times, want %d", got, want)
+				}
 			})
 		})
 		t.Run("shutdown", func(t *testing.T) {
@@ -388,23 +400,8 @@ func TestCollectingAReusedLeaderReleasesOnlyTheOldGroup(t *testing.T) {
 		dir := t.TempDir()
 		file := servicesFile(t, dir, service(t, "database", "exit", "0"))
 		s := helper.NewServiceHarness(t, file, time.Minute, nil)
-		leader := exec.Command(testProgram(), runAsService, "exit", "0")
-		leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		if err := leader.Start(); err != nil {
-			t.Fatal(err)
-		}
-		defer leader.Process.Release()
+		leader, _ := otherGroup(t, dir)
 		id := leader.Process.Pid
-		// The leader keeps its group ID until we reap it. Keep another
-		// member in the new group even after the leader exits.
-		member := exec.Command(testProgram(), runAsService, "outsider", dir)
-		member.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: id}
-		if err := member.Start(); err != nil {
-			t.Fatal(err)
-		}
-		defer member.Wait()
-		defer member.Process.Kill()
-
 		old := s.RememberGroup(t, "database", id)
 		s.ReapChild(t)
 		select {
@@ -415,5 +412,119 @@ func TestCollectingAReusedLeaderReleasesOnlyTheOldGroup(t *testing.T) {
 		if err := syscall.Kill(-id, 0); err != nil {
 			t.Fatalf("the other process group should still exist: %v", err)
 		}
+	})
+}
+
+// collectGroupMember reaps a child without notifying the helper.
+func collectGroupMember(t *testing.T, group int) {
+	t.Helper()
+	for {
+		_, err := syscall.Wait4(-group, nil, 0, nil)
+		if err == syscall.EINTR {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+}
+
+// otherGroup starts a short-lived leader and a member that outlives it.
+func otherGroup(t *testing.T, dir string) (*exec.Cmd, *exec.Cmd) {
+	t.Helper()
+	leader := exec.Command(testProgram(), runAsService, "exit", "0")
+	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := leader.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { leader.Process.Release() })
+	id := leader.Process.Pid
+	// The leader keeps its group ID until we reap it. Keep another
+	// member in the new group even after the leader exits.
+	member := exec.Command(testProgram(), runAsService, "outsider", dir)
+	member.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: id}
+	if err := member.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		member.Process.Kill()
+		member.Wait()
+	})
+
+	return leader, member
+}
+
+// Both groups have lost their leader. Only the original group is empty.
+// Neither the member's exit nor the replacement leader's goes through
+// the helper, so it cannot infer reuse from either child's PID.
+func TestRestartAfterAnotherParentCollectsTheReusedLeader(t *testing.T) {
+	helper.RequireGroupProbe(t)
+	inBothPlaces(t, func(t *testing.T) {
+		dir := t.TempDir()
+		note(dir, "leave", "")
+		file := servicesFile(t, dir, service(t, "database", "abandon", dir))
+		synctest.Test(t, func(t *testing.T) {
+			s := helper.NewServiceHarness(t, file, time.Minute, nil)
+			old := startDatabase(t, s)
+			s.ReapChild(t)
+			collectGroupMember(t, old)
+
+			other, _ := otherGroup(t, dir)
+			id := other.Process.Pid
+			if err := other.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			s.ReuseGroupNumber(t, old, id)
+			defer func() {
+				if err := syscall.Kill(-id, 0); err != nil {
+					t.Errorf("unrelated group should still exist: %v", err)
+				}
+			}()
+			then := time.Now()
+			got := <-request(s, "service start database")
+			if got.exitStatus != 0 || !time.Now().Equal(then) {
+				t.Fatalf("unrelated group delayed restart: %+v after %v", got, time.Since(then))
+			}
+			s.ReapChild(t)
+			s.ReapChild(t)
+		})
+	})
+}
+
+// A numeric check alone cannot tell the two leaderless groups apart.
+// It must wait until the replacement group is gone before allowing a retry.
+func TestRestartWithoutGroupHandle(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		dir := t.TempDir()
+		file := servicesFile(t, dir, service(t, "database", "exit", "0"))
+		synctest.Test(t, func(t *testing.T) {
+			s := helper.NewServiceHarness(t, file, time.Minute, nil)
+			leader, member := otherGroup(t, dir)
+			id := leader.Process.Pid
+			if err := leader.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			s.RememberGroup(t, "database", id)
+			then := time.Now()
+			got := <-request(s, "service start database")
+			want := fmt.Sprintf("could not confirm that process group %d was empty after waiting 1m0s: pidfd check unavailable: function not implemented (numeric check only)", id)
+			if got.exitStatus != 1 || !strings.Contains(got.stderr, want) || time.Since(then) != time.Minute {
+				t.Fatalf("restart with an ambiguous group = %+v after %v", got, time.Since(then))
+			}
+			if strings.Count(s.Log.String(), want) != 1 {
+				t.Errorf("want one numeric fallback diagnostic in log, got %q", s.Log.String())
+			}
+			note(dir, "release", "")
+			if err := member.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			then = time.Now()
+			startDatabase(t, s)
+			if !time.Now().Equal(then) {
+				t.Error("retry waited for an empty group")
+			}
+			s.ReapChild(t)
+		})
 	})
 }

@@ -3,9 +3,11 @@
 package helper
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"syscall"
@@ -172,7 +174,8 @@ func (h *ServiceHarness) RememberGroup(t *testing.T, name string, id int) <-chan
 func (s *services) rememberGroupForTest(owner *service, id int) <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.draining.remember(owner, id)
+	// Simulate a kernel without pidfd_open.
+	s.draining.remember(owner, numericGroup(id, unix.ENOSYS))
 	return owner.previous.empty
 }
 
@@ -182,4 +185,73 @@ func RunWithBrokenCheck(file string, stderr io.Writer) error {
 	config := testServiceConfig(parsed.stopTimeout, io.Discard)
 	config.check = func(declaration) error { panic("made-up bug") }
 	return runHelper(parsed, [2]*sink{newSink(io.Discard), newSink(stderr)}, config)
+}
+
+// ReuseGroupNumber makes numeric lookups for the previous group find a
+// different group, without waiting for the kernel's PID counter to wrap.
+func (h *ServiceHarness) ReuseGroupNumber(t *testing.T, old, replacement int) {
+	t.Helper()
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	group := h.s.draining[old]
+	if group == nil {
+		t.Fatal("old group was not tracked")
+	}
+	delete(h.s.draining, old)
+	group.id = replacement
+	h.s.draining[replacement] = group
+}
+
+// groupChild stays in the group as a zombie until the test calls Wait.
+// A zero group ID creates a new group led by this child.
+func groupChild(t *testing.T, group int) *exec.Cmd {
+	t.Helper()
+	child := exec.Command(os.Args[0], "-test.run=^$")
+	child.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: group}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if child.ProcessState == nil {
+			child.Wait()
+		}
+	})
+	return child
+}
+
+// GroupProbeAvailable checks the kernel independently so that a broken
+// openGroup cannot cause its own test to skip.
+func GroupProbeAvailable(t *testing.T) bool {
+	t.Helper()
+	leader := groupChild(t, 0)
+	defer leader.Wait()
+	fd, err := unix.PidfdOpen(leader.Process.Pid, 0)
+	if err == nil {
+		defer unix.Close(fd)
+		err = unix.PidfdSendSignal(fd, 0, nil, unix.PIDFD_SIGNAL_PROCESS_GROUP)
+	}
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, unix.ENOSYS), errors.Is(err, unix.EINVAL), errors.Is(err, unix.EPERM), errors.Is(err, unix.EACCES):
+		t.Logf("group probe unavailable: %v", err)
+		return false
+	default:
+		t.Fatal(err)
+		return false
+	}
+}
+
+// RequireGroupProbe lets local runs skip tests that need group probes.
+// CI requires the probe so a runner change cannot silently drop coverage.
+func RequireGroupProbe(t *testing.T) {
+	t.Helper()
+	if !GroupProbeAvailable(t) {
+		const reason = "kernel or container does not allow group checks via pidfd"
+		const requireGroupProbe = "PROMPT_JAIL_TEST_REQUIRE_GROUP_PROBE"
+		if os.Getenv(requireGroupProbe) == "1" {
+			t.Fatal(reason)
+		}
+		t.Skip(reason)
+	}
 }
