@@ -22,9 +22,10 @@ For everyday use, see the [catalogue guide](catalogue.md).
 
 ## Catalogue document
 
-Save the UTF-8 JSON as `document.json`. Use schema 1, a positive integer
-version and a definitions array. The CLI rejects unknown fields, duplicate
-keys and repeated combinations of component kind and name.
+To prepare a build, set `catalogue_dir` to the absolute path of a private
+directory outside the repository. Save the UTF-8 JSON there as `document.json`.
+Use schema 1, a positive integer version and a definitions array. The CLI
+rejects unknown fields, duplicate keys and repeated pairs of kind and name.
 
 ```json
 {
@@ -53,8 +54,7 @@ than 9 MiB for file contents.
 
 The commands below use Bash on Linux, Go, OpenSSL 3 and jq. The signing
 example uses Cosign 3.1.6. Set `catalogue_url` to the direct HTTPS URL for
-`catalogue.json` and `catalogue_dir` to the absolute path of a private
-directory outside the repository containing `document.json`.
+`catalogue.json`. The CLI requires HTTP 200 and refuses redirects.
 
 ### Choose the signing key
 
@@ -94,9 +94,8 @@ bytes with the keyed Cosign v0.3 blob bundle as described in
 
 ### Check and build
 
-From the repository root, run this offline check before each
-[publication](https://github.com/grauzone-labs/prompt-jail/issues/45)
-and [release build](https://github.com/grauzone-labs/prompt-jail/issues/57).
+From the repository root, run this offline check before publishing each
+catalogue revision and before building each CLI release.
 The Go overlay substitutes the signed baseline and server settings for
 the repository defaults. The test verifies the signature and size.
 With `PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1`, the test also fails
