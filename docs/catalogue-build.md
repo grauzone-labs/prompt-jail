@@ -38,10 +38,14 @@ are separate automation tasks.
 
 ### Prepare a document and key
 
-For an existing catalogue, set `catalogue_dir` to an absolute, private
-directory outside the repository containing `document.json` and a dedicated
-ECDSA P-256 Cosign key pair (`cosign.key` and `cosign.pub`). Set
-`catalogue_url` to the direct HTTPS URL of `catalogue.json`.
+For an existing catalogue, set these variables before signing.
+
+- `catalogue_dir` is the absolute path to a private directory outside the
+  repository with `document.json` and the trusted ECDSA P-256 public key
+  in `cosign.pub`.
+- `signing_dir` is the absolute path to a separate private directory holding
+  the matching `cosign.key`. Only the signer needs access to it.
+- `catalogue_url` is the direct HTTPS URL of `catalogue.json`.
 
 For a local trial, use the example below instead. Keep this terminal
 open and use the password you choose for the disposable key when
@@ -49,11 +53,13 @@ Cosign prompts you to sign each document.
 
 ```sh
 catalogue_dir=$(mktemp -d)
+signing_dir=$(mktemp -d)
 catalogue_url=https://127.0.0.1:8443/catalogue.json
 (
   set -e
   cd "${catalogue_dir:?}"
-  cosign generate-key-pair
+  cosign generate-key-pair --output-key-prefix "${signing_dir:?}/cosign"
+  cp "$signing_dir/cosign.pub" .
   cat > document.json <<'EOF'
 {"schema":1,"version":1,"definitions":[
   {"yaml":"schema: 1\nkind: module\nname: example\nversion: '1'\ndescription: Local example module\n"}
@@ -74,7 +80,7 @@ sign_catalogue_revision() (
   set -e
   cd "${1:?Supply the revision directory}"
   cosign signing-config create --out signing-config.json
-  cosign sign-blob --key "$catalogue_dir/cosign.key" --signing-config signing-config.json \
+  cosign sign-blob --key "${signing_dir:?}/cosign.key" --signing-config signing-config.json \
     --bundle bundle.json document.json
   jq -n --rawfile doc document.json --slurpfile bundle bundle.json \
     '{catalogue: ($doc | @base64), bundle: $bundle[0]}' > catalogue.json
@@ -225,9 +231,9 @@ version 1 with only `example`, `"source":"embedded"` and `"fallback":true`.
 Add `--offline` to choose version 1 without a warning. In that case
 `fallback` is `false`.
 
-When you finish the local trial, remove the temporary working directory
-and its disposable keys. Rebuild without the overlay to restore the
-regular source build in `bin/`.
+When you finish the local trial, remove both temporary directories
+(`catalogue_dir` and `signing_dir`) and their disposable keys. Rebuild
+without the overlay to restore the regular source build in `bin/`.
 
 ## Build errors
 

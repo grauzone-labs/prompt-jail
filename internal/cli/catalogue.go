@@ -65,7 +65,7 @@ The result shows the catalogue version and source, then the name, version
 and description of each %s.
 
 Use --offline to skip the download and list the signed copy in the
-program (the embedded baseline). If the connection fails or times out
+binary (the embedded baseline). If the connection fails or times out
 before a reply, the command warns you and uses this copy. It may be
 out of date. An error reply, an incomplete or invalid reply, or a
 failed security check stops the command with exit code 1. You can
