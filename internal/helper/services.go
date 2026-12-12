@@ -269,7 +269,7 @@ func (s *services) prepareStart(service declaration, group *processGroup) (prepa
 			remaining := s.draining.remaining(group.owner)
 			s.mu.Unlock()
 			if remaining != nil {
-				return preparedProcess{}, fmt.Errorf("processes of the previous run remain in process group %d after %v", group.id, s.stopTimeout)
+				return preparedProcess{}, fmt.Errorf("processes of the previous run remain in process group %d after waiting %v", group.id, s.stopTimeout)
 			}
 		}
 	}
@@ -316,6 +316,15 @@ func (s *services) stop(name string) (status, error) {
 	if err != nil {
 		s.mu.Unlock()
 		return status{}, err
+	}
+	// While the old group drains, stop still reports the previous run.
+	// Once the checks for this service begin, keep the old ordering:
+	// finish that start before stopping its run. Other services need mu
+	// meanwhile, and shutdown must not wait for a blocked check.
+	if pending := service.pendingStart; pending != nil && service.previous == nil {
+		s.mu.Unlock()
+		pending.wait(s.closing)
+		s.mu.Lock()
 	}
 	stopping, unchanged := s.stopLocked(service), service.status
 	s.mu.Unlock()

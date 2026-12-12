@@ -32,7 +32,7 @@ func assertPending(t *testing.T, result <-chan answer, when string) {
 	t.Helper()
 	synctest.Wait()
 	if len(result) != 0 {
-		t.Errorf("start answered %s", when)
+		t.Errorf("request answered %s", when)
 	}
 }
 
@@ -163,7 +163,7 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 			withGroup(t, func(t *testing.T, start waitingStart) {
 				then := time.Now()
 				got := <-start.result
-				cause := fmt.Sprintf("processes of the previous run remain in process group %d after 5s", start.group)
+				cause := fmt.Sprintf("processes of the previous run remain in process group %d after waiting 5s", start.group)
 				if time.Since(then) != timeout || got.exitStatus != 1 || !strings.Contains(got.stderr, cause) || !strings.Contains(start.services.Log.String(), cause) {
 					t.Errorf("start after %v = %+v, log %q", time.Since(then), got, start.services.Log.String())
 				}
@@ -192,6 +192,49 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 				start.services.ReapChild(t)
 			})
 		})
+	})
+}
+
+// Once a start is checking the program, a stop for that service must
+// stop the resulting run. Other requests can still observe the old state.
+func TestStopDuringProgramCheckStopsTheNewRun(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		file := servicesFile(t, t.TempDir(), service(t, "database", "exit", "0"))
+		for _, outcome := range []string{"launch", "shutdown"} {
+			t.Run(outcome, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					pause := helper.NewProgramCheckPause("database")
+					s := helper.NewServiceHarness(t, file, time.Minute, pause)
+					start := request(s, "service start database")
+					<-pause.Blocked
+					stop := request(s, "service stop database")
+					assertPending(t, stop, "before the program check finished")
+					if got := <-request(s, "service list"); !strings.Contains(got.stdout, `"state":"stopped"`) {
+						t.Fatal(got)
+					}
+					if outcome == "shutdown" {
+						s.ShutDown()
+						if got := <-stop; got.exitStatus != 0 || !strings.Contains(got.stdout, `"state":"stopped"`) {
+							t.Errorf("stop during shutdown = %+v", got)
+						}
+						close(pause.Release)
+						if got := <-start; got.exitStatus != 4 {
+							t.Errorf("interrupted start = %+v", got)
+						}
+						return
+					}
+					close(pause.Release)
+					if got := <-start; got.exitStatus != 0 {
+						t.Fatal(got)
+					}
+					assertPending(t, stop, "before the new run was collected")
+					s.ReapChild(t)
+					if got := <-stop; got.exitStatus != 0 || !strings.Contains(got.stdout, `"state":"stopped"`) {
+						t.Errorf("stop after program check = %+v", got)
+					}
+				})
+			})
+		}
 	})
 }
 

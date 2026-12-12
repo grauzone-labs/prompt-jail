@@ -269,10 +269,17 @@ func inBothPlaces(t *testing.T, check func(*testing.T)) {
 	for _, where := range everyPlace {
 		t.Run(where.String(), func(t *testing.T) {
 			cmd := exec.Command(testProgram(), "-test.run=^"+name+"$", "-test.timeout=40s")
+			if testing.Verbose() {
+				cmd.Args = append(cmd.Args, "-test.v")
+			}
 			cmd.Env = append(os.Environ(), child+"="+name)
 			cmd.WaitDelay = time.Second
-			if got := runToExit(t, where, cmd, 45*time.Second); got.exitCode != 0 {
+			got := runToExit(t, where, cmd, 45*time.Second)
+			if got.exitCode != 0 {
 				t.Fatalf("%s: exit %d\n%s%s", name, got.exitCode, got.stdout, got.stderr)
+			}
+			if testing.Verbose() {
+				t.Log(got.stdout + got.stderr)
 			}
 		})
 	}

@@ -119,10 +119,10 @@ The helper acts on these signals:
 | `SIGTERM`, `SIGINT`, `SIGPWR` | The helper begins shutdown, stops every running service and ends with exit code 0. Podman sends SIGTERM to stop a container. LXC, the container technology of Proxmox VE, sends SIGPWR to shut one down and SIGINT to restart it. |
 | `SIGHUP`, `SIGQUIT`, `SIGUSR1`, `SIGUSR2` | It passes the signal on to the process of every running service, unchanged. |
 
-During startup the helper passes signals on to running services. It queues stop signals separately so a burst of other signals cannot crowd them out.
+During startup the helper keeps listening for stop signals, even while a [user account or program check](#how-a-service-runs) is blocked. It continues to forward signals to running services. A separate queue for stop signals keeps a burst of forwarded signals from crowding them out.
 
 - Before each service launch and before serving the management endpoint, the helper checks for a queued stop. If a stop signal arrives just after that check, the step may already be underway when the helper reads the signal.
-- When the helper reads the stop signal, it begins shutdown. It stops all running services, including any that just started, and starts nothing else. It does not wait for a [user account or program check](#how-a-service-runs) to finish. A check that finishes later cannot start a service.
+- When the helper reads a stop signal, it begins shutdown immediately. It stops all running services, including any that just started, and starts nothing else. It does not wait for a blocked check to finish. A check that finishes later cannot start a service.
 
 Only the services get time to end. When the first process of a container ends, Linux kills every process left in the container, including the agent and any processes a service left behind.
 
@@ -176,11 +176,14 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 
 If the service is still stopping, `service start` first waits for the service's process to end. The stop timeout determines when the helper sends SIGKILL. Linux may take longer to end the process, so this first wait has no fixed deadline.
 
-After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise the **restart wait** begins. The helper waits up to `--stop-timeout` for the group to empty, regardless of how long the stop took. If more start requests arrive for the same service during this wait or the checks that follow, they wait together. The helper launches the service at most once and gives all callers the same result.
+After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise the **restart wait** begins. The helper waits up to `--stop-timeout` for the group to empty, regardless of how long the stop took.
+
+If more start requests arrive for the same service during this wait or the [user account and program checks](#how-a-service-runs) that follow, they wait together. The helper launches the service at most once and gives all callers the same result.
 
 - If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
 - If shutdown begins during the restart wait, the start returns exit status `4`. The interrupted start leaves the state shown by `service list` unchanged.
 - If you send `service stop` during the restart wait, it reports the same state as `service list`. This is `stopped` or `exited` with the previous exit code or signal, or `failed` with the error from a failed start. The previous run has ended, so the stop does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
+- Once the helper starts checking the account and program, a `service stop` for that same service waits for the start to finish and stops the new run if it started. Shutdown releases the waiting stop even if the check is still blocked. A slow check does not delay `service list` or stops for other services.
 
 A result is one JSON object on one line. `<service>` is an object with these fields:
 
@@ -267,6 +270,7 @@ In a second terminal, define this shortcut for sending requests. The shortcut us
 
 - `-F /dev/null` skips your usual SSH configuration.
 - `-i` names the management key. `IdentitiesOnly=yes` keeps `ssh` from offering other keys from your SSH agent.
+- `StrictHostKeyChecking=ask` makes `ssh` ask before accepting an unfamiliar host key.
 - `UserKnownHostsFile` keeps the host key in `bin/try/known_hosts`. `GlobalKnownHostsFile=/dev/null` skips the system list of known hosts.
 
 ```sh
@@ -279,7 +283,7 @@ helper() {
 }
 ```
 
-On the first connection `StrictHostKeyChecking=ask` makes `ssh` ask about the unfamiliar host key. Compare the fingerprint with the one the helper printed. Answer `yes` only if they match. The warning that `ssh` added the key is expected.
+On the first connection, compare the fingerprint with the one the helper printed. Answer `yes` only if they match. The warning that `ssh` added the key is expected.
 
 If `ssh` reports that the host key has changed, stop and investigate. The helper makes a new host key every time it starts. If you restarted the helper yourself and expected the change, remove `bin/try/known_hosts` and compare the new fingerprint on the next connection.
 
@@ -343,7 +347,7 @@ go test ./internal/helper
 
 Most tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
 
-The tests for a slow program check and a stop during startup pause a check inside the helper. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To run just the tests for a previous group that still has members, use `go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup`.
+The tests for a slow program check and a stop during startup pause a check inside the helper. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To see the three outcomes of the restart wait (`empty`, `timeout` and `shutdown`), run `go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup`.
 
 The main reaping and signal tests, including the tests for restarts, slow program checks and stop signals during startup, run twice. The first run uses the helper as an ordinary process. The second runs the helper as process 1 of its own process namespace, as it would run in an agent container.
 
