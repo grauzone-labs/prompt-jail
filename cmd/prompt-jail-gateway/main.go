@@ -54,8 +54,9 @@ What the gateway does:
   - It never decrypts TLS: it has no key and no certificate, and passes the
     encrypted bytes on unchanged.
   - With --access-config, it serves tool web interfaces on one HTTP port
-    and can relay user-facing SSH. The file is private JSON. See "Inbound
-    access" in the README. Send SIGHUP to reload the access policy.
+    and can relay user-facing SSH. Inbound access is unavailable on Windows.
+    The private JSON file needs Unix permissions. Send SIGHUP to reload the
+    access policy. See "Inbound access" in the README.
 
 The allow-list is a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:

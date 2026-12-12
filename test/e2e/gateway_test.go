@@ -338,6 +338,7 @@ func TestGatewayProgramShowsHelpWithExamples(t *testing.T) {
 		"  prompt-jail-gateway --listen 10.89.0.2 --allow-list /etc/allow-list\n",
 		"No command of prompt-jail starts the gateway yet",
 		"After startup it prints no messages about traffic.",
+		"Inbound access is unavailable on Windows.",
 		"SIGTERM",
 		"--allow-list bin/allow-list.txt",
 		"  prompt-jail-gateway --listen 127.0.0.1 --dns-port 0 --tls-port 0 --http-port 0\n",
