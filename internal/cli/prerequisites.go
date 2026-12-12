@@ -39,6 +39,7 @@ func checkFailureGuidance(code errorCode) reportGuidance {
 	return reportGuidance{}
 }
 
+// backendCommand builds a command line for one backend or the default selection.
 func backendCommand(command, name string) string {
 	line := "prompt-jail " + command
 	if name != "" {

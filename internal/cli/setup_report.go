@@ -14,6 +14,7 @@ import (
 // guidance off the plan embedded in an interrupted report.
 type setupPreview struct{ setupPlan }
 
+// setupResult pairs the plan and its outcomes with the final inspection.
 type setupResult struct {
 	setupPlan
 	setupInspection
@@ -31,6 +32,7 @@ type interruptedSetupReport struct {
 	restartStatus
 }
 
+// remainingFixes tells the user how to check the effects of an interrupted run.
 func remainingFixes(name string) string {
 	return fmt.Sprintf("See what remains with %q.", setupPreviewCommand(name))
 }

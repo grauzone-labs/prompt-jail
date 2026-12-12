@@ -29,7 +29,7 @@ type setupDefault struct {
 
 // knownBackends registers the three phase 1 backends in the order in which
 // their adapters are built (ADR 0011). Each entry holds the declaration,
-// its checks and any operating system that selects it by default in setup.
+// its prerequisite checks and the systems where setup selects it by default.
 // The two backends that run sandboxes on the workstation can share a
 // folder from it. A Proxmox server is another machine. The backend names
 // come from the concept document.
@@ -131,17 +131,16 @@ for every capability: "yes" where the backend has it, "no" where it does not.
 Below the list, every capability is explained.
 
 Readiness includes the shared workstation checks and the backend's checks.
+Use the first matching result below.
 
-  ready        All checks passed.
-  needs setup  A prerequisite is missing or outdated.
   unknown      A check reported ERROR or the backend has no checks of its own.
+  needs setup  A prerequisite is missing or outdated.
+  ready        All checks passed.
 
-Both reasons for unknown take precedence over needs setup. A backend with
-no checks of its own stays unknown even if a shared prerequisite is missing.
-The list exits 0 for all three results. When no backend is ready, the
-last line in text mode points to setup for the default backend, or to
-doctor on systems without a default. If prerequisite checks are available,
-run the suggested command to review fixes or check prerequisites.
+The list exits 0 for all three results. When no backend is ready, the last
+line names setup for the default backend or doctor if there is no default.
+Check prerequisites by hand if that command has no checks. Compare your
+software and settings with the requirements in the backend's documentation.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -191,8 +190,8 @@ func (r backendReadiness) text() string {
 	return string(r)
 }
 
-// A backend without its own checks cannot be declared ready on shared
-// findings alone. An ERROR also takes precedence over known gaps.
+// readiness treats missing backend checks and ERROR results as unknown,
+// even when a shared prerequisite is missing or outdated.
 func readiness(shared, checks prerequisiteFindings) backendReadiness {
 	if len(checks) == 0 || shared.inspectionFailure() != nil || checks.inspectionFailure() != nil {
 		return readinessUnknown
@@ -231,7 +230,7 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 }
 
 // readinessHint gives the last line to show when no backend is ready.
-// Make the advice conditional if there are no checks for the selection.
+// Point to manual checks when the suggested command has none to run.
 func readinessHint(registry prerequisiteRegistry, operatingSystem string) string {
 	subcommand, backendName, purpose := "doctor", "", "check prerequisites"
 	backends := registry.backends
@@ -241,7 +240,7 @@ func readinessHint(registry prerequisiteRegistry, operatingSystem string) string
 	}
 	command := backendCommand(subcommand, backendName)
 	if !registry.hasChecks(backends...) {
-		return fmt.Sprintf("If prerequisite checks are available, run %q.", command)
+		return fmt.Sprintf("%q has no checks. Check prerequisites by hand.", command)
 	}
 	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }

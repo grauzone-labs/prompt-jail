@@ -692,6 +692,9 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		if !strings.Contains(empty.stdout, "exit 1") || !strings.Contains(empty.stdout, "without running checks") {
 			t.Errorf("%s help must explain what to expect from the examples", command)
 		}
+		if command == "setup" && !strings.Contains(empty.stdout, "A second signal forces exit and may cut off the report.") {
+			t.Error("explain the effect of a second signal on setup's report")
+		}
 		if command == "doctor" && strings.Contains(empty.stdout, "setup --backend podman --dry-run") {
 			t.Error("doctor should not recommend a preview with no checks")
 		}
@@ -776,7 +779,13 @@ func TestSetupAssignsAnOutcomeWhenTheRepairStops(t *testing.T) {
 		}
 		return nil
 	}}}
-	changes.apply(t.Context())
+	var state interruptState
+	if err := state.trackChanges(changes); err != nil {
+		t.Fatal(err)
+	}
+	if err := changes.apply(t.Context(), &state); err != nil {
+		t.Fatal(err)
+	}
 	if got := changes.plan.Steps[0].Outcome; got != fixApplied {
 		t.Errorf("finished repair has outcome %q", got)
 	}
@@ -848,5 +857,34 @@ func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
 	registry.shared = b[0].Prerequisites
 	if help := noChecksHelp(registry); help != "" {
 		t.Errorf("shared checks run for every selection, got %q", help)
+	}
+}
+
+func TestSetupRefusesUntrackedRepairs(t *testing.T) {
+	other := new(interruptState)
+	if err := other.trackChanges(newSetupRun("other")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		state *interruptState
+	}{
+		{"no handler", nil},
+		{"no report", new(interruptState)},
+		{"another report", other},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			changes := newSetupRun("podman")
+			changes.plan.Steps = []setupStep{{Automatic: true, Check: "Tool"}}
+			changes.repairs = []plannedRepair{{stepIndex: 0, apply: func(context.Context) error {
+				t.Fatal("repair ran without its own interrupt report")
+				return nil
+			}}}
+			err := changes.apply(t.Context(), tc.state)
+			code, status := classifyFailure(err)
+			if code != codeInternal || status != 1 || err == nil || !strings.Contains(err.Error(), "interrupt report") || changes.applyStarted {
+				t.Errorf("want internal failure before repairs, got %v, started=%t", err, changes.applyStarted)
+			}
+		})
 	}
 }

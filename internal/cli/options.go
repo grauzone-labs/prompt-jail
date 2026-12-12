@@ -115,6 +115,7 @@ func scanEarlyOptions(root *cobra.Command, args []string) (outputFormat, error) 
 	return formatText, refusal
 }
 
+// takesSeparateValue reports whether the next word belongs to this option.
 // The CLI's only short option is -h, which takes no value.
 func takesSeparateValue(cmd *cobra.Command, word string) bool {
 	name, long := strings.CutPrefix(word, "--")

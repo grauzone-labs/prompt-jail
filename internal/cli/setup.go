@@ -11,8 +11,7 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/backend"
 )
 
-func setupReference() string {
-	return `Confirmation, failures and interrupts:
+const setupReference = `Confirmation, failures and interrupts:
   Setup discards input typed before the question. If your terminal
   cannot discard pending input, setup refuses to ask. If setup cannot
   read your answer, it applies no fixes.
@@ -25,11 +24,9 @@ func setupReference() string {
   and reports each step without rechecking. If a recheck is already in
   progress, setup discards its partial results.
 
-  ` + strings.ReplaceAll(forcedExitHelp, "\n", "\n  ") + `
-
-  An interrupted fix may have started an installer that is still running.
-  Wait for it to finish, then run setup with --dry-run for the same backend
-  to see what remains.
+  A second signal forces exit and may cut off the report. The first signal
+  determines the exit code. An interrupted fix may have started an installer.
+  Wait for it to finish, then run setup with --dry-run for the same backend.
 
 Exit codes:
     0  all checks pass, only a restart remains, or a dry run finds
@@ -52,7 +49,6 @@ JSON fields for scripts:
   When automatic fixes run, each plan step records its "outcome".
   An interrupt during fixes or rechecking leaves "shared" and "checks"
   null. Read "error.details" for repair errors and restart warnings.`
-}
 
 type setupCommand struct {
 	options       *globalOptions
@@ -102,7 +98,7 @@ JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(re
 			return setup.run(cmd, selected, interruptStateFrom(cmd.Context()))
 		},
 	})
-	setHelpReference(cmd, setupReference())
+	setHelpReference(cmd, setupReference)
 	cmd.Flags().StringVar(&name, "backend", "", "Use this `backend` (see defaults above)")
 	cmd.Flags().BoolVar(&setup.yes, "yes", false, "Apply fixes without asking for confirmation")
 	return cmd
@@ -197,9 +193,9 @@ func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration, 
 		if err := setup.approve(cmd, changes.plan); err != nil {
 			return err
 		}
-		advice := "A fix may be incomplete. Wait for any installer to finish before retrying. " + remainingFixes(selected.Name)
-		state.setForcedExitAdvice(advice)
-		changes.apply(ctx)
+		if err := changes.apply(ctx, state); err != nil {
+			return err
+		}
 		// A repair may change the workstation before it fails. Inspect it
 		// again to show what still needs attention.
 		observed, err = setup.registry.inspectSetup(ctx, selected)

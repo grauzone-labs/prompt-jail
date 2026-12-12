@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `If prerequisite checks are available, run "prompt-jail doctor".
+const noDoctorChecksHint = `"prompt-jail doctor" has no checks. Check prerequisites by hand.
 `
 
 // These backends are made up, so that the list also shows what the
@@ -170,10 +170,9 @@ func TestHelpOfTheBackendCommandsExplainsItsWords(t *testing.T) {
 			"Your\nworkstation is the machine you run prompt-jail on",
 			"Readiness includes the shared workstation checks",
 			"the backend has no checks of its own",
-			"Both reasons for unknown take precedence over needs setup.",
-			"even if a shared prerequisite is missing",
+			"Use the first matching result",
+			"Check prerequisites by hand",
 			"The list exits 0 for all three results.",
-			"If prerequisite checks are available",
 		}},
 	} {
 		help := execute(tc.args)
@@ -242,21 +241,43 @@ func uncheckedList(declarations []backend.Declaration) backendListResult {
 	return prerequisiteRegistry{backends: backends}.listBackends(context.Background(), runtime.GOOS)
 }
 
-func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
+func TestGuidanceTracksAvailableChecks(t *testing.T) {
 	b := knownBackends()
 	for i := range b {
 		b[i].DefaultSetupOn = setupDefault{}
 	}
 	b[0].DefaultSetupOn.goos = runtime.GOOS
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
-	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
+	run := func(args ...string) execution {
+		return executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), args)
+	}
+	got := run("backend", "list")
 	if got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") ||
-		!strings.HasSuffix(got.stdout, "If prerequisite checks are available, run \"prompt-jail setup --backend podman\".\n") {
+		!strings.HasSuffix(got.stdout, "\"prompt-jail setup --backend podman\" has no checks. Check prerequisites by hand.\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
-	help := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"setup", "--help"})
+	help := run("setup", "--help")
 	if help.exitCode != 0 || !strings.Contains(help.stdout, "No prerequisite checks are available for podman, proxmox.") {
 		t.Error("setup help should name only the backends with no checks")
+	}
+
+	requireFailure(t, run("setup", "--dry-run", "--output=json"), "no_checks", 1)
+	// Adding the default backend's checks must update every path without
+	// changing the CLI or waiting for the other backends to have checks.
+	b[0].Prerequisites = b[1].Prerequisites
+	if got := run("backend", "list"); got.exitCode != 0 || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "by hand") {
+		t.Errorf("want the setup command now that checks apply: %+v", got)
+	}
+	if help := run("setup", "--help"); !strings.Contains(help.stdout, "No prerequisite checks are available for proxmox.") {
+		t.Error("setup help still includes a backend that has checks")
+	}
+	if got := run("setup", "--dry-run", "--output=json"); got.exitCode != 0 || !strings.Contains(got.stdout, `"plan":`) {
+		t.Errorf("want a preview for the default backend: %+v", got)
+	}
+	got = run("setup", "--output=json")
+	requireFailure(t, got, "confirmation_required", 1)
+	if strings.Contains(got.stdout, "no_checks") {
+		t.Errorf("setup still reports unavailable checks: %+v", got)
 	}
 }
 
@@ -286,7 +307,7 @@ func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `If prerequisite checks are available, run "` + tc.command + `".`
+			hint := `"` + tc.command + `" has no checks. Check prerequisites by hand.`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])

@@ -22,13 +22,16 @@ type interruptReporter interface {
 	interruptFailure(cause error) error
 }
 
+// interruptState connects one command to its signal listener.
 type interruptState struct {
 	// The listener cannot read globalOptions while cobra is still parsing.
 	// Keep the raw fallback until parsing succeeds, then publish the same
 	// flag value that commands use. A partial parse must never replace it.
 	jsonOutput   atomic.Bool
 	forcedAdvice atomic.Pointer[string]
-	reporter     interruptReporter
+	// Only the command goroutine registers, verifies and reads the report.
+	// The listener must never inspect a plan while a repair is updating it.
+	reporter interruptReporter
 }
 
 type interruptStateKey struct{}
@@ -97,6 +100,7 @@ func (state *interruptState) resolveInterrupt(ctx context.Context, result *error
 	}
 }
 
+// interruption records the exit status chosen by the first signal.
 type interruption struct{ status int }
 
 func (e *interruption) Error() string { return "interrupted" }
