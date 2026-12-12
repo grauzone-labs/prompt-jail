@@ -77,7 +77,7 @@ func (e *InvalidDefinition) Error() string {
 	return fmt.Sprintf("catalogue definition %d is invalid", e.Position)
 }
 
-// Report the location without copying unbounded keys or values into errors.
+// documentError reports the location without echoing unbounded keys or values.
 func documentError(err error) error {
 	var syntax *jsontext.SyntacticError
 	if errors.As(err, &syntax) {

@@ -290,7 +290,7 @@ The first line fills the local module cache, including dependencies used only by
 
 The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list`, catalogue and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, and connection refusals.
 
-The catalogue tests in `test/e2e` also build a CLI with a signed baseline and a catalogue server on loopback. They check both list commands, rejection of changed content and use of the baseline when the server is unreachable. The tests in `internal/catalogue` check the signed baseline, the bytes and digest of each entry, and how the CLI handles proxy failures.
+The catalogue tests in `test/e2e` also build a CLI with a signed baseline and a catalogue server on loopback. They check both list commands, rejection of changed content and use of the baseline when the server is unreachable. The tests in `internal/catalogue` check the signed baseline, the bytes and digest of each entry, and how catalogue downloads handle proxy failures.
 
 The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands. They exercise `doctor` and `setup` with example prerequisite checks, including checks that use temporary folders. Some preview tests construct definitions that the parser would reject and check that the preview escapes their values.
 

@@ -31,7 +31,8 @@ const (
 	hostileVersion = "v9\x1b[31m\u202e\u0085\x7f"
 )
 
-// The tests run three builds of the programs, each with a pjail alias.
+// TestMain prepares three shared builds, each with a pjail alias.
+// Tests that need a specific catalogue server build their own CLI.
 var (
 	// releaseBuild is stamped with releaseVersion, the way a release is built.
 	releaseBuild string
@@ -42,7 +43,7 @@ var (
 	hostileBuild string
 )
 
-// builds lists every build: its name, where its folder is kept, and its
+// builds lists each shared build: its name, where its folder is kept, and its
 // build flags.
 var builds = []struct {
 	name   string

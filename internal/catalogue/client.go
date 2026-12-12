@@ -12,7 +12,7 @@ import (
 //go:embed baseline.json
 var baseline []byte
 
-// The source build has no catalogue server. A release supplies the URL
+// serverSettings holds null in source builds. A release supplies the URL
 // and trust root together with the signed baseline in one Go overlay.
 // Server settings are never read from a downloaded document.
 //
@@ -36,13 +36,16 @@ var ErrRemote = errors.New("catalogue download failed")
 type Options struct {
 	// Offline prevents all network requests.
 	Offline bool
+	// AllowFallback permits an automatic switch to the baseline on an
+	// outage. Without it, a failed download always returns an error.
+	AllowFallback bool
 }
 
 // Load verifies the embedded baseline and, in a configured build, tries to
 // fetch the catalogue over HTTPS. Both use the same pinned public key.
 // Offline mode skips the request and still verifies the baseline.
 //
-// An unavailable server returns the verified baseline with a nil error
+// With AllowFallback, an outage returns the verified baseline with no error
 // and Source() == Fallback. Callers must check Source() before relying
 // on a download, particularly when selecting a definition to install.
 func Load(ctx context.Context, options Options) (Revision, error) {
@@ -50,14 +53,14 @@ func Load(ctx context.Context, options Options) (Revision, error) {
 	if err := json.Unmarshal(serverSettings, &settings, json.RejectUnknownMembers(true)); err != nil {
 		return Revision{}, errors.New("invalid embedded catalogue server settings")
 	}
-	c := client{server: settings, baseline: baseline, offline: options.Offline}
+	c := client{server: settings, baseline: baseline, options: options}
 	return c.load(ctx)
 }
 
 type client struct {
 	server    *server
 	baseline  []byte
-	offline   bool
+	options   Options
 	transport http.RoundTripper
 }
 
@@ -81,7 +84,7 @@ func (c client) load(ctx context.Context) (Revision, error) {
 		embedded.source = Unconfigured
 		return embedded, nil
 	}
-	if c.offline {
+	if c.options.Offline {
 		embedded.source = Offline
 		return embedded, nil
 	}
@@ -89,7 +92,7 @@ func (c client) load(ctx context.Context) (Revision, error) {
 	if ctx.Err() != nil {
 		return Revision{}, ctx.Err()
 	}
-	if errors.Is(err, errUnavailable) {
+	if c.options.AllowFallback && errors.Is(err, errUnavailable) {
 		embedded.source = Fallback
 		return embedded, nil
 	}

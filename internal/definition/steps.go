@@ -30,16 +30,6 @@ type Step interface {
 	RequiredFiles() []string
 }
 
-// RequiredFiles lists the relative paths that typed steps read from the
-// definition folder, sorted by name and with each path listed once.
-func (d *Definition) RequiredFiles() []string {
-	var paths []string
-	for _, step := range d.Steps {
-		paths = append(paths, step.RequiredFiles()...)
-	}
-	return sortedOnce(paths)
-}
-
 // PackagesStep installs packages of the distribution, each in one exact
 // version.
 type PackagesStep struct {

@@ -25,9 +25,9 @@ func TestCatalogueGuideMatchesJSONOutput(t *testing.T) {
 	if len(blocks) != 1 {
 		t.Fatalf("got %d JSON examples, want one", len(blocks))
 	}
-	got := run(t, releaseBuild, "pjail", "module", "list", "--output", "json")
+	got := promptJail(t, "module", "list", "--output", "json")
 	if got != (invocation{stdout: blocks[0]}) {
-		t.Errorf("pjail module list --output json = %v, guide shows %q", got, blocks[0])
+		t.Errorf("prompt-jail module list --output json = %v, guide shows %q", got, blocks[0])
 	}
 }
 
@@ -185,7 +185,7 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Exercise the release build with a signed, non-empty baseline. Its
+	// Configure this build with a signed, non-empty baseline. Its
 	// definitions differ from the remote ones so a fallback is visible.
 	fixture.embedded = []byte(`{"schema":1,"version":2,"definitions":[` +
 		`{"yaml":"schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\n"},` +
