@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"strconv"
 	"syscall"
@@ -175,6 +176,8 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		return commandline.ExitOK
 	case flags.NArg() > 0:
 		return usage("unexpected argument %q: prompt-jail-gateway takes options only", flags.Arg(0))
+	case runtime.GOOS == "windows" && flags.Changed("access-config"):
+		return usage("inbound access is unavailable on Windows. Omit --access-config to run egress")
 	case len(o.listen) == 0:
 		return usage("option --listen is missing: give the address on which the gateway listens, such as 127.0.0.1 on your workstation")
 	case flags.Changed("allow-list") && o.allowList == "":

@@ -421,6 +421,20 @@ func TestGatewayProgramRefusesACommandLineItDoesNotUnderstand(t *testing.T) {
 	}
 }
 
+func TestGatewayProgramRefusesAccessConfigurationOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("inbound access is unavailable on Windows")
+	}
+	got := gatewayProgram(t, "--listen", "127.0.0.1", "--access-config", "access.json")
+	want := invocation{
+		stderr:   "prompt-jail-gateway: inbound access is unavailable on Windows. Omit --access-config to run egress\n" + `Run "prompt-jail-gateway --help" for usage.` + "\n",
+		exitCode: 2,
+	}
+	if got != want {
+		t.Errorf("--access-config on Windows = %v, want %v", got, want)
+	}
+}
+
 func TestGatewayProgramThatCannotStartSaysWhy(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the messages hold the words of the system, which this test knows for Linux")

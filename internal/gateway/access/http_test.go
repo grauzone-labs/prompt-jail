@@ -320,6 +320,11 @@ func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 			t.Errorf("reload with route %q = %v, want %q", host, err, want)
 		}
 	}
+	rejected.Routes = map[string]uint16{"Editor.sandbox.localhost": 8080, "editor.sandbox.localhost.": 8081}
+	wantDuplicate := `access routes "Editor.sandbox.localhost" and "editor.sandbox.localhost." name the same host after ignoring case and a trailing dot`
+	if err := server.Update(rejected); err == nil || err.Error() != wantDuplicate {
+		t.Errorf("reload with duplicate routes = %v, want %q", err, wantDuplicate)
+	}
 	rejected.Routes = nil
 	rejected.Listen = netip.MustParseAddrPort("127.0.0.4:0")
 	if err := server.Update(rejected); err == nil || !strings.Contains(err.Error(), "when the access listener opens") {
