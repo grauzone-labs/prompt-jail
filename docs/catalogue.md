@@ -67,7 +67,7 @@ or use `--offline` to list the baseline.
 | --- | --- |
 | The download passes all checks. | The command shows the verified download from the catalogue server. |
 | The server or proxy is unreachable, or the request times out before a reply. | The command shows the embedded baseline. |
-| The connection closes before a reply, even while the CLI is setting up a secure connection. | The command shows the embedded baseline. |
+| The connection closes before a reply, including during the TLS handshake that sets up the secure connection. | The command shows the embedded baseline. |
 | The server cancels just the catalogue request while keeping the connection open, or sends a plain HTTP reply to an HTTPS request. | The command fails with exit code 1. |
 | The certificate is invalid, or the server or proxy redirects the request or returns an HTTP error such as 503 (service unavailable). | The command fails with exit code 1. |
 | The reply is malformed or incomplete, reading it takes longer than the time limit, or verification fails. | The command fails with exit code 1. |
@@ -186,16 +186,17 @@ from the local key pair independently of the catalogue server. Both the
 embedded baseline and every download must verify with that key. A key
 mismatch makes both list commands fail, even with `--offline`.
 
-The overlay replaces two build inputs. The first, `server.json`, contains
-the URL and the base64-encoded DER public key. The second, `baseline.json`,
-is a copy of the signed response. Before building, run the focused test
-with the same overlay on the build machine. It requires a configured
-catalogue server and checks the signed baseline offline. It reports the
-size of the complete signed response and how many bytes remain before
+The overlay supplies the URL and base64-encoded DER public key in
+`server.json` and uses the signed `catalogue.json` as `baseline.json`.
+The following offline check requires a configured server, verifies the
+baseline and reports the response size and how many bytes remain before
 the size limit.
 
-Before publishing each new revision, use its signed `catalogue.json`
-as the overlay's `baseline.json` and run the following check.
+Run the check before publishing each catalogue revision and before
+building each configured CLI. When publishing and building together,
+one run on the build machine covers both if the overlay and its inputs
+stay unchanged. For a catalogue-only update, check the new revision
+and skip the CLI build.
 
 ```sh
 (
