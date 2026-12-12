@@ -17,7 +17,7 @@ The code is one of a closed, documented set, each naming what a script would do 
 - **One envelope for every document** (`{"ok":…,"result":…,"error":…}`). Rejected: breaks every documented success shape for no gain over the `"error"` key and the exit code.
 - **A bare `{"error":…}` failure without the report.** Rejected: a failed `doctor` or `setup` would lose its observations.
 - **Failure JSON on stderr, success on stdout.** Rejected: keeps the text-mode split, but a script has to capture and parse two streams.
-- **Text error on stderr plus failure JSON on stdout.** Rejected: changes what stdout means while printing every message twice.
+- **Text error on stderr plus failure JSON on stdout.** Rejected: this prints the failure twice. A script that combines the two streams with `2>&1` would receive invalid JSON.
 
 ## Consequences
 

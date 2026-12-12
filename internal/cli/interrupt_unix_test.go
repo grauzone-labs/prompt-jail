@@ -47,6 +47,7 @@ type interruptScenario struct {
 func TestInterrupt(t *testing.T) {
 	child := os.Getenv("PROMPT_JAIL_INTERRUPT_TEST")
 	for _, tc := range []interruptScenario{
+		{name: "doctor-twice-text", signal: syscall.SIGINT, exit: 130, point: duringDoctor, text: true, twice: true},
 		{name: "doctor-json", signal: syscall.SIGINT, exit: 130, point: duringDoctor},
 		{name: "setup-json", signal: syscall.SIGINT, exit: 130},
 		{name: "setup-initial-json", signal: syscall.SIGINT, exit: 130, point: duringInitialCheck},
@@ -80,10 +81,16 @@ func TestInterrupt(t *testing.T) {
 				if stdout.Len() != 0 || (!tc.text && stderr.Len() != 0) {
 					t.Errorf("second signal: %s %s", &stdout, &stderr)
 				}
+				if tc.point == duringDoctor {
+					if stderr.String() != "prompt-jail: interrupted again.\n" {
+						t.Errorf("doctor should not give setup advice: %s", &stderr)
+					}
+					return
+				}
 				if tc.text {
 					_, warning, found := strings.Cut(stderr.String(), "prompt-jail: interrupted again.")
-					if !found || strings.Count(warning, "\n") != 1 || !strings.Contains(warning, "a fix may be incomplete") ||
-						!strings.Contains(warning, "Wait for any installer") || !strings.Contains(warning, "prompt-jail setup --backend <name> --dry-run") {
+					if !found || strings.Count(warning, "\n") != 1 || !strings.Contains(warning, "A fix may be incomplete") ||
+						!strings.Contains(warning, "Wait for any installer") || !strings.Contains(warning, "prompt-jail setup --backend podman --dry-run") {
 						t.Errorf("missing forced exit guidance: %s", &stderr)
 					}
 				}

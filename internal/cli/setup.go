@@ -133,7 +133,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	}
 	onInterrupt(ctx, func(cause error) error {
 		return setupInterrupt(fmt.Errorf("%w. No fixes were applied", cause), selected.Name)
-	})
+	}, "")
 	observed, err := registry.inspectSetup(ctx, selected)
 	if err != nil {
 		return err
@@ -162,7 +162,8 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 				return err
 			}
 		}
-		onInterrupt(ctx, plan.interruptReport)
+		advice := fmt.Sprintf("A fix may be incomplete. Wait for any installer to finish, then run %q before retrying.", setupPreviewCommand(selected.Name))
+		onInterrupt(ctx, plan.interruptReport, advice)
 		applyErr = plan.apply(ctx)
 		// A repair may change the workstation before it fails. Inspect it
 		// again to show what still needs attention.
@@ -171,8 +172,13 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 			return err
 		}
 	}
-	report := setupResult{setupPlan: plan, setupInspection: observed, applyFailed: applyErr != nil}
-	report.markRestarts()
+	report := setupResult{
+		setupPlan: plan, setupInspection: observed,
+		restartStatus: plan.restarts(), applyFailed: applyErr != nil,
+	}
+	if report.RestartRequired {
+		report.markPendingRestarts()
+	}
 	if applyErr != nil {
 		applyErr = fmt.Errorf("%w. Resolve the error, then run %q again to retry available fixes", applyErr, backendCommand("setup", selected.Name))
 		return &failedReport{withCode(codeRepairFailed, applyErr), report}
@@ -410,26 +416,50 @@ func (i setupInspection) report() prerequisiteReport {
 type setupResult struct {
 	setupPlan
 	setupInspection
-	RestartRequired     bool `json:"restart_required"`
-	restartUncertain    bool
+	restartStatus
 	applyFailed         bool
-	interrupted         bool
 	previewAfterRestart bool
 }
 
-func (r *setupResult) markRestarts() {
-	for _, step := range r.Steps {
+// interruptedSetupReport has no final inspection. Its two nil lists
+// encode as null, distinct from an inspection with no findings (ADR 0025).
+type interruptedSetupReport struct {
+	setupPlan
+	Shared prerequisiteFindings `json:"shared"`
+	Checks prerequisiteFindings `json:"checks"`
+	restartStatus
+}
+
+// restartStatus depends on what the repairs did, even without a recheck.
+type restartStatus struct {
+	RestartRequired  bool `json:"restart_required"`
+	restartUncertain bool
+}
+
+func (p setupPlan) restarts() restartStatus {
+	var status restartStatus
+	for _, step := range p.Steps {
 		if !step.RequiresRestart {
 			continue
 		}
 		if outcomeDescriptions[step.Outcome].changeUncertain {
-			r.restartUncertain = true
+			status.restartUncertain = true
 		}
 		if step.Outcome == fixApplied {
-			r.RestartRequired = true
-			if finding := r.findingForStep(step); finding != nil && finding.unmet() && step.matchesFix(*finding) {
-				finding.RestartPending = true
-			}
+			status.RestartRequired = true
+		}
+	}
+	return status
+}
+
+// Only a matching unmet prerequisite can be waiting for a restart.
+func (r *setupResult) markPendingRestarts() {
+	for _, step := range r.Steps {
+		if !step.RequiresRestart || step.Outcome != fixApplied {
+			continue
+		}
+		if finding := r.findingForStep(step); finding != nil && finding.unmet() && step.matchesFix(*finding) {
+			finding.RestartPending = true
 		}
 	}
 }
@@ -460,9 +490,6 @@ func (findings prerequisiteFindings) setupFailure() error {
 }
 
 func (r setupResult) text() string {
-	if r.interrupted {
-		return r.interruptedText()
-	}
 	report := r.setupInspection.report()
 	if !r.hasAutomaticSteps() {
 		status := "No automatic fixes to apply."
@@ -509,7 +536,7 @@ func (r setupResult) text() string {
 
 // Interrupted reports describe only the approved plan and its outcomes.
 // There is no final inspection from which to infer the workstation's state.
-func (r setupResult) interruptedText() string {
+func (r interruptedSetupReport) text() string {
 	var b strings.Builder
 	b.WriteString("Setup results")
 	for _, step := range r.Steps {
@@ -563,9 +590,7 @@ func confirmationRequired(message string) error {
 }
 
 func (plan *setupPlan) interruptReport(cause error) error {
-	// Null lists distinguish an unavailable recheck from an empty one.
-	report := setupResult{setupPlan: *plan, interrupted: true}
-	report.markRestarts()
+	report := interruptedSetupReport{setupPlan: *plan, Shared: nil, Checks: nil, restartStatus: plan.restarts()}
 	diagnostic := setupInterrupt(cause, plan.Backend)
 	var details []string
 	for _, step := range plan.Steps {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"slices"
@@ -148,8 +149,7 @@ With --output json, "backends" lists each backend's "name", "description",
   pjail backend list --output json`,
 		Args: noArguments,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			report := registry.inspect(cmd.Context(), registry.backends)
-			return options.print(cmd.OutOrStdout(), newBackendListResult(registry.backends, report))
+			return options.print(cmd.OutOrStdout(), registry.listBackends(cmd.Context()))
 		},
 	})
 }
@@ -175,13 +175,13 @@ type listedBackend struct {
 type backendReadiness string
 
 const (
-	backendReady     backendReadiness = "ready"
-	needsSetup       backendReadiness = "needs_setup"
-	readinessUnknown backendReadiness = "unknown"
+	readinessReady      backendReadiness = "ready"
+	readinessNeedsSetup backendReadiness = "needs_setup"
+	readinessUnknown    backendReadiness = "unknown"
 )
 
 func (r backendReadiness) text() string {
-	if r == needsSetup {
+	if r == readinessNeedsSetup {
 		return "needs setup"
 	}
 	return string(r)
@@ -194,15 +194,17 @@ func readiness(shared, checks prerequisiteFindings) backendReadiness {
 		return readinessUnknown
 	}
 	if slices.ContainsFunc(shared, prerequisiteFinding.unmet) || slices.ContainsFunc(checks, prerequisiteFinding.unmet) {
-		return needsSetup
+		return readinessNeedsSetup
 	}
-	return backendReady
+	return readinessReady
 }
 
-func newBackendListResult(backends []backendRegistration, report prerequisiteReport) backendListResult {
+// listBackends pairs the declarations with their findings in registry order.
+func (registry prerequisiteRegistry) listBackends(ctx context.Context) backendListResult {
+	report := registry.inspect(ctx, registry.backends)
 	result := backendListResult{Backends: []listedBackend{}}
 	anyReady := false
-	for i, declared := range backends {
+	for i, declared := range registry.backends {
 		listed := listedBackend{
 			Name:         declared.Name,
 			Readiness:    readiness(report.Shared, report.Backends[i].Checks),
@@ -214,33 +216,40 @@ func newBackendListResult(backends []backendRegistration, report prerequisiteRep
 				listed.Capabilities = append(listed.Capabilities, capability)
 			}
 		}
-		anyReady = anyReady || listed.Readiness == backendReady
+		anyReady = anyReady || listed.Readiness == readinessReady
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
-		result.hint = readinessHint(backends, report)
+		selected, _ := defaultSetupBackend(registry.backends, runtime.GOOS)
+		result.hint = report.readinessHint(selected.Name)
 	}
 	return result
 }
 
 // readinessHint points to setup where it has a default, otherwise to doctor.
 // Distinguish a missing check from a prerequisite that needs attention.
-func readinessHint(backends []backendRegistration, report prerequisiteReport) string {
+func (report prerequisiteReport) readinessHint(defaultName string) string {
 	command, purpose := "prompt-jail doctor", "check prerequisites"
-	hasChecks := len(report.findings()) > 0
-	if selected, ok := defaultSetupBackend(backends, runtime.GOOS); ok {
-		command = backendCommand("setup", selected.Name)
+	var hasChecks bool
+	if defaultName == "" {
+		hasChecks = len(report.findings()) > 0
+	} else {
+		command = backendCommand("setup", defaultName)
 		purpose = "review and apply fixes"
 		hasChecks = slices.ContainsFunc(report.Backends, func(b backendReport) bool {
-			return b.Backend == selected.Name && len(b.Checks) > 0
+			return b.Backend == defaultName && len(b.Checks) > 0
 		})
 		if !hasChecks && len(report.Shared) > 0 {
 			hasChecks = true
-			purpose = "review only shared prerequisites"
+			purpose = "review only the workstation prerequisites shared by all backends"
 		}
 	}
 	if !hasChecks {
-		return fmt.Sprintf("No prerequisite checks are available for %q.", command)
+		target := ""
+		if defaultName != "" {
+			target = " for " + defaultName
+		}
+		return fmt.Sprintf("No backend is confirmed ready. This version has no prerequisite checks%s, so %q has nothing to check.", target, command)
 	}
 	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }

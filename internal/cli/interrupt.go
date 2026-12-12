@@ -12,11 +12,12 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
 )
 
-// The signal goroutine reads only jsonOutput. The command goroutine owns
+// The signal goroutine reads only atomic values. The command goroutine owns
 // buildError, which preserves the account of repairs until publication.
 type interruptState struct {
-	jsonOutput atomic.Bool
-	buildError func(error) error
+	jsonOutput   atomic.Bool
+	forcedAdvice atomic.Pointer[string]
+	buildError   func(error) error
 }
 
 type interruptStateKey struct{}
@@ -27,9 +28,14 @@ func interruptStateFrom(ctx context.Context) *interruptState {
 	return state
 }
 
-func onInterrupt(ctx context.Context, buildError func(error) error) {
+// onInterrupt keeps one registration for the current command. A new call
+// replaces it as setup moves from inspection to applying the plan. Only a
+// graceful interrupt uses the callback, which can read live repair state.
+// The signal goroutine gets immutable advice for a forced exit.
+func onInterrupt(ctx context.Context, buildError func(error) error, forcedAdvice string) {
 	if state := interruptStateFrom(ctx); state != nil {
 		state.buildError = buildError
+		state.forcedAdvice.Store(&forcedAdvice)
 	}
 }
 
@@ -69,8 +75,11 @@ func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) 
 				return
 			case <-signals:
 				if !state.jsonOutput.Load() {
-					fmt.Fprintln(stderr, "prompt-jail: interrupted again. If setup was running, a fix may be incomplete. "+
-						`Wait for any installer to finish, then run "prompt-jail setup --backend <name> --dry-run" for the same backend before retrying.`)
+					line := "prompt-jail: interrupted again."
+					if advice := state.forcedAdvice.Load(); advice != nil && *advice != "" {
+						line += " " + *advice
+					}
+					fmt.Fprintln(stderr, line)
 				}
 				os.Exit(status)
 			}

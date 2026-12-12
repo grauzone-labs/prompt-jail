@@ -6,10 +6,8 @@ import (
 	"testing"
 )
 
-// backendListText is what "backend list" prints: each backend with its
-// description and with each capability, then what the capabilities mean,
-// then the next command on Linux.
-const backendListText = `BACKEND  DESCRIPTION                            SHARED-FOLDERS  READINESS
+// backendListTable is the same on every operating system.
+const backendListTable = `BACKEND  DESCRIPTION                            SHARED-FOLDERS  READINESS
 podman   Podman on Linux                        yes             unknown
 wslc     WSL Containers on Windows 11           yes             unknown
 proxmox  LXC containers on a Proxmox VE server  no              unknown
@@ -17,7 +15,10 @@ proxmox  LXC containers on a Proxmox VE server  no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-No prerequisite checks are available for "prompt-jail setup --backend podman".
+`
+
+// The README shows the Linux example.
+const backendListText = backendListTable + `No backend is confirmed ready. This version has no prerequisite checks for podman, so "prompt-jail setup --backend podman" has nothing to check.
 `
 
 const backendListJSON = `{"backends":[` +
@@ -34,9 +35,11 @@ func TestBackendListShowsEachBackendWithItsCapabilities(t *testing.T) {
 			switch runtime.GOOS {
 			case "linux":
 			case "windows":
-				text = strings.Replace(text, "--backend podman", "--backend wslc", 1)
+				text = backendListTable + `No backend is confirmed ready. This version has no prerequisite checks for wslc, so "prompt-jail setup --backend wslc" has nothing to check.
+`
 			default:
-				text = strings.Replace(text, "prompt-jail setup --backend podman", "prompt-jail doctor", 1)
+				text = backendListTable + `No backend is confirmed ready. This version has no prerequisite checks, so "prompt-jail doctor" has nothing to check.
+`
 			}
 			want := invocation{stdout: text}
 			if got != want {

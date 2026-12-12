@@ -68,7 +68,7 @@ type failedReport struct {
 
 func (r *failedReport) Unwrap() error { return r.error }
 
-func printJSONFailure(stdout io.Writer, err error) error {
+func printJSONFailure(stdout io.Writer, code errorCode, err error) error {
 	// Preserve the report's fields, including nested objects and large numbers,
 	// without a list of the commands that can produce a failure report.
 	document := make(map[string]json.RawMessage)
@@ -82,7 +82,7 @@ func printJSONFailure(stdout io.Writer, err error) error {
 			return decodeErr
 		}
 	}
-	problem, encodeErr := encodeJSON(describeFailure(err))
+	problem, encodeErr := encodeJSON(describeFailure(code, err))
 	if encodeErr != nil {
 		return encodeErr
 	}

@@ -139,21 +139,6 @@ func printError(stderr io.Writer, err error) {
 	}
 }
 
-// exitCode returns the exit code that reports err.
-func exitCode(err error) int {
-	var usage *usageError
-	var interrupted *interruption
-	switch {
-	case err == nil:
-		return commandline.ExitOK
-	case errors.As(err, &interrupted):
-		return interrupted.status
-	case errors.As(err, &usage):
-		return commandline.ExitUsage
-	}
-	return commandline.ExitFailure
-}
-
 // errorCode indexes the catalogue. Only the names in errorCodes are part
 // of the JSON contract (ADR 0024).
 type errorCode uint8
@@ -214,22 +199,27 @@ func (e *codedError) Unwrap() error { return e.error }
 // withCode attaches the JSON name of a failure without changing its text.
 func withCode(code errorCode, err error) error { return &codedError{code, err} }
 
-// describeFailure maps command errors to the failure object in ADR 0024.
-// An interrupted operation takes precedence over any underlying failure.
-func describeFailure(err error) jsonFailure {
-	code := codeInternal
+// classifyFailure pairs a failure code with its process status (ADR 0024).
+// An interruption takes precedence over any underlying command error.
+func classifyFailure(err error) (errorCode, int) {
 	var interrupted *interruption
 	var usage *usageError
 	var coded *codedError
-	var detailed *detailedError
 	switch {
 	case errors.As(err, &interrupted):
-		code = codeInterrupted
+		return codeInterrupted, interrupted.status
 	case errors.As(err, &usage):
-		code = codeUsage
+		return codeUsage, commandline.ExitUsage
 	case errors.As(err, &coded):
-		code = coded.code
+		return coded.code, commandline.ExitFailure
+	default:
+		return codeInternal, commandline.ExitFailure
 	}
+}
+
+// describeFailure preserves the message and individual detail lines for JSON.
+func describeFailure(code errorCode, err error) jsonFailure {
+	var detailed *detailedError
 	problem := jsonFailure{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
 	if errors.As(err, &detailed) {
 		problem.Details = append(problem.Details, detailed.details...)
