@@ -1,0 +1,83 @@
+package catalogue
+
+import (
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"testing/iotest"
+)
+
+// Exercise the messages quoted in the error reference without tying the
+// wording of the recovery advice to the implementation.
+func TestCatalogueErrorGuide(t *testing.T) {
+	guide, err := os.ReadFile("../../docs/catalogue-errors.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var messages strings.Builder
+	record := func(err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("expected an error for the guide example")
+		}
+		messages.WriteString(err.Error())
+		messages.WriteByte('\n')
+	}
+	for _, err := range []error{
+		ErrConnection, ErrCertificate, ErrUnavailable,
+		&dialError{cause: &net.DNSError{}}, &dialError{cause: io.EOF},
+		proxyStatusError(403), proxyStatusError(407),
+		checkFiles([]string{"requirements.txt"}, nil),
+		checkFiles(nil, map[string][]byte{"extra": {}}),
+		checkFiles(nil, map[string][]byte{"a:b": {}}),
+		checkRevisionOrder(Revision{version: 1}, Revision{version: 2}),
+		checkRevisionOrder(Revision{version: 2, documentDigest: [32]byte{1}}, Revision{version: 2}),
+		documentError(io.EOF),
+	} {
+		record(err)
+	}
+	for _, status := range []int{200, 301, 302, 303, 307, 308, 401, 403, 404, 500, 502, 503, 504} {
+		// A 200 response with a broken body exercises the read error.
+		c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: status, Body: io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))}, nil
+		}))
+		_, err := c.load(t.Context())
+		record(err)
+	}
+
+	const header = `{"purpose":"prompt-jail/catalogue",`
+	const module = `{"yaml":"schema: 1\nkind: module\nname: example\nversion: '1'\ndescription: Example\n"}`
+	for _, doc := range []string{
+		`{`, `{"extra":1}`, `{"schema":false}`, `{"schema":1,"schema":1}`, `{}`,
+		header + `"schema":0}`, header + `"schema":2}`, header + `"schema":1}`,
+		header + `"schema":1,"version":1,"definitions":[{}]}`,
+		header + `"schema":1,"version":1,"definitions":[` + module + `,` + module + `]}`,
+	} {
+		_, err := parse([]byte(doc))
+		record(err)
+	}
+	tampered := baselineWithMetadata(t, func(envelope, _ map[string]any) {
+		envelope["catalogue"] = []byte("changed")
+	})
+	for _, body := range [][]byte{nil, []byte(`{"catalogue":"e30="}`), tampered, make([]byte, maxDownload+1)} {
+		_, err := (client{baseline: body}).load(t.Context())
+		record(err)
+	}
+
+	// Inline code in the reference quotes diagnostics, commands or settings.
+	for i, excerpt := range strings.Split(string(guide), "`") {
+		if i%2 == 0 {
+			continue
+		}
+		switch excerpt {
+		case "prompt-jail", "prompt-jail version", "--offline", "HTTPS_PROXY", "NO_PROXY":
+			continue
+		}
+		if !strings.Contains(messages.String(), excerpt) {
+			t.Errorf("no catalogue diagnostic contains guide excerpt %q", excerpt)
+		}
+	}
+}

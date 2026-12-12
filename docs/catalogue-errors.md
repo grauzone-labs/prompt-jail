@@ -1,7 +1,12 @@
 # Catalogue errors and warnings
 
-If a [list command](catalogue.md) fails, retry with `--offline` to see the embedded baseline.
-If that fails too, see [Build errors](#build-errors). Sign in to your network if required before retrying online.
+When you [list agents or modules](catalogue.md), check whether a list appeared.
+
+- **Warning with a list (exit 0).** You already have the embedded baseline.
+  It may be out of date. See [connection warnings](#connection-warnings).
+- **Error with no list (exit 1).** Retry with `--offline` to see the baseline.
+  If that fails too, see [build errors](#build-errors). Sign in to your network
+  if required before retrying online.
 
 Your **CLI provider** distributed your copy of `prompt-jail`. The **catalogue publisher**
 serves the signed revisions. If you don’t know who publishes the signed catalogue,

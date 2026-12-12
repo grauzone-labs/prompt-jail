@@ -38,9 +38,10 @@ Run `prompt-jail module list --offline --output json`. For `server_configured`,
 error and shows the possibly outdated baseline.
 
 **Error with no list (exit 1).** Retry with `--offline` to see the baseline.
-If that fails too, [check your build](catalogue-errors.md#build-errors). HTTP
-errors, redirects, certificate failures, unexpected replies, incomplete data
-and failed verification stop the command. Sign in if your network requires it.
+HTTP errors, redirects, certificate failures, unexpected replies, incomplete
+data and failed verification stop the command. Sign in if your network requires it.
+If `--offline` fails too, ask whoever supplied your CLI for a corrected build
+or [check your own build](catalogue-build.md#build-errors).
 
 [Find your message, proxy settings or support contact](catalogue-errors.md).
 

@@ -486,6 +486,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `docs/adr` | Architecture decision records. |
 | `docs/catalogue.md` | How to list components and troubleshoot downloads. |
 | `docs/catalogue-build.md` | How to sign the catalogue and build and test a configured CLI. |
+| `docs/catalogue-errors.md` | Catalogue warnings, error messages and recovery steps. |
 | `docs/concept` | The concept document. |
 | `docs/definitions.md` | The format of a definition and its preview. |
 | `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |
