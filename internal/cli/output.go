@@ -61,7 +61,6 @@ func printReport(w io.Writer, r result) error {
 type failedReport struct {
 	error
 	report result
-	next   string // optional next step after the diagnostic
 }
 
 func (r *failedReport) Unwrap() error { return r.error }

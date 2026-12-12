@@ -14,7 +14,7 @@ func newDoctorCommand(options *globalOptions, registry prerequisiteRegistry) *co
 		Short: "Check what you need before using a backend",
 		Long: `Check what you need before using a backend to run sandboxes. A backend is
 a technology that runs sandboxes, such as Podman on Linux. Prerequisites
-include installed programs and system settings the backend needs.` + explanation + installation + `
+include installed programs and system settings the backend needs.` + explanation + `
 
 Doctor runs the workstation checks that apply to every backend, plus the
 checks available for each backend. Use --backend to select one backend.
@@ -47,7 +47,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 				selected = []backendRegistration{registered}
 			}
 			if !registry.hasChecks(selected...) {
-				return noChecksError(cmd.Name(), name)
+				return &noChecksError{command: cmd.Name(), backend: name}
 			}
 			report := doctorResult{registry.inspect(cmd.Context(), selected)}
 			if err := report.findings().inspectionFailure(); err != nil {
@@ -56,6 +56,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 			return options.print(cmd.OutOrStdout(), report)
 		},
 	})
+	setPrerequisiteHelp(cmd, installation, "")
 	cmd.Flags().StringVar(&name, "backend", "", "Check this `backend` (default: all)")
 	return cmd
 }

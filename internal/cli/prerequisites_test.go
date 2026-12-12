@@ -640,10 +640,17 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 	got := execute([]string{"setup", "--help"})
 	usage, fields, found := strings.Cut(got.stdout, "JSON fields for scripts")
 	beforeUsage, reference, hasUsage := strings.Cut(usage, "Usage:")
+	if !strings.Contains(beforeUsage, "Ctrl-C") || !strings.Contains(beforeUsage, "without rechecking") {
+		t.Error("explain how Ctrl-C affects fixes before the usage and options")
+	}
 	if !hasUsage || strings.Contains(beforeUsage, "https://") || !strings.Contains(reference, "podman.io/docs/installation") ||
-		strings.Contains(beforeUsage, "Setup exits") || !strings.Contains(reference, "Setup exits") ||
-		!strings.Contains(reference, "Ctrl-C") {
-		t.Errorf("want installation links, exit codes and interrupts after usage: %s", got.stdout)
+		!strings.Contains(reference, "Exit codes:") || !strings.Contains(reference, "130") || !strings.Contains(reference, "143") {
+		t.Errorf("want installation links and exit codes after usage: %s", got.stdout)
+	}
+	for _, heading := range []string{"Installation guides", "Exit codes", "JSON fields for scripts"} {
+		if !strings.Contains(got.stdout, heading+":\n  ") {
+			t.Errorf("want content directly under %q in setup help", heading)
+		}
 	}
 	if got.exitCode != 0 || !found || !strings.Contains(usage, "Options for every command") ||
 		!strings.Contains(fields, "backend_checks_available") {
@@ -656,12 +663,16 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		args := []string{command, "--help"}
 		empty := executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), args)
 		const unavailable = "This version has no prerequisite checks"
+		if !strings.HasSuffix(empty.stdout, "\n") {
+			t.Errorf("%s help must end on a complete line", command)
+		}
 		intro, guides, found := strings.Cut(empty.stdout, "Installation guides:")
 		if !found || !strings.Contains(intro, `See "Installation guides" below`) ||
-			strings.Contains(intro, "prompt-jail backend list") || !strings.Contains(guides, "https://podman.io/docs/installation") {
+			!strings.Contains(intro, "Options for every command:") || !strings.Contains(guides, "https://podman.io/docs/installation") {
 			t.Errorf("%s help should point directly to installation guides: %s", command, empty.stdout)
 		}
-		if empty.exitCode != 0 || !strings.Contains(empty.stdout, unavailable) || !strings.Contains(empty.stdout, "readiness is unknown") || !strings.Contains(empty.stdout, "meets the prerequisites") {
+		if empty.exitCode != 0 || !strings.Contains(empty.stdout, unavailable) ||
+			!strings.Contains(empty.stdout, `"prompt-jail backend list" shows readiness`) {
 			t.Errorf("%s help should explain why readiness is unknown", command)
 		}
 		for _, guide := range []string{
@@ -675,6 +686,9 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		}
 		checks := prerequisiteChecks{"podman": {checkResult("Tool", backend.PrerequisiteOK, "Present.", "")}}
 		available := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), args)
+		if !strings.HasSuffix(available.stdout, "\n") {
+			t.Errorf("%s help without guides must end on a complete line", command)
+		}
 		if available.exitCode != 0 || strings.Contains(available.stdout, unavailable) {
 			t.Errorf("%s help claims no checks when a check is registered", command)
 		}

@@ -155,7 +155,7 @@ With --output json, "backends" lists each backend's "name", "description",
   pjail backend list --output json`,
 		Args: noArguments,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return options.print(cmd.OutOrStdout(), registry.listBackends(cmd.Context()))
+			return options.print(cmd.OutOrStdout(), registry.listBackends(cmd.Context(), runtime.GOOS))
 		},
 	})
 }
@@ -207,7 +207,7 @@ func readiness(shared, checks prerequisiteFindings) backendReadiness {
 }
 
 // listBackends pairs the declarations with their findings in registry order.
-func (registry prerequisiteRegistry) listBackends(ctx context.Context) backendListResult {
+func (registry prerequisiteRegistry) listBackends(ctx context.Context, operatingSystem string) backendListResult {
 	report := registry.inspect(ctx, registry.backends)
 	result := backendListResult{Backends: []listedBackend{}}
 	anyReady := false
@@ -227,13 +227,14 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context) backendLi
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
-		result.readinessNote, result.hint = readinessHint(registry, runtime.GOOS)
+		result.readinessNote, result.hint = readinessHint(registry, operatingSystem)
 	}
 	return result
 }
 
-// readinessHint points to setup where it has a default, otherwise to doctor.
-// Point to help when no checks are available.
+// readinessHint gives the last line to show when no backend is ready.
+// If the suggested command has no checks, also explain the missing checks
+// beside the table and point the user to the command's help.
 func readinessHint(registry prerequisiteRegistry, operatingSystem string) (note, hint string) {
 	selected, hasDefault := defaultSetupBackend(registry.backends, operatingSystem)
 	command := "prompt-jail doctor"
@@ -242,11 +243,11 @@ func readinessHint(registry prerequisiteRegistry, operatingSystem string) (note,
 	}
 	switch {
 	case !registry.hasChecks(registry.backends...):
-		return noChecksReadiness, fmt.Sprintf("For help with prerequisites, run %q.", helpCommand(command))
+		return noChecksReadiness, noChecksGuidance(command)
 	case !hasDefault:
 		return "", fmt.Sprintf("Run %q to check prerequisites.", command)
 	case !registry.hasChecks(selected):
-		return "", fmt.Sprintf("No prerequisite checks for %s. See %q.", selected.Name, shortHelpCommand(command))
+		return noChecksForBackend(selected.Name), noChecksGuidance(command)
 	case len(selected.Prerequisites) == 0:
 		return "", fmt.Sprintf("Run %q to review and apply shared fixes only.", command)
 	default:

@@ -234,7 +234,7 @@ func uncheckedList(declarations []backend.Declaration) backendListResult {
 	for _, d := range declarations {
 		backends = append(backends, backendRegistration{Declaration: d})
 	}
-	return prerequisiteRegistry{backends: backends}.listBackends(context.Background())
+	return prerequisiteRegistry{backends: backends}.listBackends(context.Background(), runtime.GOOS)
 }
 
 func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
@@ -245,7 +245,7 @@ func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
 	b[0].DefaultSetupOn.goos = runtime.GOOS
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
 	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
-	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "No prerequisite checks for podman. See \"prompt-jail setup --backend podman -h\".\n") {
+	if got.exitCode != 0 || !strings.Contains(got.stdout, "No prerequisite checks for podman.") || !strings.HasSuffix(got.stdout, "For help with prerequisites, run \"prompt-jail setup --backend podman --help\".\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 }
@@ -264,5 +264,25 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 	}
 	if got := list("--help"); got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") {
 		t.Errorf("help misrepresents available checks: %+v", got)
+	}
+}
+
+func TestBackendListChoosesHelpForEachOperatingSystem(t *testing.T) {
+	registry := prerequisiteRegistry{backends: knownBackends()}
+	for _, tc := range []struct{ system, command string }{
+		{"linux", "prompt-jail setup --backend podman --help"},
+		{"windows", "prompt-jail setup --backend wslc --help"},
+		{"darwin", "prompt-jail doctor --help"},
+	} {
+		t.Run(tc.system, func(t *testing.T) {
+			result := registry.listBackends(t.Context(), tc.system)
+			hint := `For help with prerequisites, run "` + tc.command + `".`
+			if !strings.HasSuffix(result.text(), "\n"+hint) || len(hint) > 80 {
+				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, result.hint)
+			}
+			if raw := printed(t, formatJSON, result); strings.Contains(raw, "prompt-jail") || strings.Contains(raw, "no prerequisite checks") {
+				t.Errorf("JSON included human guidance: %s", raw)
+			}
+		})
 	}
 }

@@ -140,7 +140,7 @@ func readDefinition(ctx context.Context, path string) (*definition.Definition, e
 	var invalid *definition.InvalidError
 	switch {
 	case errors.As(err, &invalid):
-		return nil, withCode(codeDefinitionInvalid, invalidDefinition(path, invalid.Problems))
+		return nil, withCode(codeDefinitionInvalid, invalidDefinition(path, invalid))
 	case err != nil:
 		return nil, err
 	}
@@ -157,8 +157,10 @@ func unreadableDefinition(path string, err error) error {
 	return withCode(codeFileUnreadable, fmt.Errorf("cannot read the definition %q: %w", path, err))
 }
 
-// invalidDefinition identifies the file that failed validation.
-func invalidDefinition(path string, problems []definition.Problem) error {
+// invalidDefinition reports the problems of the file at path, the first
+// problemsShown of them line by line.
+func invalidDefinition(path string, invalid *definition.InvalidError) *detailedError {
+	problems := invalid.Problems
 	summary := fmt.Sprintf("%q is not a valid definition (%s reported)", path, counted(len(problems), "problem"))
 	var details []string
 	for i, problem := range problems {
@@ -168,7 +170,7 @@ func invalidDefinition(path string, problems []definition.Problem) error {
 		}
 		details = append(details, problem.String())
 	}
-	return &detailedError{summary: summary, details: details, introducesList: true}
+	return &detailedError{summary: summary, details: details, cause: invalid}
 }
 
 // counted writes a number of things: "1 problem", "2 problems".

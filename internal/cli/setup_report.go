@@ -14,8 +14,8 @@ type setupResult struct {
 	setupPlan
 	setupInspection
 	restartStatus
-	applyFailed         bool
-	previewAfterRestart bool
+	applyFailed bool
+	newRepair   bool
 }
 
 // interruptedSetupReport has no final inspection. Its two nil lists
@@ -67,19 +67,21 @@ func (r *setupRun) complete(observed setupInspection) (setupResult, error) {
 	}
 	all := report.setupInspection.report().findings()
 	if err := all.setupFailure(); err != nil {
-		var next string
-		if p.hasNewRepair(report.setupInspection) {
-			preview := setupPreviewCommand(p.Backend)
-			report.previewAfterRestart = report.RestartRequired
-			if report.previewAfterRestart {
-				next = fmt.Sprintf("Restart your workstation, then preview remaining fixes with %q", preview)
-			} else {
-				next = fmt.Sprintf("Preview remaining fixes with %q", preview)
-			}
-		}
-		return setupResult{}, &failedReport{error: err, report: report, next: next}
+		report.newRepair = p.hasNewRepair(report.setupInspection)
+		return setupResult{}, &failedReport{error: err, report: report}
 	}
 	return report, nil
+}
+
+func (r setupResult) nextStep() string {
+	if !r.newRepair {
+		return ""
+	}
+	preview := setupPreviewCommand(r.Backend)
+	if r.RestartRequired {
+		return fmt.Sprintf("Restart your workstation, then preview remaining fixes with %q", preview)
+	}
+	return fmt.Sprintf("Preview remaining fixes with %q", preview)
 }
 
 func (p setupPlan) hasNewRepair(inspection setupInspection) bool {
@@ -226,7 +228,7 @@ func (r setupResult) text() string {
 	switch {
 	case r.RestartRequired && r.applyFailed:
 		b.WriteString(restartBeforeRetry + "\n")
-	case r.RestartRequired && !r.previewAfterRestart:
+	case r.RestartRequired && !r.newRepair:
 		fmt.Fprintf(&b, "Restart your workstation, then run %q to check the result.\n", backendCommand("doctor", r.Backend))
 	case r.restartUncertain:
 		b.WriteString("If the failed fix changed the workstation, restart before retrying setup.\n")

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
+	"github.com/grauzone-labs/prompt-jail/internal/definition"
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
@@ -32,15 +33,11 @@ func newUsageError(cmd *cobra.Command, format string, args ...any) *usageError {
 	}
 }
 
-// detailedError carries a summary and optional details. Both formats keep
-// every detail. JSON can also include a hint for scripts without changing
-// an existing text diagnostic.
+// detailedError carries a summary and detail lines shared by both formats.
 type detailedError struct {
-	summary        string
-	details        []string
-	introducesList bool // Print a colon before a list of details in text mode.
-	jsonHint       string
-	cause          error
+	summary string
+	details []string
+	cause   error
 }
 
 func (e *detailedError) Error() string { return e.summary }
@@ -230,19 +227,23 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 				problem.Message += ". See the report above for fixes"
 			}
 		}
-		if failed.next != "" {
-			problem.Message += ". " + failed.next
+		if report, ok := failed.report.(interface{ nextStep() string }); ok {
+			if next := report.nextStep(); next != "" {
+				problem.Message += ". " + next
+			}
 		}
 	}
 	var detailed *detailedError
 	if errors.As(err, &detailed) {
 		problem.Details = append(problem.Details, detailed.details...)
-		if format == formatText && detailed.introducesList && len(detailed.details) > 0 {
+		var invalid *definition.InvalidError
+		if format == formatText && len(detailed.details) > 0 && errors.As(detailed.cause, &invalid) {
 			problem.Message += ":"
 		}
-		if format == formatJSON && detailed.jsonHint != "" {
-			problem.Details = append(problem.Details, detailed.jsonHint)
-		}
+	}
+	var missing *noChecksError
+	if format == formatJSON && errors.As(err, &missing) {
+		problem.Details = append(problem.Details, missing.helpHint())
 	}
 	var usage *usageError
 	if format == formatText && errors.As(err, &usage) {

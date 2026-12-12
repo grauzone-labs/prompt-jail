@@ -215,7 +215,7 @@ func TestProblemsBeyondThoseShownAreCounted(t *testing.T) {
 			problems = append(problems, definition.Problem{Line: line, Message: "wrong"})
 		}
 
-		err, _ := invalidDefinition("x.yaml", problems).(*detailedError)
+		err := invalidDefinition("x.yaml", &definition.InvalidError{Problems: problems})
 
 		if err == nil || err.details[len(err.details)-1] != want {
 			t.Errorf("for %d problems the details end with %q, want %q", count, err.details[len(err.details)-1], want)

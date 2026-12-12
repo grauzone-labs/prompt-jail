@@ -36,22 +36,38 @@ func backendCommand(command, name string) string {
 	return line
 }
 
-func noChecksHelpHint(command, name string) string {
-	return fmt.Sprintf("See %q.", helpCommand(backendCommand(command, name)))
+// noChecksError records the selection, so scripts can find the relevant
+// help even though the original text diagnostic has no second line.
+type noChecksError struct {
+	command string
+	backend string
 }
 
-// noChecksError keeps the existing one-line text diagnostic.
-// Scripts get a separate help command in the JSON details.
-func noChecksError(command, name string) error {
-	err := errNoPrerequisiteChecks
-	if name != "" {
-		err = fmt.Errorf("%w for %s", err, name)
+func (e *noChecksError) Unwrap() error { return errNoPrerequisiteChecks }
+
+func (e *noChecksError) Error() string {
+	message := errNoPrerequisiteChecks.Error()
+	if e.backend != "" {
+		message += " for " + e.backend
 	}
-	return &detailedError{
-		summary:  err.Error(),
-		cause:    err,
-		jsonHint: noChecksHelpHint(command, name),
-	}
+	return message
+}
+
+func (e *noChecksError) helpHint() string {
+	return fmt.Sprintf("See %q.", helpCommand(backendCommand(e.command, e.backend)))
+}
+
+func (e *noChecksError) confirmationFailure() error {
+	return confirmationRequired(e.Error()+" and setup cannot ask for confirmation in JSON mode",
+		"There is no plan to preview with --dry-run or apply with --yes.", e.helpHint())
+}
+
+func noChecksGuidance(command string) string {
+	return fmt.Sprintf("For help with prerequisites, run %q.", helpCommand(command))
+}
+
+func noChecksForBackend(name string) string {
+	return fmt.Sprintf("No prerequisite checks for %s.", name)
 }
 
 // hasChecks reports whether the selection includes any checks, without
@@ -77,8 +93,8 @@ func noChecksHelp(registry prerequisiteRegistry) (explanation, installation stri
 	}
 	explanation = `
 
-Readiness tells you whether your workstation meets the prerequisites for
-a backend. ` + noChecksReadiness
+This version has no prerequisite checks.
+"prompt-jail backend list" shows readiness as unknown for every backend.`
 	var links strings.Builder
 	for _, b := range registry.backends {
 		if b.DocumentationURL != "" {

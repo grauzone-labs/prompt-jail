@@ -11,31 +11,20 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/backend"
 )
 
-const setupReference = `{{- .Annotations.installationHelp }}
-
-Exit codes and interrupts:
-
-A failed fix stops later fixes. Setup rechecks after attempting fixes
-unless interrupted. It exits 0 if all checks pass or only a restart remains.
-A dry run also exits 0 for missing or outdated prerequisites. Setup exits 1
-if no checks exist, a check or fix fails, or a prerequisite remains unmet.
-It also exits 1 if it cannot ask for approval, you decline, or the answer
-is unreadable, incomplete or too long.
-
-Ctrl-C during initial checks or at the prompt prevents all fixes. During
-a fix, Ctrl-C asks it to stop. Setup skips later fixes and reports each
-step without rechecking. It discards any unfinished recheck.
-
-Ctrl-C and Windows Ctrl-Break exit 130. SIGTERM exits 143. A second signal
-forces exit and may cut off the report. An installer may keep running.
-Wait for it to finish, then use --dry-run with the same backend.
+const setupReference = `
+Exit codes:
+    0  all checks pass, only a restart remains, or a dry run finds
+       missing or outdated prerequisites without a check failure
+    1  a check or fix failed, a prerequisite is still unmet, no checks
+       exist, or setup could not obtain a valid confirmation
+    2  the command line was not understood
+  130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
+  143  interrupted by SIGTERM
 
 JSON fields for scripts:
-
-The report includes "backend" and "plan". If "backend_checks_available"
-is false, only shared checks ran. After an interrupt during fixes, "shared"
-and "checks" are null. See "Setup output for scripts" in the README for
-all fields and restart warnings.
+  If "backend_checks_available" is false, only shared checks ran. A report
+  interrupted during fixes or rechecking has null "shared" and "checks".
+  See "Setup output for scripts" in the README for all fields and warnings.
 `
 
 type setupCommand struct {
@@ -54,20 +43,28 @@ func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, prep
 		Short: "Preview and apply fixes for a backend's prerequisites",
 		Long: `Setup checks backend and workstation prerequisites and offers to fix them.
 The plan lists automatic fixes, their sources and manual steps. It also
-shows which fixes need administrator rights or a restart.
+shows which fixes need administrator rights or a restart. A failed fix
+stops later fixes. Setup rechecks after attempting fixes unless interrupted.
 
 Preview with --dry-run. To apply fixes, run setup and wait for the question.
 Setup discards earlier input. If setup cannot read your answer, it applies
 no fixes. If your terminal cannot discard input, setup refuses to ask.
 Review the plan with --dry-run before using --yes to apply it without a
-prompt. JSON mode requires --dry-run or --yes and never prompts.` + setupDefaultsHelp(registry.backends) + explanation + backendNamesHelp(registry.backends),
+prompt. JSON mode requires --dry-run or --yes and never prompts.
+
+Ctrl-C during initial checks or at the prompt prevents all fixes. During a
+fix, Ctrl-C asks it to stop. Setup skips later fixes and reports each step
+without rechecking. It discards any unfinished recheck. A second Ctrl-C
+forces exit and may cut off the report. Wait for any installer to finish,
+then run setup with --dry-run for the same backend.` + setupDefaultsHelp(registry.backends) + explanation + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
   # Apply the fixes after confirming the plan
   prompt-jail setup
 
-  # Apply fixes from a script and get a JSON result
+  # Preview and then apply fixes from a script
+  prompt-jail setup --dry-run --output json
   prompt-jail setup --yes --output json`,
 		Args: noArguments,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -88,10 +85,7 @@ prompt. JSON mode requires --dry-run or --yes and never prompts.` + setupDefault
 			return setup.run(cmd, selected)
 		},
 	})
-	// Show reference material after the examples and options. Keep backend
-	// descriptions and URLs as template data, never template source.
-	cmd.Annotations["installationHelp"] = installation
-	cmd.SetUsageTemplate(usageTemplate + setupReference)
+	setPrerequisiteHelp(cmd, installation, setupReference)
 	cmd.Flags().StringVar(&name, "backend", "", "Use this `backend` (see defaults above)")
 	cmd.Flags().BoolVar(&setup.yes, "yes", false, "Apply fixes without asking for confirmation")
 	return cmd
@@ -122,17 +116,16 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 
 func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) error {
 	ctx := cmd.Context()
-	hasChecks := setup.registry.hasChecks(selected)
-	if setup.options.output == formatJSON && !setup.yes && !setup.options.dryRun {
-		if !hasChecks {
-			return confirmationRequired(fmt.Sprintf("%s for %s and setup cannot ask for confirmation in JSON mode", errNoPrerequisiteChecks, selected.Name),
-				"There is no plan to preview with --dry-run or apply with --yes.",
-				noChecksHelpHint(cmd.Name(), selected.Name))
+	needsConfirmation := setup.options.output == formatJSON && !setup.yes && !setup.options.dryRun
+	if !setup.registry.hasChecks(selected) {
+		missing := &noChecksError{command: cmd.Name(), backend: selected.Name}
+		if needsConfirmation {
+			return missing.confirmationFailure()
 		}
-		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
+		return missing
 	}
-	if !hasChecks {
-		return noChecksError(cmd.Name(), selected.Name)
+	if needsConfirmation {
+		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 	}
 	state := interruptStateFrom(ctx)
 	changes := newSetupRun(selected.Name)

@@ -4,8 +4,12 @@ import "github.com/spf13/cobra"
 
 func helpCommand(command string) string { return command + " --help" }
 
-// shortHelpCommand keeps the backend list hint within 80 columns.
-func shortHelpCommand(command string) string { return command + " -h" }
+// Keep backend descriptions and URLs as data, never template source.
+// Doctor and setup show installation links after the command options.
+func setPrerequisiteHelp(cmd *cobra.Command, installation, reference string) {
+	cmd.Annotations["installationHelp"] = installation
+	cmd.SetUsageTemplate(usageTemplate + `{{- .Annotations.installationHelp }}` + "\n" + reference)
+}
 
 // usageTemplate lays out the part of a command's help below its description,
 // in place of cobra's own layout. It lists the options every command accepts
