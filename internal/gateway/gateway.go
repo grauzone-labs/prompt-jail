@@ -20,6 +20,8 @@ import (
 type Config struct {
 	// Mode defaults to ModeAllowList when empty.
 	Mode NetworkMode
+	// Tailscale reserves tailnet addresses even for explicit grants.
+	Tailscale bool
 	// EgressAudit receives a JSON line for each permitted outbound attempt.
 	// It is required in ModeFull and must return promptly on each Write.
 	// The caller owns the writer and may close it after Gateway.Close.
@@ -248,11 +250,15 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	if len(cfg.Addresses) == 0 {
 		return nil, errors.New("the gateway needs an address to listen on")
 	}
+	outbound := outboundAccess{mode: cfg.Mode, tailscale: cfg.Tailscale, allowList: cfg.AllowList}
 	addresses := make([]netip.Addr, 0, len(cfg.Addresses))
 	for _, input := range cfg.Addresses {
 		address, err := NormalizeListenAddress(input)
 		if err != nil {
 			return nil, fmt.Errorf("the gateway cannot listen on %q: %w", input.String(), err)
+		}
+		if outbound.isTailnetAddress(address) {
+			return nil, fmt.Errorf("cannot listen on %v: %s", address, tailnetReservation)
 		}
 		if slices.Contains(addresses, address) {
 			return nil, fmt.Errorf("the gateway is given the address %v twice", address)
@@ -265,7 +271,7 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Gateway{
-		outbound:           outboundAccess{mode: cfg.Mode, allowList: cfg.AllowList},
+		outbound:           outbound,
 		egressAudit:        cfg.EgressAudit,
 		addresses:          addresses,
 		interfaceAddresses: interfaceAddresses,
@@ -447,19 +453,19 @@ func (g *Gateway) release(c *trackedCloser) {
 }
 
 // PermitsInbound reports whether the gateway's fixed network mode allows
-// the access listener to open.
+// the workstation listener and optional tailnet listener to open.
 func (g *Gateway) PermitsInbound() bool {
 	return g != nil && g.outbound.mode != ModeNone
 }
 
 // ReservesAddress reports whether an address belongs to an egress listener
-// or a configured workstation service. Inbound access must use neither.
+// or workstation service, or is reserved for Tailscale.
 func (g *Gateway) ReservesAddress(address netip.Addr) bool {
-	if g.outbound.isWorkstationAddress(address) {
+	if g.outbound.isTailnetAddress(address) || g.outbound.isWorkstationAddress(address) {
 		return true
 	}
 	for _, local := range g.addresses {
-		if workstationAddressKey(local) == workstationAddressKey(address) {
+		if reservationKey(local) == reservationKey(address) {
 			return true
 		}
 	}

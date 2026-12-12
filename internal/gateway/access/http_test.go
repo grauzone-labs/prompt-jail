@@ -353,7 +353,7 @@ func TestAccessReloadNamesChangedEndpointFields(t *testing.T) {
 	}
 	check := func(next Config, fields string) {
 		t.Helper()
-		want := "cannot change " + fields + " while the access listener is open. Restart the gateway to apply the change"
+		want := "cannot change " + fields + " while the workstation listener is open. Restart the gateway to apply the change"
 		if err := server.Update(next); err == nil || err.Error() != want {
 			t.Errorf("reload error = %v, want %q", err, want)
 		}
@@ -715,7 +715,7 @@ func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 	}
 	rejected.Routes = nil
 	rejected.Listen = netip.MustParseAddrPort("127.0.0.4:0")
-	if err := server.Update(rejected); err == nil || !strings.Contains(err.Error(), "cannot change listen while the access listener is open") {
+	if err := server.Update(rejected); err == nil || !strings.Contains(err.Error(), "cannot change listen while the workstation listener is open") {
 		t.Errorf("reload with a different listener address = %v, want an explanation of when endpoints are set", err)
 	}
 	rejected = testConfig()
@@ -1015,5 +1015,25 @@ func TestAccessRefusesTheAgentContainerAsAnInboundClient(t *testing.T) {
 	_, err = conn.Read(make([]byte, 1))
 	if err != io.EOF {
 		t.Errorf("agent container connection read = %v, want the gateway to close it before HTTP", err)
+	}
+}
+
+func TestWorkstationListenerForwardsPeerAddress(t *testing.T) {
+	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, r.Header.Get("X-Forwarded-For"))
+	}))
+	server := proxyAccessTo(t, upstream)
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}}).DialContext}}
+	defer client.CloseIdleConnections()
+	req := newToolRequest(t, server, "/")
+	req.Header.Set("X-Forwarded-For", "192.0.2.1")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	peer, err := io.ReadAll(resp.Body)
+	if err != nil || string(peer) != "127.0.0.1" {
+		t.Errorf("forwarded peer = %q, %v", peer, err)
 	}
 }

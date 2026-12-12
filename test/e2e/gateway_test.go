@@ -523,7 +523,7 @@ func TestGatewayProgramShowsHelpWithExamples(t *testing.T) {
 		"--audit-events file ",
 		"Inbound access is unavailable on Windows.",
 		"--listen sets the egress addresses",
-		"The file's listen field sets the inbound IP address and port.",
+		"The listen field sets the workstation listener's IP address and port.",
 		"Use a different IP address from every --listen address.",
 		"--access-config /run/prompt-jail/access.json",
 		"SIGTERM",

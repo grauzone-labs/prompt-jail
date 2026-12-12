@@ -36,10 +36,13 @@ type unreached string
 
 func (u unreached) Error() string { return string(u) }
 
+const tailnetReservation = "Tailscale reserves this address for the tailnet"
+
 const (
 	noAddress                  unreached = "no address was found for its name"
 	noAddressOutside           unreached = "its name leads to no address outside the sandbox"
 	noPermittedDestination     unreached = "no permitted public address was found for its name. For HTTP or TLS access to a non-public address, add an allow-list entry. If this host has a TCP forward, connect to its dedicated port"
+	tailnetAddressReserved     unreached = "its name resolves to an address reserved for the tailnet"
 	workstationAddressReserved unreached = "its name resolves to a reserved workstation address: use the workstation service's internal name and configured port"
 	noConnection               unreached = "every connection attempt failed"
 	connectionTimeUp           unreached = "the time for connecting ran out"
@@ -78,10 +81,14 @@ func (outbound outboundAccess) destinations(found, own []netip.Addr, access host
 		return nil, noAddress
 	}
 	var outside []netip.Addr
-	refusedWorkstation := false
+	refusal := noAddressOutside
 	for _, address := range found {
+		if outbound.isTailnetAddress(address) {
+			refusal = tailnetAddressReserved
+			continue
+		}
 		if outbound.isWorkstationAddress(address) {
-			refusedWorkstation = true
+			refusal = workstationAddressReserved
 			continue
 		}
 		to := outsideAddress(address, own)
@@ -94,17 +101,50 @@ func (outbound outboundAccess) destinations(found, own []netip.Addr, access host
 		outside = append(outside, to)
 	}
 	if len(outside) == 0 {
-		switch {
-		case access == hostPublicOnly:
+		if access == hostPublicOnly {
 			return nil, noPermittedDestination
-		case refusedWorkstation:
-			return nil, workstationAddressReserved
 		}
+		return nil, refusal
 	}
 	return outside, nil
 }
 
+// reservationKey uses the embedded IPv4 address for IPv4-mapped,
+// IPv4-translated, IPv4-compatible, well-known NAT64 (64:ff9b::/96) and
+// 6to4 addresses. Workstation, egress and tailnet reservations share this key.
+// The backend network handles other schemes such as Teredo and
+// network-specific NAT64 prefixes.
+func reservationKey(address netip.Addr) netip.Addr {
+	address = address.Unmap().WithZone("")
+	if !address.Is6() {
+		return address
+	}
+	// The IPv4-compatible prefix also contains :: and ::1. Neither can
+	// be a workstation service destination or pass outsideAddress.
+	bits := address.As16()
+	switch {
+	case wellKnownNAT64.Contains(address), ipv4Translated.Contains(address), ipv4Compatible.Contains(address):
+		return netip.AddrFrom4([4]byte(bits[12:16]))
+	case sixToFour.Contains(address):
+		return netip.AddrFrom4([4]byte(bits[2:6]))
+	default:
+		return address
+	}
+}
+
+// Even if the system has another route to a peer, never use it for the
+// agent container. Check the same IPv4 aliases as workstation reservations.
+func (outbound outboundAccess) isTailnetAddress(address netip.Addr) bool {
+	if !outbound.tailscale {
+		return false
+	}
+	ip := reservationKey(address)
+	return sharedIPv4.Contains(ip) || tailscaleIPv6.Contains(ip)
+}
+
 var (
+	sharedIPv4     = netip.MustParsePrefix("100.64.0.0/10")
+	tailscaleIPv6  = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
 	publicIPv6     = netip.MustParsePrefix("2000::/3") // IANA's assignable IPv6 global unicast space.
 	wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
 	sixToFour      = netip.MustParsePrefix("2002::/16")
@@ -117,7 +157,7 @@ var (
 // entries here are within the assignable range checked by publicAddress.
 var nonPublicNetworks = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
+	sharedIPv4,
 	netip.MustParsePrefix("168.63.129.16/32"), // Azure WireServer, a host platform address.
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),

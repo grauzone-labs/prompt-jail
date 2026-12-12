@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"os"
 	"reflect"
@@ -17,6 +18,7 @@ import (
 )
 
 type accessListener interface {
+	ServePrivateListener(net.Listener)
 	Address() netip.AddrPort
 	Done() <-chan struct{}
 	Err() error
@@ -26,8 +28,10 @@ type accessListener interface {
 
 // The route history outlives each individual listener.
 type inboundAccess struct {
-	server  accessListener
-	history access.RouteHistory
+	server       accessListener
+	history      access.RouteHistory
+	tailscale    *tailscaleAccess
+	announcement <-chan tailscaleAnnouncement
 }
 
 func (a *inboundAccess) done() <-chan struct{} {
@@ -38,14 +42,29 @@ func (a *inboundAccess) done() <-chan struct{} {
 }
 
 func (a *inboundAccess) close() {
-	if a.server != nil {
-		a.server.Close()
-		a.server = nil
+	a.stopServing()
+	a.tailscale.waitForCleanup()
+}
+
+// On listener loss the event loop must remain available for reloads,
+// termination and audit failures. Only process shutdown waits for cleanup.
+func (a *inboundAccess) stopServing() {
+	if a.server == nil {
+		return
 	}
+	a.tailscale.stop()
+	a.announcement = nil
+	a.server.Close()
+	a.server = nil
 }
 
 const retryInbound = "Egress is running. Resolve the error and send SIGHUP to retry inbound access."
 const retryingInbound = "Retrying inbound access on this SIGHUP."
+
+// A reload already in progress reports Tailscale recovery with its outcome.
+func (a *inboundAccess) retryHint() string {
+	return retryInbound + a.tailscale.recovery()
+}
 
 func reportInboundClosed(stderr io.Writer, cause error, recovery string) {
 	fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s. %s\n", terminal.Line(fmt.Sprint(cause)), recovery)
@@ -57,7 +76,7 @@ func (a *inboundAccess) retireStopped(stderr io.Writer, recovery string) {
 	select {
 	case <-a.done():
 		cause := a.server.Err()
-		a.close()
+		a.stopServing()
 		reportInboundClosed(stderr, cause, recovery)
 	default:
 	}
@@ -84,10 +103,22 @@ func (a *inboundAccess) load(path string, egress access.Reservations, stdout, st
 		return err
 	}
 	a.server = server
-	if _, err := fmt.Fprintf(stdout, "Listening for access on %v\n", server.Address()); err != nil {
+	if err := announceAccess(stdout, fmt.Sprintf("Listening for access on %v", server.Address())); err != nil {
 		fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce inbound access: %s\n", terminal.Line(err.Error()))
 	}
+	a.announcement = a.tailscale.start(server, stderr)
+	if a.tailscale != nil && a.announcement == nil {
+		fmt.Fprintln(stderr, "prompt-jail-gateway: workstation listener reopened."+a.tailscale.recovery())
+	}
 	return nil
+}
+
+func announceAccess(stdout io.Writer, line string) error {
+	n, err := fmt.Fprintln(stdout, line)
+	if err == nil && n != len(line)+1 {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 // readAccessFile reads the private JSON file without echoing its values.

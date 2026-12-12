@@ -35,3 +35,9 @@ The public-address rule below narrows the Consequences statement that `full` all
 - Workstation address reservations take precedence over the allow-list and TCP forward grants above. HTTP and TLS forwarding and TCP forwards refuse each configured workstation address. The reservation covers an IPv4 address and its IPv4-mapped, IPv4-translated, IPv4-compatible, NAT64 (`64:ff9b::/96`) and 6to4 forms, whichever form was configured. The gateway still dials the workstation service's configured address and port. The backend network must isolate other translation prefixes.
 - A workstation service uses its service port on the gateway, distinct from DNS, TLS and HTTP. When the gateway uses standard ports, it reserves 53 for DNS, 443 for TLS and 80 for HTTP.
 - The gateway stops forwarding if it cannot write an outbound audit event. [ADR 0010](./0010-audit-log-from-two-sources.md#stop-on-audit-failure-and-preserve-incomplete-records) records the stderr deadline and file requirements.
+
+## Tailnet address reservations (issue #13)
+
+When the gateway enables Tailscale, the tailnet takes precedence over explicit grants. The gateway rejects destinations in the shared IPv4 block `100.64.0.0/10` and the Tailscale IPv6 block `fd7a:115c:a1e0::/48` even for allow-listed names, TCP forwards and workstation services. It checks the IPv4 aliases listed above as well. A network using shared IPv4 addresses for unrelated services must move those services outside this block or leave Tailscale disabled. These reservations also apply to the gateway's egress and workstation listeners and the agent container address.
+
+The embedded node has no route in the gateway's system network stack. The address check also protects the agent container when the system has its own route to those ranges. The backend remains responsible for isolating other translation prefixes and preventing separate routes into the tailnet.

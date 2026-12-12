@@ -48,7 +48,7 @@ type Policy struct {
 	Routes        map[string]uint16 `json:"routes"`
 }
 
-// Server serves the reverse proxy and user-facing SSH on one listener.
+// Server serves the reverse proxy and user-facing SSH under one policy.
 type Server struct {
 	endpoints   EndpointConfig
 	history     *RouteHistory
@@ -101,6 +101,7 @@ type activeRequest struct {
 }
 
 type accessConnKey struct{}
+type forwardPeerAddressKey struct{}
 
 // Reservations supplies the gateway's fixed network mode decision and
 // the addresses and ports already claimed by egress.
@@ -123,11 +124,12 @@ func Start(config Config, reserved Reservations, history *RouteHistory) (*Server
 	if err != nil {
 		return nil, err
 	}
+	const reservationMessage = " cannot use a gateway egress address or a workstation service address. Choose an address outside those reservations and any enabled tailnet ranges"
 	if reserved.ReservesAddress(s.endpoints.Listen.Addr()) {
-		return nil, errors.New("listen cannot use a gateway egress address or a workstation service address")
+		return nil, errors.New("listen" + reservationMessage)
 	}
 	if reserved.ReservesAddress(s.endpoints.AgentContainer) {
-		return nil, errors.New("agent_container cannot use a gateway egress address or a workstation service address")
+		return nil, errors.New("agent_container" + reservationMessage)
 	}
 	listener, err := listenForAccess(s.endpoints.Listen, reserved)
 	if err != nil {
@@ -206,6 +208,10 @@ func newServer(config Config, history *RouteHistory) (*Server, error) {
 		MaxHeaderBytes:               64 << 10,
 		DisableGeneralOptionsHandler: true,
 		ErrorLog:                     quietHTTPLog,
+		BaseContext: func(listener net.Listener) context.Context {
+			// Only the workstation listener forwards the peer address.
+			return context.WithValue(context.Background(), forwardPeerAddressKey{}, listener == s.listener)
+		},
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			return context.WithValue(ctx, accessConnKey{}, conn)
 		},
@@ -277,7 +283,7 @@ func (s *Server) Update(config Config) error {
 		changed = append(changed, "user_facing_ssh_port")
 	}
 	if len(changed) != 0 {
-		return fmt.Errorf("cannot change %s while the access listener is open. Restart the gateway to apply the change", strings.Join(changed, ", "))
+		return fmt.Errorf("cannot change %s while the workstation listener is open. Restart the gateway to apply the change", strings.Join(changed, ", "))
 	}
 	next, err := s.compilePolicy(config.Policy)
 	if err != nil {
@@ -356,9 +362,16 @@ func (s *Server) compilePolicy(settings Policy) (compiledPolicy, error) {
 	}
 	if settings.UserFacingSSH {
 		if s.endpoints.UserFacingSSHPort == 0 {
-			return compiledPolicy{}, errors.New("set user_facing_ssh_port to enable user-facing SSH. If the access listener is already open, restart the gateway to apply the port setting")
+			return compiledPolicy{}, errors.New("set user_facing_ssh_port to enable user-facing SSH. If the workstation listener is already open, restart the gateway to apply the port setting")
 		}
 		next.userFacingSSH = route{s.endpoints.UserFacingSSHPort, http.HandlerFunc(s.serveUserFacingSSH)}
 	}
 	return next, nil
+}
+
+// ServePrivateListener applies the workstation listener's access policy to
+// another private listener. Close stops all listeners and active requests.
+// An accept failure here leaves the workstation listener running.
+func (s *Server) ServePrivateListener(listener net.Listener) {
+	s.http.Serve(limitConnections(listener, s.endpoints.AgentContainer))
 }

@@ -469,3 +469,64 @@ func TestAuditFailurePreventsAppendingToAPartialRecord(t *testing.T) {
 		t.Errorf("another attempt appended to the partial record: %q", audit.String())
 	}
 }
+
+func TestTailnetAddressesStayOutsideExplicitGrants(t *testing.T) {
+	for _, addr := range []string{"100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::1", "64:ff9b::6440:1", "2002:6440:1::1"} {
+		t.Run(addr, func(t *testing.T) {
+			world := &outside{}
+			world.resolvesTo("allowed.example", addr)
+			cfg := Config{Tailscale: true, AllowList: allowList(t, "allowed.example")}
+			g := startConfiguredGateway(t, world, cfg)
+			status, body := request(t, g, "GET / HTTP/1.1\r\nHost: allowed.example\r\n\r\n")
+			if !strings.Contains(body, "reserved for the tailnet") {
+				t.Error("missing reason for refusal")
+			}
+			if status != 502 {
+				t.Errorf("status = %d, want 502", status)
+			}
+			world.expectReached(t, "lookup allowed.example.")
+			if !g.ReservesAddress(netip.MustParseAddr(addr)) {
+				t.Error("tailnet address available for inbound configuration")
+			}
+		})
+	}
+}
+
+func TestTailnetCannotBeAWorkstationService(t *testing.T) {
+	cfg := Config{
+		Tailscale: true, Addresses: []netip.Addr{loopback},
+		WorkstationServices: []WorkstationService{{Name: "model", Destination: netip.MustParseAddrPort("100.64.1.1:11434")}},
+	}
+	g, err := Start(cfg)
+	if g != nil {
+		g.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "tailnet") {
+		t.Fatalf("expected a tailnet reservation, got %v", err)
+	}
+}
+
+func TestTailnetCannotBeATCPForward(t *testing.T) {
+	world := &outside{}
+	world.resolvesTo("db.example", "fd7a:115c:a1e0::1")
+	g := startDedicatedTestGateway(t, 1, func(ports []uint16) (*Gateway, error) {
+		return Start(Config{
+			Tailscale: true, Mode: ModeFull, EgressAudit: io.Discard,
+			Addresses: []netip.Addr{loopback}, Resolve: world.resolve, Connect: world.connect,
+			TCPForwards: []TCPForward{{ListenPort: ports[0], Host: "db.example", Port: 5432}},
+		})
+	})
+	conn := connect(t, g, ServiceTCPForward)
+	untilClosed(t, conn, promptly)
+	world.expectReached(t, "lookup db.example.")
+}
+
+func TestTailnetCannotBeAnEgressListener(t *testing.T) {
+	g, err := Start(Config{Tailscale: true, Addresses: []netip.Addr{netip.MustParseAddr("100.64.1.1")}})
+	if g != nil {
+		g.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "tailnet") {
+		t.Fatalf("expected a tailnet reservation before bind, got %v", err)
+	}
+}

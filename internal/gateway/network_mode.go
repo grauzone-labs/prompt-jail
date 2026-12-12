@@ -43,6 +43,7 @@ const (
 // and configured openings permit. Dedicated ports are added at startup.
 type outboundAccess struct {
 	mode                 NetworkMode
+	tailscale            bool
 	allowList            *AllowList
 	dedicatedNames       map[string]struct{}
 	workstationAddresses map[netip.Addr]struct{}

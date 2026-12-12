@@ -99,10 +99,11 @@ type stoppedListener struct {
 	updateErr error
 }
 
-func (l *stoppedListener) Done() <-chan struct{}   { return l.done }
-func (l *stoppedListener) Err() error              { return errors.New("test accept failure") }
-func (l *stoppedListener) Close()                  { l.closed = true }
-func (l *stoppedListener) Address() netip.AddrPort { return netip.AddrPort{} }
+func (l *stoppedListener) ServePrivateListener(net.Listener) { panic("unexpected private listener") }
+func (l *stoppedListener) Done() <-chan struct{}             { return l.done }
+func (l *stoppedListener) Err() error                        { return errors.New("test accept failure") }
+func (l *stoppedListener) Close()                            { l.closed = true }
+func (l *stoppedListener) Address() netip.AddrPort           { return netip.AddrPort{} }
 func (l *stoppedListener) Update(access.Config) error {
 	close(l.done)
 	return l.updateErr

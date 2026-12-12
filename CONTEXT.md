@@ -162,6 +162,30 @@ _Avoid_: Management SSH, admin port, control endpoint
 The per-sandbox SSH key pair with which the CLI proves itself to the management endpoint. The private half stays in the vault; the helper holds the public half.
 _Avoid_: Admin key, SSH key (unqualified)
 
+**Workstation listener**:
+The gateway's inbound HTTP port for requests from the workstation. The backend publishes it only on workstation loopback.
+_Avoid_: Local listener, public listener, access listener
+
+**Tailnet**:
+A private Tailscale network. When enabled for a sandbox, the gateway joins it as a temporary device. The agent container never joins.
+_Avoid_: Sandbox network, agent network
+
+**Tailnet listener**:
+The gateway's private TCP listener on the tailnet. It serves the same routes and user-facing SSH relay as the workstation listener.
+_Avoid_: Public listener, exit node
+
+**Tailscale access**:
+The optional path from a device on the tailnet to the gateway's existing tool routes and user-facing SSH relay.
+_Avoid_: Tailscale SSH, public access
+
+**Tailscale auth key**:
+The credential that enrolls the gateway in a tailnet as a temporary device (an ephemeral node in Tailscale terminology).
+_Avoid_: Access token, management key
+
+**Access token**:
+The per-sandbox credential a user presents to the gateway for tool web interfaces and user-facing SSH. The Tailscale auth key has a different purpose. It enrolls the gateway in the tailnet.
+_Avoid_: Auth key, management key
+
 **User-facing SSH**:
 The SSH access a user switches on with `ssh enable` to connect an editor or a terminal, relayed by the gateway. Off by default and separate from the management channel.
 _Avoid_: SSH (unqualified), management SSH
