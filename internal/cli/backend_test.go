@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `Check vendor docs for each backend. Run "prompt-jail doctor" with -h.
+const noDoctorChecksHint = `For manual checks, run "prompt-jail doctor --help".
 `
 
 // These backends are made up, so that the list also shows what the
@@ -258,11 +258,11 @@ func TestGuidanceTracksAvailableChecks(t *testing.T) {
 	got := run("backend", "list")
 	if got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") ||
 		!strings.Contains(got.stdout, "No prerequisite checks are available for podman, proxmox.") ||
-		!strings.HasSuffix(got.stdout, "Check vendor docs for podman. Run \"prompt-jail setup --backend podman\" with -h.\n") {
+		!strings.HasSuffix(got.stdout, "For manual checks, run \"prompt-jail setup --backend podman --help\".\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 	help := run("setup", "--help")
-	if help.exitCode != 0 || !strings.Contains(help.stdout, "No prerequisite checks are available for podman, proxmox.") {
+	if help.exitCode != 0 || !strings.Contains(help.stdout, "No prerequisite checks are available for podman, proxmox.") || !strings.Contains(help.stdout, "software vendor's documentation") {
 		t.Error("setup help should name only the backends with no checks")
 	}
 
@@ -270,7 +270,7 @@ func TestGuidanceTracksAvailableChecks(t *testing.T) {
 	// Adding the default backend's checks must update every path without
 	// changing the CLI or waiting for the other backends to have checks.
 	b[0].Prerequisites = b[1].Prerequisites
-	if got := run("backend", "list"); got.exitCode != 0 || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "vendor docs") {
+	if got := run("backend", "list"); got.exitCode != 0 || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "For manual checks") {
 		t.Errorf("want the setup command now that checks apply: %+v", got)
 	}
 	if help := run("setup", "--help"); !strings.Contains(help.stdout, "No prerequisite checks are available for proxmox.") {
@@ -306,17 +306,28 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 
 func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	registry := prerequisiteRegistry{backends: knownBackends()}
-	for _, tc := range []struct{ system, command, target string }{
-		{"linux", "prompt-jail setup --backend podman", "podman"},
-		{"windows", "prompt-jail setup --backend wslc", "wslc"},
-		{"darwin", "prompt-jail doctor", "each backend"},
+	for _, tc := range []struct{ system, command string }{
+		{"linux", "prompt-jail setup --backend podman"},
+		{"windows", "prompt-jail setup --backend wslc"},
+		{"darwin", "prompt-jail doctor"},
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `Check vendor docs for ` + tc.target + `. Run "` + tc.command + `" with -h.`
+			hint := `For manual checks, run "` + tc.command + ` --help".`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])
+			}
+			args := strings.Fields(tc.command)
+			help := execute(append(args[1:], "--help"))
+			if help.exitCode != 0 || help.stderr != "" || !strings.Contains(help.stdout, "software vendor's documentation") ||
+				!strings.Contains(help.stdout, "software versions") {
+				t.Errorf("want the suggested command to explain manual checks: %+v", help)
+			}
+			for _, b := range registry.backends {
+				if !strings.Contains(help.stdout, b.Description) {
+					t.Errorf("missing software and platform for %q", b.Name)
+				}
 			}
 			if raw := printed(t, formatJSON, result); strings.Contains(raw, "prompt-jail") || strings.Contains(raw, "No prerequisite checks") {
 				t.Errorf("JSON included human guidance: %s", raw)

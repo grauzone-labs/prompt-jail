@@ -789,11 +789,12 @@ func TestSetupAssignsAnOutcomeWhenTheRepairStops(t *testing.T) {
 		return nil
 	}}}
 	var state interruptState
-	if err := state.trackChanges(changes); err != nil {
+	ctx := context.WithValue(t.Context(), interruptStateKey{}, &state)
+	apply, err := changes.track(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.WithValue(t.Context(), interruptStateKey{}, &state)
-	if err := changes.apply(ctx); err != nil {
+	if err := apply(); err != nil {
 		t.Fatal(err)
 	}
 	if got := changes.plan.Steps[0].Outcome; got != fixApplied {
@@ -861,16 +862,16 @@ func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
 	b := knownBackends()[:2]
 	b[0].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteOK, "Installed.", "")}
 	registry := prerequisiteRegistry{backends: b}
-	if _, help := registry.checkGuidance(); !strings.Contains(help, "wslc") || strings.Contains(help, "podman") || strings.Contains(help, "proxmox") {
+	if help := registry.checkGuidance(); !strings.Contains(help, "wslc") || strings.Contains(help, "podman") || strings.Contains(help, "proxmox") {
 		t.Errorf("want only the unchecked registered backend, got %q", help)
 	}
 	registry.shared = b[0].Prerequisites
 	const sharedOnly = "Only shared workstation checks apply to wslc."
-	if note, help := registry.checkGuidance(); note != sharedOnly || !strings.Contains(help, sharedOnly) {
+	if note, help := registry.readinessNote(), registry.checkGuidance(); note != sharedOnly || !strings.Contains(help, sharedOnly) {
 		t.Errorf("want the backend with only shared checks in the list and help, got %q and %q", note, help)
 	}
 	registry.backends[1].Prerequisites = b[0].Prerequisites
-	if note, help := registry.checkGuidance(); note != "" || help != "" {
+	if note, help := registry.readinessNote(), registry.checkGuidance(); note != "" || help != readinessHelp {
 		t.Errorf("every backend has its own checks, got %q and %q", note, help)
 	}
 }
@@ -881,12 +882,13 @@ func TestSetupRefusesUntrackedRepairs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name  string
-		state *interruptState
+		name       string
+		state      *interruptState
+		loseReport bool
 	}{
-		{"no handler", nil},
-		{"no report", new(interruptState)},
-		{"another report", other},
+		{"no handler", nil, false},
+		{"lost report", new(interruptState), true},
+		{"another report", other, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			changes := newSetupRun("podman")
@@ -896,9 +898,18 @@ func TestSetupRefusesUntrackedRepairs(t *testing.T) {
 				return nil
 			}}}
 			ctx := context.WithValue(t.Context(), interruptStateKey{}, tc.state)
-			err := changes.apply(ctx)
+			apply, err := changes.track(ctx)
+			if tc.loseReport {
+				if err != nil {
+					t.Fatal(err)
+				}
+				tc.state.reporter = nil
+				err = apply()
+			} else if apply != nil {
+				t.Fatal("returned an operation despite failed registration")
+			}
 			failure := classifyFailure(err)
-			if failure.code != codeInternal || failure.status != 1 || err == nil || !strings.Contains(err.Error(), "interrupt report") || changes.applyStarted {
+			if failure.code != codeInternal || failure.status != 1 || err == nil || !strings.Contains(err.Error(), "interrupt") || changes.applyStarted {
 				t.Errorf("want internal failure before repairs, got %v, started=%t", err, changes.applyStarted)
 			}
 		})

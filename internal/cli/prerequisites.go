@@ -89,6 +89,12 @@ const readinessHelp = `
 The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.`
 
+const manualChecksHelp = `
+
+Check prerequisites by hand using the software vendor's documentation.
+Compare your operating system, software versions and settings with the
+requirements for your backend.`
+
 // exampleNotice introduces the examples only when no checks can run.
 func (registry prerequisiteRegistry) exampleNotice() string {
 	if registry.hasApplicableChecks(registry.backends...) {
@@ -97,11 +103,19 @@ func (registry prerequisiteRegistry) exampleNotice() string {
 	return "  # These examples exit 1 without running checks or making changes.\n\n"
 }
 
-// checkGuidance explains missing checks in the list and command help.
-func (registry prerequisiteRegistry) checkGuidance() (listNote, help string) {
+// checkGuidance explains readiness and manual checks in doctor and setup help.
+func (registry prerequisiteRegistry) checkGuidance() string {
+	help := readinessHelp
+	if note := registry.readinessNote(); note != "" {
+		help += "\n\n" + terminal.Line(note) + manualChecksHelp
+	}
+	return help
+}
+
+// readinessNote explains which backends lack their own prerequisite checks.
+func (registry prerequisiteRegistry) readinessNote() string {
 	if !registry.hasApplicableChecks(registry.backends...) {
-		listNote = capitalised(noChecksMessage) + ", so readiness is unknown."
-		return listNote, "\n\n" + listNote
+		return capitalised(noChecksMessage) + ", so readiness is unknown."
 	}
 	var withoutOwnChecks []string
 	for _, registered := range registry.backends {
@@ -110,14 +124,13 @@ func (registry prerequisiteRegistry) checkGuidance() (listNote, help string) {
 		}
 	}
 	if len(withoutOwnChecks) == 0 {
-		return "", ""
+		return ""
 	}
 	prefix := "No prerequisite checks are available for "
 	if len(registry.shared) != 0 {
 		prefix = "Only shared workstation checks apply to "
 	}
-	listNote = prefix + strings.Join(withoutOwnChecks, ", ") + "."
-	return listNote, "\n\n" + terminal.Line(listNote)
+	return prefix + strings.Join(withoutOwnChecks, ", ") + "."
 }
 
 // inspect returns one backend report per selection, in the same order,

@@ -69,12 +69,14 @@ This version has no prerequisite checks, so readiness is unknown.
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-Check vendor docs for podman. Run "prompt-jail setup --backend podman" with -h.
+For manual checks, run "prompt-jail setup --backend podman --help".
 ```
 
-Readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if a shared prerequisite is missing. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results.
+Readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if a shared prerequisite is missing. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. In JSON, the `readiness` field uses `unknown`, `needs_setup` or `ready`. The list exits 0 for all three results.
 
-When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. If no checks apply, the hint points to command help. For example, run `prompt-jail setup --backend podman -h` on Linux. Check the requirements by hand using the vendor's documentation for Podman, WSL Containers or Proxmox VE. Compare the supported operating systems, software versions and required settings with your own.
+When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. If no checks apply, the hint gives a help command with instructions for checking prerequisites by hand.
+
+Compare your operating system, software versions and settings with the vendor's requirements. See [Podman installation](https://podman.io/docs/installation), [WSL Containers](https://learn.microsoft.com/en-us/windows/wsl/wsl-container) or [Proxmox VE hardware requirements](https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements).
 
 Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 

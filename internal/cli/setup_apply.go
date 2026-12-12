@@ -41,10 +41,20 @@ func newSetupRun(name string) *setupRun {
 	return &setupRun{plan: setupPlan{Backend: name, Steps: []setupStep{}}}
 }
 
+// track registers the report before inspection and binds the eventual
+// repairs to the same context and interrupt handler. Only call the returned
+// function after the user has approved the plan.
+func (r *setupRun) track(ctx context.Context) (apply func() error, err error) {
+	state := interruptStateFrom(ctx)
+	if err := state.trackChanges(r); err != nil {
+		return nil, err
+	}
+	return func() error { return r.apply(ctx, state) }, nil
+}
+
 // apply refuses to start unless the interrupt handler will report this
 // exact plan. Repair errors stay on the run so setup can recheck and report.
-func (r *setupRun) apply(ctx context.Context) error {
-	state := interruptStateFrom(ctx)
+func (r *setupRun) apply(ctx context.Context, state *interruptState) error {
 	if !state.reports(r) {
 		return internalBug("cannot apply fixes without the setup interrupt report")
 	}

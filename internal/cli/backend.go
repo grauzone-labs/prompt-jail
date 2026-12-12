@@ -81,12 +81,17 @@ func namedBackend(cmd *cobra.Command, backends []backendRegistration, name strin
 	return backendRegistration{}, newUsageError(cmd, "unknown backend %q. %s", name, backendNamesHint)
 }
 
+// backendNamesHelp connects each --backend value to its software and platform.
 func backendNamesHelp(backends []backendRegistration) string {
-	names := make([]string, 0, len(backends))
-	for _, registered := range backends {
-		names = append(names, registered.Name)
+	if len(backends) == 0 {
+		return ""
 	}
-	return "\n\nBackend names: " + strings.Join(names, ", ") + "."
+	var b strings.Builder
+	b.WriteString("\n\nBackend names:")
+	for _, registered := range backends {
+		fmt.Fprintf(&b, "\n  %-8s %s", terminal.Line(registered.Name), terminal.Line(registered.Description))
+	}
+	return b.String()
 }
 
 // capabilityMeaning says for a user, in one short sentence, what a backend
@@ -139,9 +144,7 @@ Use the first matching result below.
 
 The list exits 0 for all three results. When no backend is ready, the last
 line names setup for the default backend or doctor if there is no default.
-If no checks apply, use -h for help. Check prerequisites by hand. Look up
-the requirements in the software vendor's documentation and compare them
-with your installed software and settings.
+If no checks apply, the hint points to help for manual checks.` + manualChecksHelp + `
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -223,7 +226,7 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 		anyReady = anyReady || listed.Readiness == readinessReady
 		result.Backends = append(result.Backends, listed)
 	}
-	result.note, _ = registry.checkGuidance()
+	result.note = registry.readinessNote()
 	if !anyReady {
 		result.hint = readinessHint(registry, operatingSystem)
 	}
@@ -241,11 +244,7 @@ func readinessHint(registry prerequisiteRegistry, operatingSystem string) string
 	}
 	command := backendCommand(subcommand, backendName)
 	if !registry.hasApplicableChecks(backends...) {
-		target := "each backend"
-		if backendName != "" {
-			target = backendName
-		}
-		return fmt.Sprintf("Check vendor docs for %s. Run %q with -h.", target, command)
+		return fmt.Sprintf("For manual checks, run %q.", helpCommand(command))
 	}
 	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }

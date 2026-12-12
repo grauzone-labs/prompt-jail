@@ -61,7 +61,6 @@ type setupCommand struct {
 
 func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, preparePrompt promptPreparation) *cobra.Command {
 	var name string
-	_, checkHelp := registry.checkGuidance()
 	setup := setupCommand{options: options, registry: registry, preparePrompt: preparePrompt}
 	cmd := showsDryRun(&cobra.Command{
 		Use:   "setup [options]",
@@ -72,7 +71,7 @@ shows which fixes need administrator rights or a restart.
 
 Preview the plan with --dry-run. Once you have reviewed it, run setup and
 answer the question or use --yes to apply fixes without a prompt.
-JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + readinessHelp + checkHelp + backendNamesHelp(registry.backends),
+JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + registry.checkGuidance() + backendNamesHelp(registry.backends),
 		Example: registry.exampleNotice() + `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
@@ -134,7 +133,7 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 // Neither decision runs a check or constructs a plan.
 func (setup setupCommand) checkRequest(selected backendRegistration) error {
 	available := setup.registry.hasApplicableChecks(selected)
-	if setup.options.output == formatJSON && !setup.options.dryRun && !setup.yes {
+	if !setup.options.dryRun && setup.needsJSONApproval() {
 		if !available {
 			return noPlanToApprove(selected.Name)
 		}
@@ -146,6 +145,11 @@ func (setup setupCommand) checkRequest(selected backendRegistration) error {
 	return nil
 }
 
+// needsJSONApproval is checked before inspection and again before applying.
+func (setup setupCommand) needsJSONApproval() bool {
+	return setup.options.output == formatJSON && !setup.yes
+}
+
 func missingSetupApproval() error {
 	return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 }
@@ -153,10 +157,10 @@ func missingSetupApproval() error {
 // approve shows the plan before asking. JSON mode cannot prompt, even
 // if called independently of the pre-inspection check.
 func (setup setupCommand) approve(cmd *cobra.Command, plan setupPlan) error {
+	if setup.needsJSONApproval() {
+		return missingSetupApproval()
+	}
 	if setup.options.output == formatJSON {
-		if !setup.yes {
-			return missingSetupApproval()
-		}
 		return nil
 	}
 	if err := printReport(cmd.ErrOrStderr(), plan); err != nil {
@@ -174,8 +178,11 @@ func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) 
 		return err
 	}
 	changes := newSetupRun(selected.Name)
+	var apply func() error
 	if !setup.options.dryRun {
-		if err := interruptStateFrom(ctx).trackChanges(changes); err != nil {
+		var err error
+		apply, err = changes.track(ctx)
+		if err != nil {
 			return err
 		}
 	}
@@ -196,7 +203,7 @@ func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) 
 		if err := setup.approve(cmd, changes.plan); err != nil {
 			return err
 		}
-		if err := changes.apply(ctx); err != nil {
+		if err := apply(); err != nil {
 			return err
 		}
 		// A repair may change the workstation before it fails. Inspect it

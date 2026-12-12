@@ -20,7 +20,7 @@ Capabilities:
 `
 
 // The README shows the Linux example.
-const backendListText = backendListTable + `Check vendor docs for podman. Run "prompt-jail setup --backend podman" with -h.
+const backendListText = backendListTable + `For manual checks, run "prompt-jail setup --backend podman --help".
 `
 
 const backendListJSON = `{"backends":[` +
@@ -37,10 +37,10 @@ func TestBackendListShowsEachBackendWithItsCapabilities(t *testing.T) {
 			switch runtime.GOOS {
 			case "linux":
 			case "windows":
-				text = backendListTable + `Check vendor docs for wslc. Run "prompt-jail setup --backend wslc" with -h.
+				text = backendListTable + `For manual checks, run "prompt-jail setup --backend wslc --help".
 `
 			default:
-				text = backendListTable + `Check vendor docs for each backend. Run "prompt-jail doctor" with -h.
+				text = backendListTable + `For manual checks, run "prompt-jail doctor --help".
 `
 			}
 			want := invocation{stdout: text}
@@ -105,7 +105,7 @@ func TestBackendCommandLineThatIsNotUnderstoodSaysWhatIsWrong(t *testing.T) {
 			help:    "prompt-jail backend --help",
 		},
 		{
-			args:    []string{"backend", "list", "podman"},
+			args:    []string{"backend", "list"},
 			message: `unexpected argument "podman"`,
 			help:    "prompt-jail backend list --help",
 		},
