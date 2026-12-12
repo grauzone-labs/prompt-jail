@@ -3,48 +3,14 @@
 package helper_test
 
 import (
-	"bytes"
-	"context"
 	"os"
-	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/grauzone-labs/prompt-jail/internal/helper"
 )
-
-// Isolate signal handling and adoption of orphans from the test runner.
-// The child controls when checks finish and when children are collected.
-func inBothPlaces(t *testing.T, check func(*testing.T)) {
-	t.Helper()
-	const child = "PROMPT_JAIL_TEST_SUPERVISION"
-	if os.Getenv(child) == t.Name() {
-		check(t)
-		return
-	}
-	name := t.Name()
-	for _, where := range everyPlace {
-		t.Run(where.String(), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, testProgram(), "-test.run=^"+name+"$", "-test.timeout=40s")
-			cmd.SysProcAttr = where.attributes()
-			cmd.Env = append(os.Environ(), child+"="+name)
-			cmd.WaitDelay = time.Second
-			var output bytes.Buffer
-			cmd.Stdout, cmd.Stderr = &output, &output
-			if err := cmd.Start(); err != nil {
-				where.skipOrFail(t, err)
-			}
-			if err := cmd.Wait(); err != nil {
-				t.Fatalf("%s: %v\n%s", name, err, output.String())
-			}
-		})
-	}
-}
 
 // A blocked program check must not hold up the signal loop. Send enough
 // signals to fill the forwarding queue if the loop has stopped reading.
@@ -60,7 +26,7 @@ func TestStopDuringStartupSkipsRemainingServices(t *testing.T) {
 		checking, release := make(chan struct{}), make(chan struct{})
 		defer close(release)
 		done := make(chan error, 1)
-		var output bytes.Buffer
+		var output strings.Builder
 		go func() { done <- helper.RunWithSecondCheckBlocked(file, key, checking, release, &output) }()
 		select {
 		case <-checking:
@@ -89,27 +55,5 @@ func TestStopDuringStartupSkipsRemainingServices(t *testing.T) {
 			strings.Contains(output.String(), "management endpoint listens on ") {
 			t.Errorf("helper should stop before launching the second service or serving the endpoint; output:\n%s", output.String())
 		}
-	})
-}
-
-func TestSlowProgramCheckDoesNotDelayListStopOrReaping(t *testing.T) {
-	inBothPlaces(t, func(t *testing.T) {
-		dir := t.TempDir()
-		helper.CheckSlowProgram(t, helper.ServiceForTest(service(t, "database", "stubborn", dir)),
-			helper.ServiceForTest(service(t, "slow", "exit", "0")), func() { readNote(t, dir, "ready") })
-	})
-}
-
-func TestStopAndStartAtTheSameTimeAreEachAnsweredWithTheirOwnResult(t *testing.T) {
-	inBothPlaces(t, func(t *testing.T) {
-		helper.CheckStopAndStart(t, helper.ServiceForTest(service(t, "database", "exit", "0")))
-	})
-}
-
-func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
-	inBothPlaces(t, func(t *testing.T) {
-		dir := t.TempDir()
-		note(dir, "leave", "")
-		helper.CheckPreviousGroup(t, helper.ServiceForTest(service(t, "database", "abandon", dir)))
 	})
 }

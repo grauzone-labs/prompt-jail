@@ -238,6 +238,46 @@ var leftOpen []*os.File
 // agent container must do.
 var everyPlace = []place{besideOtherProcesses, asProcess1}
 
+// runToExit runs a short-lived helper or an isolated test in the chosen
+// namespace. The deadline only guards against a hung process.
+func runToExit(t *testing.T, where place, cmd *exec.Cmd, limit time.Duration) invocation {
+	t.Helper()
+	cmd.SysProcAttr = where.attributes()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		where.skipOrFail(t, err)
+	}
+	working := time.AfterFunc(limit, func() { cmd.Process.Kill() })
+	err := cmd.Wait()
+	if !working.Stop() || (err != nil && cmd.ProcessState.ExitCode() == 0) {
+		t.Fatalf("%q did not finish cleanly: %v\n%s%s", cmd.Args, err, stdout.String(), stderr.String())
+	}
+	return invocation{stdout: stdout.String(), stderr: stderr.String(), exitCode: cmd.ProcessState.ExitCode()}
+}
+
+// Isolate signal handling and adoption of orphans from the test runner.
+// The child controls when checks finish and when children are collected.
+func inBothPlaces(t *testing.T, check func(*testing.T)) {
+	t.Helper()
+	const child = "PROMPT_JAIL_TEST_SUPERVISION"
+	if os.Getenv(child) == t.Name() {
+		check(t)
+		return
+	}
+	name := t.Name()
+	for _, where := range everyPlace {
+		t.Run(where.String(), func(t *testing.T) {
+			cmd := exec.Command(testProgram(), "-test.run=^"+name+"$", "-test.timeout=40s")
+			cmd.Env = append(os.Environ(), child+"="+name)
+			cmd.WaitDelay = time.Second
+			if got := runToExit(t, where, cmd, 45*time.Second); got.exitCode != 0 {
+				t.Fatalf("%s: exit %d\n%s%s", name, got.exitCode, got.stdout, got.stderr)
+			}
+		})
+	}
+}
+
 // helperProcess is a helper that a test started.
 type helperProcess struct {
 	cmd *exec.Cmd

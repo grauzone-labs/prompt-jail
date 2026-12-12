@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"os/user"
 	"strings"
 	"sync"
 	"syscall"
@@ -135,7 +133,13 @@ func CheckPreviousGroup(t *testing.T, database declaration) {
 		t.Fatal(err)
 	}
 	const timeout = 5 * time.Second
-	withGroup := func(t *testing.T, check func(*testing.T, *services, <-chan answer, *strings.Builder)) {
+	type waitingStart struct {
+		services *services
+		result   <-chan answer
+		log      *strings.Builder
+		group    int
+	}
+	withGroup := func(t *testing.T, check func(*testing.T, waitingStart)) {
 		synctest.Test(t, func(t *testing.T) {
 			var log strings.Builder
 			record := func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) }
@@ -162,7 +166,7 @@ func CheckPreviousGroup(t *testing.T, database declaration) {
 			if got := s.answerRequest("service list"); got.stdout != `{"services":[`+ended+"]}\n" {
 				t.Errorf("list = %+v", got)
 			}
-			check(t, s, start, &log)
+			check(t, waitingStart{s, start, &log, before.PID})
 		})
 	}
 	checkRestart := func(t *testing.T, s *services, start <-chan answer, then time.Time) {
@@ -174,70 +178,34 @@ func CheckPreviousGroup(t *testing.T, database declaration) {
 		reapChild(t, s)
 	}
 	t.Run("empty", func(t *testing.T) {
-		withGroup(t, func(t *testing.T, s *services, start <-chan answer, _ *strings.Builder) {
+		withGroup(t, func(t *testing.T, start waitingStart) {
 			then := time.Now()
-			reapChild(t, s)
-			checkRestart(t, s, start, then)
+			reapChild(t, start.services)
+			checkRestart(t, start.services, start.result, then)
 		})
 	})
 	t.Run("timeout", func(t *testing.T) {
-		withGroup(t, func(t *testing.T, s *services, start <-chan answer, log *strings.Builder) {
+		withGroup(t, func(t *testing.T, start waitingStart) {
 			then := time.Now()
-			got := <-start
-			const cause = "processes of the previous run are still running"
-			if time.Since(then) != timeout || got.exitStatus != 1 || !strings.Contains(got.stderr, cause) || !strings.Contains(log.String(), cause) {
-				t.Fatalf("start after %v = %+v, log %q", time.Since(then), got, log.String())
+			got := <-start.result
+			cause := fmt.Sprintf("processes of the previous run are still running in group %d after 5s", start.group)
+			if time.Since(then) != timeout || got.exitStatus != 1 || !strings.Contains(got.stderr, cause) || !strings.Contains(start.log.String(), cause) {
+				t.Errorf("start after %v = %+v, log %q", time.Since(then), got, start.log.String())
 			}
-			if failed := s.list()[0]; failed.State != stateFailed || !strings.Contains(failed.Error, cause) {
-				t.Fatalf("after timeout: %+v", failed)
+			if failed := start.services.list()[0]; failed.State != stateFailed || !strings.Contains(failed.Error, cause) {
+				t.Errorf("after timeout: %+v", failed)
 			}
-			reapChild(t, s)
-			checkRestart(t, s, request(s, "service start database"), time.Now())
+			reapChild(t, start.services)
+			checkRestart(t, start.services, request(start.services, "service start database"), time.Now())
 		})
 	})
 	t.Run("shutdown", func(t *testing.T) {
-		withGroup(t, func(t *testing.T, s *services, start <-chan answer, _ *strings.Builder) {
-			s.shutDown(syscall.SIGTERM)
-			if got := <-start; got.exitStatus != 4 {
-				t.Fatalf("start during shutdown: %+v", got)
+		withGroup(t, func(t *testing.T, start waitingStart) {
+			start.services.shutDown(syscall.SIGTERM)
+			if got := <-start.result; got.exitStatus != 4 {
+				t.Errorf("start during shutdown: %+v", got)
 			}
-			reapChild(t, s)
+			reapChild(t, start.services)
 		})
-	})
-}
-
-func TestRepeatedShutdownKeepsStartsClosed(t *testing.T) {
-	s := newServices([]declaration{{Name: "database"}}, time.Minute, [2]*os.File{}, t.Logf, checkProgram)
-	s.shutDown(syscall.SIGTERM)
-	s.shutDown(syscall.SIGINT)
-	if got := s.answerRequest("service start database"); got.exitStatus != 4 {
-		t.Errorf("start after shutdown: %+v", got)
-	}
-}
-
-// Simulate Linux reusing a collected leader's number. Waiting for the
-// kernel to wrap its process IDs would make the test depend on load.
-func TestReusedGroupNumberDoesNotDelayAStart(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		other := exec.Command(os.Args[0], "-test.run=^$")
-		other.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		if err := other.Start(); err != nil {
-			t.Fatal(err)
-		}
-		defer other.Wait()
-		account, err := user.Current()
-		if err != nil {
-			t.Fatal(err)
-		}
-		missing := t.TempDir() + "/missing"
-		database := declaration{Name: "database", User: account.Username, Command: []string{missing}}
-		s := newServices([]declaration{database}, time.Minute, [2]*os.File{}, t.Logf, checkProgram)
-		old := &processGroup{id: other.Process.Pid, empty: make(chan struct{})}
-		s.declared[0].previous = old
-		s.draining[old.id] = s.declared[0]
-		then := time.Now()
-		if got := s.answerRequest("service start database"); !strings.Contains(got.stderr, missing) || !time.Now().Equal(then) {
-			t.Errorf("start should check the program without waiting for another group, got %+v after %v", got, time.Since(then))
-		}
 	})
 }

@@ -3,7 +3,6 @@
 package helper_test
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -17,7 +16,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -40,7 +38,6 @@ func runHelper(t *testing.T, args ...string) invocation {
 func runHelperIn(t *testing.T, where place, args ...string) invocation {
 	t.Helper()
 	cmd := exec.Command(testProgram(), append([]string{runAsHelper}, args...)...)
-	cmd.SysProcAttr = where.attributes()
 	// See endWithTheTests.
 	stdin, held, err := os.Pipe()
 	if err != nil {
@@ -49,17 +46,7 @@ func runHelperIn(t *testing.T, where place, args ...string) invocation {
 	defer stdin.Close()
 	defer held.Close()
 	cmd.Stdin = stdin
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Start(); err != nil {
-		where.skipOrFail(t, err)
-	}
-	working := time.AfterFunc(patience, func() { cmd.Process.Kill() })
-	cmd.Wait()
-	if !working.Stop() {
-		t.Fatalf("the helper did not end by itself with %q; it printed:\n%s", args, stderr.String())
-	}
-	return invocation{stdout: stdout.String(), stderr: stderr.String(), exitCode: cmd.ProcessState.ExitCode()}
+	return runToExit(t, where, cmd, patience)
 }
 
 func TestHelpNamesEveryOptionAndShowsExamples(t *testing.T) {
@@ -229,6 +216,8 @@ func TestServicesFileThatIsNotUnderstoodIsRefused(t *testing.T) {
 	}{
 		{"a service that is no object", declared(entry("database") + `,"web-interface"`),
 			"line 1: service 2 must be an object, in { and }", "line 1: each service must be an object, in { and }"},
+		{"a number starting the next line", declared("{\"name\":\n5}"),
+			"line 2: service 1: " + nameType, "line 2: " + nameType},
 		{"a name that is a number", declared(`{"name":5}`),
 			"line 1: service 1: " + nameType, "line 1: " + nameType},
 		{"a command that is one text", "{\"services\":[{\"name\":\"database\",\n\"command\":\"postgres -D /data\"}]}",

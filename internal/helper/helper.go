@@ -192,6 +192,8 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	// first stop ends the helper, so it too needs only one place. Keep it
 	// separate so a burst of forwarded signals cannot fill that place.
 	supervised.watchChildren()
+	// Podman sends SIGTERM to stop the container. LXC on Proxmox sends
+	// SIGPWR for shutdown and SIGINT for a restart.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPWR)
 	forward := make(chan os.Signal, 32)
@@ -203,6 +205,8 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	// Only this loop decides to launch a service or serve the endpoint.
 	// Shutdown waits only for running services. If a blocked check
 	// finishes later, startService sees that shutdown has begun.
+	// The first token lets startup begin. Each launch returns the token
+	// for the next step, even if the loop has left for shutdown.
 	ready := make(chan struct{}, 1)
 	ready <- struct{}{}
 	remaining := supervised.declared
@@ -237,16 +241,6 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	}
 	supervised.shutDown(stopping.(syscall.Signal))
 	return nil
-}
-
-func (s *services) watchChildren() {
-	childEnded := make(chan os.Signal, 1)
-	signal.Notify(childEnded, syscall.SIGCHLD)
-	go func() {
-		for range childEnded {
-			s.cleanUp()
-		}
-	}()
 }
 
 // keepOpenFilesFromServices makes sure that a process the helper starts

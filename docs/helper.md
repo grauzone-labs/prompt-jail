@@ -171,9 +171,11 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 | `service start <name>` | Starts the service, unless it runs already. | `<service>`, as it is after the start |
 | `service stop <name>` | Stops the service, if it runs, and answers when its process has ended. For a service that does not run, it changes nothing. | `<service>`, as the stop left it |
 
-A restart can take time whether the service stopped on request or exited by itself. If a stop is still in progress, `service start` first waits for the service's own process to end. Once it has ended, the start proceeds immediately if the [previous process group](#how-a-service-ends) is empty.
+Whether the service stopped on request or exited by itself, `service start` waits for its own process to end and then checks the [previous process group](#how-a-service-ends). If the group is empty, the service can start immediately. Otherwise the helper waits up to `--stop-timeout` for the group to empty.
 
-If the group still has members, the start waits up to `--stop-timeout` for them to disappear. If any remain after that wait, the request returns exit status `1`. The service becomes `failed`, and its `error` field and the helper's log explain that processes of the previous run are still running. You can try `service start` again. If shutdown begins during the wait, the request returns exit status `4`.
+- If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the group number and how long the helper waited. You can try `service start` again.
+- If shutdown begins during the wait, the start returns exit status `4`.
+- A `service stop` request during the group wait reports the previous run's result. It does not cancel the pending start.
 
 A result is one JSON object on one line. `<service>` is an object with these fields:
 
@@ -298,7 +300,7 @@ prompt-jail-helper: stopping service "clock": sending SIGTERM to process 48302
 prompt-jail-helper: service "clock" was ended by SIGTERM
 ```
 
-Remove the folder when you are done; it holds a private key. `unalias` takes the name `helper` out of the second terminal again:
+When you are done, run these commands in the second terminal. The first removes the folder that holds the private key. The second removes the `helper` shell function with `unset -f`.
 
 ```sh
 rm -r bin/try

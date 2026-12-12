@@ -4,7 +4,9 @@ package helper
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"os/signal"
 	"sync"
 	"syscall"
 	"time"
@@ -241,7 +243,7 @@ func (s *services) tryStartLocked(service *service) (status, error) {
 			return status{}, err
 		}
 		if !s.releaseIfEmptyLocked(service) {
-			return s.failedStartLocked(service, errors.New("processes of the previous run are still running"))
+			return s.failedStartLocked(service, fmt.Errorf("processes of the previous run are still running in group %d after %v", service.previous.id, s.stopTimeout))
 		}
 	}
 
@@ -380,6 +382,18 @@ func (s *services) signalLocked(service *service, sig syscall.Signal) {
 	}
 }
 
+// watchChildren runs for the lifetime of the helper. One queued signal
+// suffices because cleanUp collects all the children that have ended.
+func (s *services) watchChildren() {
+	childEnded := make(chan os.Signal, 1)
+	signal.Notify(childEnded, syscall.SIGCHLD)
+	go func() {
+		for range childEnded {
+			s.cleanUp()
+		}
+	}()
+}
+
 // cleanUp cleans up every child process that has ended. A process that has
 // ended stays behind as an entry in the process table, a "zombie", until
 // its parent has asked for its result; nothing else can remove it. The
@@ -425,7 +439,7 @@ func (s *services) cleanUpOne() bool {
 		return true
 	}
 	delete(s.running, pid)
-	if !groupGone(pid) {
+	if !previousGroupEnded(pid) {
 		service.previous = &processGroup{id: pid, empty: make(chan struct{})}
 		s.draining[pid] = service
 	}
@@ -463,10 +477,12 @@ func (s *services) cleanUpOne() bool {
 // without sending a signal. If the leader's number now names a process
 // again, it has been reused: Linux reserves that number until the group
 // is empty. Treat permission errors conservatively.
-func groupGone(id int) bool {
+func previousGroupEnded(id int) bool {
 	if errors.Is(syscall.Kill(-id, 0), syscall.ESRCH) {
 		return true
 	}
+	// Getpgid takes a process ID. Success means a new process has
+	// that number, so any group with that number belongs to a later run.
 	_, err := syscall.Getpgid(id)
 	return err == nil
 }
@@ -479,7 +495,7 @@ func (s *services) releaseIfEmptyLocked(service *service) bool {
 	if group == nil {
 		return true
 	}
-	if !groupGone(group.id) {
+	if !previousGroupEnded(group.id) {
 		return false
 	}
 	s.releaseGroupLocked(service)
