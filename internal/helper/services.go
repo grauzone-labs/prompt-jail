@@ -450,8 +450,13 @@ func (s *services) cleanUpOne() bool {
 		// holds its ID until Wait4 collects it, so the ID cannot refer to
 		// a different group here. The group may already be empty.
 		syscall.Kill(-pid, syscall.SIGKILL)
-	} else {
-		groupID = s.draining.groupBeforeCollection(pid)
+	} else if len(s.draining) != 0 {
+		// An adopted child may have reused an old leader's ID. Retire
+		// that record, then read the child's group before Wait4 removes
+		// its process table entry. A failed lookup leaves the deadline
+		// check to detect an empty group.
+		s.draining.releaseReusedID(pid)
+		groupID, _ = syscall.Getpgid(pid)
 	}
 	// Ask for the result of exactly this process. That removes its entry.
 	var result syscall.WaitStatus

@@ -230,7 +230,13 @@ func TestStopDuringProgramCheckStopsTheNewRun(t *testing.T) {
 						t.Fatal(got)
 					}
 					if outcome == "shutdown" {
+						joined := request(s, "service start database")
+						assertPending(t, joined, "before shutdown interrupted the shared start")
 						s.ShutDown()
+						if got := <-joined; got.exitStatus != 4 {
+							t.Errorf("joined start during shutdown = %+v", got)
+						}
+						assertPending(t, start, "before the blocked check returned")
 						if got := <-stop; got.exitStatus != 0 || !strings.Contains(got.stdout, `"state":"stopped"`) {
 							t.Errorf("stop during shutdown = %+v", got)
 						}

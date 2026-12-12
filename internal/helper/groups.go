@@ -26,18 +26,6 @@ func (groups processGroups) leaderCollected(owner *service, id int) {
 	}
 }
 
-// groupBeforeCollection releases any reused ID and returns the adopted
-// child's group ID while Linux still has its process table entry.
-// Zero means there is no tracked group to check or the lookup failed.
-func (groups processGroups) groupBeforeCollection(pid int) int {
-	if len(groups) == 0 {
-		return 0
-	}
-	groups.releaseReusedID(pid)
-	id, _ := syscall.Getpgid(pid)
-	return id
-}
-
 // memberCollected checks only the group that lost a member.
 func (groups processGroups) memberCollected(id int) {
 	if group := groups[id]; group != nil {

@@ -27,7 +27,7 @@ prompt-jail-helper [options]
 | `--services <file>` | Read the services to supervise from the [services file](#the-services-file). Without the option, the helper supervises no service. |
 | `--management-listen <address>` | Serve the [management endpoint](#the-management-endpoint) on this address, such as `10.89.0.2:2222` or `[::1]:2222`. `0.0.0.0` and `[::]` are wildcard addresses. Use a specific IP to limit where the endpoint listens. Needs `--management-key`. |
 | `--management-key <file>` | Read the [management key](#the-management-key) from this file. Needs `--management-listen`. |
-| `--stop-timeout <time>` | How long the helper waits after SIGTERM before sending SIGKILL. Also limits the [restart wait](#requests) for the previous process group. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
+| `--stop-timeout <time>` | How long the helper waits after SIGTERM before sending SIGKILL. Also limits the [restart wait](#when-a-start-waits) for the previous process group. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
 | `-h`, `--help` | Show the help. |
 | `--version` | Show the version. It is the version of `prompt-jail` from the same build. |
 
@@ -100,7 +100,7 @@ Some problems appear only when the program runs as the service's user. For examp
 | `running` | The service's process runs. |
 | `stopped` | The helper stopped the service on request. |
 | `exited` | The service's process ended although nobody asked for it. The helper does not start it again by itself. |
-| `failed` | The service could not start. The user or program may be missing, the program may have failed to run, or processes from the previous run may remain after the [restart wait](#requests) reaches `--stop-timeout`. See [Investigate a restart timeout](#investigate-a-restart-timeout). |
+| `failed` | The service could not start. The user or program may be missing, the program may have failed to run, or processes from the previous run may remain after the [restart wait](#when-a-start-waits) reaches `--stop-timeout`. See [Investigate a restart timeout](#investigate-a-restart-timeout). |
 
 ### How a service ends
 
@@ -108,7 +108,7 @@ To stop a service, the helper sends its process the signal SIGTERM, which asks a
 
 When the process of a service has ended, whether on request or by itself, the service has ended. The helper then sends SIGKILL to whatever is left of the service's process group. At this point `service stop` answers and `service list` shows `stopped` or `exited` with the original exit code or signal. During shutdown the helper waits for each service's own process to end. It can then exit even if other members of the group remain.
 
-A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only when that group is empty. If the [restart wait](#requests) times out, the start fails.
+A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only when that group is empty. If the [restart wait](#when-a-start-waits) times out, the start fails.
 
 A descendant that has left the service's process group, for example by starting a session of its own, can keep running after the service ends, including after a successful `service stop`. When the helper runs as the first process of the container, Linux ends any such processes that are still running when the helper exits.
 
@@ -173,8 +173,10 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 | Request | What the helper does | Result on stdout |
 | --- | --- | --- |
 | `service list` | Reports every declared service, in the order of the services file. | `{"services":[<service>,...]}` |
-| `service start <name>` | Starts the service, unless it runs already. | `<service>`, as it is after the start |
+| `service start <name>` | Starts the service unless it already runs. See [When a start waits](#when-a-start-waits). | `<service>`, as it is after the start |
 | `service stop <name>` | Stops a running service and answers when its process ends. If a start is in progress, see [Stopping during a start](#stopping-during-a-start). Otherwise an idle service keeps its state. | `<service>`, as the stop left it |
+
+#### When a start waits
 
 If the service is still stopping, `service start` first waits for the service's process to end. The stop timeout determines when the helper sends SIGKILL. Linux may take longer to end the process, so this first wait has no fixed deadline.
 
@@ -183,7 +185,10 @@ After a stop or an exit, the helper checks the [previous process group](#how-a-s
 If more start requests arrive for the same service during this wait or the [account and program checks](#how-a-service-runs) that follow, they wait together. The helper launches the service at most once and gives all callers the same result.
 
 - If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
-- If shutdown begins during the restart wait, the start returns exit status `4`. The interrupted start leaves the state shown by `service list` unchanged.
+- If shutdown begins while a start waits for the previous process or its group, the start returns exit status `4`.
+- If shutdown begins during the account and program checks, requests that joined the start get exit status `4` immediately. The request running the checks can return `4` only after the checks finish. The helper can exit before it sends that reply. In that case OpenSSH returns `255`.
+
+An interrupted start launches nothing and leaves the state shown by `service list` unchanged.
 
 #### Stopping during a start
 
@@ -224,13 +229,13 @@ The exit status tells a program what happened, without reading the message:
 | `1` | The service could not be started. One line on stderr says why; the service is in the state `failed`. |
 | `2` | The request was not understood. Nothing changed. |
 | `3` | No service has the name in the request. |
-| `4` | The helper is shutting down. It ends any `service start` still waiting for the previous run or its process group and refuses new starts, even if the service already runs. |
+| `4` | Shutdown interrupted a start during a [wait or the account and program checks](#when-a-start-waits). The helper also refuses new starts during shutdown, even if the service already runs. |
 
 OpenSSH returns the exit status from the helper when it receives one. The client itself returns `255` for SSH errors, including a failed login or the refused shell request when you give it no request to send.
 
 ## Investigate a restart timeout
 
-For example, suppose the previous run of `database` left a process in group 60. If the group still has members after the default [restart wait](#requests), `service start database` returns exit status `1`. The client receives this message on stderr and the helper logs the same line.
+For example, suppose the previous run of `database` left a process in group 60. If the group still has members after the default [restart wait](#when-a-start-waits), `service start database` returns exit status `1`. The client receives this message on stderr and the helper logs the same line.
 
 ```text
 prompt-jail-helper: service "database" could not be started: processes of the previous run remain in process group 60 after waiting 5s
@@ -380,7 +385,7 @@ To simulate a delay during the account and program checks, the tests pause the h
 go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup
 ```
 
-The verbose output lists pass or fail for `empty`, `empty_at_deadline`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. See [Investigate a restart timeout](#investigate-a-restart-timeout) for the actual error and service state.
+Under each of `beside_other_processes` and `as_process_1`, the verbose output shows the results for `empty`, `empty_at_deadline`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. See [Investigate a restart timeout](#investigate-a-restart-timeout) for the actual error and service state.
 
 The main reaping and signal tests, including the tests for restarts, slow program checks and stop signals during startup, run twice. The first run uses the helper as an ordinary process. The second runs the helper as process 1 of its own process namespace, as it would run in an agent container.
 
