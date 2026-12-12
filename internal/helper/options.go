@@ -118,7 +118,7 @@ func parseOptions(args []string) (options, string, error) {
 	flags.SortFlags = false
 	flags.StringVar(&parsed.servicesFile, "services", "", "Read the services to supervise from `file`")
 	flags.StringVar(&parsed.managementListen, "management-listen", "", "Serve the management endpoint on `address`")
-	flags.StringVar(&parsed.managementKeyFile, "management-key", "", "Read the management key from `file`")
+	flags.StringVar(&parsed.managementKeyFile, "management-key", "", "Read the public half of the management key from `file`")
 	flags.Var(&stopTimeoutValue{&parsed.stopTimeout}, "stop-timeout", "Set the `time` before SIGKILL and the maximum restart wait")
 	flags.BoolVarP(&parsed.help, "help", "h", false, "Show this help")
 	flags.BoolVar(&parsed.version, "version", false, "Show the version of prompt-jail-helper")

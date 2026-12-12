@@ -39,20 +39,23 @@ func (p *ProgramCheckPause) check(service declaration) error {
 	return checkProgram(service)
 }
 
-// testLog collects complete lines from the signal loop and the services.
-func testLog(output io.Writer) func(string, ...any) {
+// testServiceConfig uses the real program check by default and collects
+// complete log lines from the signal loop and the services.
+func testServiceConfig(timeout time.Duration, output io.Writer) serviceConfig {
 	var mu sync.Mutex
-	return func(format string, args ...any) {
+	log := func(format string, args ...any) {
 		mu.Lock()
 		defer mu.Unlock()
 		fmt.Fprintf(output, format+"\n", args...)
 	}
+	return serviceConfig{stopTimeout: timeout, log: log, check: checkProgram}
 }
 
 // RunWithBlockedCheck runs the helper at the startup signal boundary.
 func RunWithBlockedCheck(file, key string, pause *ProgramCheckPause, output io.Writer) error {
 	parsed := options{servicesFile: file, managementListen: "127.0.0.1:0", managementKeyFile: key, stopTimeout: 3 * time.Second}
-	config := serviceConfig{stopTimeout: parsed.stopTimeout, log: testLog(output), check: pause.check}
+	config := testServiceConfig(parsed.stopTimeout, output)
+	config.check = pause.check
 	return runHelper(parsed, [2]*sink{newSink(io.Discard), newSink(io.Discard)}, config)
 }
 
@@ -74,7 +77,7 @@ func NewServiceHarness(t *testing.T, file string, timeout time.Duration, pause *
 		t.Fatal(err)
 	}
 	h := new(ServiceHarness)
-	config := serviceConfig{stopTimeout: timeout, log: testLog(&h.Log), check: checkProgram}
+	config := testServiceConfig(timeout, &h.Log)
 	if pause != nil {
 		config.check = pause.check
 	}
@@ -135,8 +138,8 @@ func (s *services) rememberGroupForTest(owner *service, id int) <-chan struct{} 
 
 // RunWithBrokenCheck simulates an internal bug during the first launch.
 func RunWithBrokenCheck(file string, stderr io.Writer) error {
-	config := serviceConfig{stopTimeout: time.Second, log: testLog(io.Discard), check: func(declaration) error {
-		panic("made-up bug")
-	}}
-	return runHelper(options{servicesFile: file}, [2]*sink{newSink(io.Discard), newSink(stderr)}, config)
+	parsed := options{servicesFile: file, stopTimeout: time.Second}
+	config := testServiceConfig(parsed.stopTimeout, io.Discard)
+	config.check = func(declaration) error { panic("made-up bug") }
+	return runHelper(parsed, [2]*sink{newSink(io.Discard), newSink(stderr)}, config)
 }

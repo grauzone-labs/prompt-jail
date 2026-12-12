@@ -15,7 +15,7 @@ import (
 
 func oneService(t *testing.T, d declaration) *services {
 	t.Helper()
-	config := serviceConfig{stopTimeout: time.Minute, log: t.Logf, check: checkProgram}
+	config := testServiceConfig(time.Minute, t.Output())
 	return newServices([]declaration{d}, [2]*os.File{os.Stdout, os.Stderr}, config)
 }
 

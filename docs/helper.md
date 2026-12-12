@@ -180,29 +180,36 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 
 #### When a start waits
 
-If the service is still stopping, `service start` first waits for the service's process to end. The `--stop-timeout` option determines when the helper sends SIGKILL. Linux may take longer to end the process, so this first wait has no fixed deadline.
+To start a service again, `service start` waits for the previous process and its group to end, checks the account and program, then launches the new run.
 
-After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise the **restart wait** begins. The helper waits up to `--stop-timeout` for the group to empty, regardless of how long the stop took.
+1. If the service is still stopping, the helper waits for the service's process to end. The `--stop-timeout` option determines when the helper sends SIGKILL. Linux may take longer to end the process, so this first wait has no fixed deadline.
+2. If the [previous process group](#how-a-service-ends) is already empty, the start proceeds immediately. Otherwise the **restart wait** begins. The helper allows up to `--stop-timeout` for the group to empty, regardless of how long the stop took.
 
-If more start requests arrive for the same service during this wait or the [account and program checks](#how-a-service-runs) that follow, they wait together. The helper launches the service at most once and gives all callers the same result.
+If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
 
-- If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
-- If shutdown begins while a start waits for the previous process or its group, the start returns exit status `4`.
-- If shutdown begins during the account and program checks, requests that joined the start get exit status `4` immediately. The first request runs the checks and can return `4` only after they finish. The helper can exit before it sends that reply. In that case OpenSSH returns `255`.
-
-An interrupted start launches nothing and leaves the state shown by `service list` unchanged.
+More start requests for the same service during the restart wait or the [account and program checks](#how-a-service-runs) join the first request. The helper launches the service at most once and gives all callers the same result.
 
 #### Stopping during a start
 
-What `service stop` does depends on how far the start has progressed.
+To make sure you stop the new run, wait for `service start` to succeed and then send `service stop`. If you send the stop earlier, the result depends on how far the start has progressed.
 
 | When the stop arrives | What happens |
 | --- | --- |
 | While the previous service process is still stopping | The stop waits for that process to end and reports its result. The pending start can still go ahead. |
 | During the restart wait | The stop reports the same state as `service list` and does not cancel the start. The state is `stopped` or `exited` with the previous exit code or signal, or `failed` with the error from the previous failed start. |
-| During the account and program checks | The stop waits for the start to finish and stops the new run if it started. If shutdown interrupts the checks, no new run starts. The helper answers the stop with exit status `0` and the unchanged state shown by `service list`. If it exits before replying, OpenSSH returns `255`. |
+| During the account and program checks | The stop waits for the start to finish and stops the new run if it started. A slow check does not delay `service list` or stops for other services. |
 
-A slow check does not delay `service list` or stops for other services. To make sure you stop the new run, wait for `service start` to succeed and then send `service stop`.
+#### During shutdown
+
+The helper refuses new starts. An interrupted start launches nothing and leaves the state shown by `service list` unchanged.
+
+| Request in progress when shutdown begins | Helper's reply |
+| --- | --- |
+| A start waiting for the previous process or its group | Exit status `4` immediately. |
+| A start running the account and program checks | The first request runs the checks and returns `4` only after they finish. Requests that joined it get `4` immediately. |
+| A stop waiting for those checks | Exit status `0` and the unchanged service state. |
+
+If the helper exits before sending a reply, OpenSSH returns `255` instead.
 
 #### Request results
 
@@ -231,9 +238,9 @@ The exit status tells a program what happened, without reading the message:
 | `1` | The service could not be started. One line on stderr says why; the service is in the state `failed`. |
 | `2` | The request was not understood. Nothing changed. |
 | `3` | No service has the name in the request. |
-| `4` | Shutdown interrupted a start while it waited for the previous run or ran the account and program checks. The helper also refuses new starts during shutdown, even if the service already runs. See [When a start waits](#when-a-start-waits). |
+| `4` | Shutdown interrupts starts during waits and checks. The helper also refuses new starts, even for a running service. See [During shutdown](#during-shutdown). |
 
-OpenSSH returns the exit status from the helper when it receives one. It returns `255` for SSH errors, for example if login fails, the helper refuses a shell request, or the helper [exits before replying](#when-a-start-waits) during shutdown.
+OpenSSH returns the exit status from the helper when it receives one. It returns `255` for SSH errors, for example if login fails, the helper refuses a shell request, or the helper [exits before replying](#during-shutdown) during shutdown.
 
 ## Investigate a restart timeout
 
@@ -387,7 +394,7 @@ Some tests run helper code inside an isolated test process. They hold the progra
 go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup
 ```
 
-Look for `beside_other_processes` and `as_process_1` in the verbose output. Under each, a line beginning with `main_test.go:` introduces the nested results for `empty`, `empty_at_deadline`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. The [troubleshooting example](#investigate-a-restart-timeout) shows the error message and service state after a timeout.
+Look for `beside_other_processes` and `as_process_1` in the verbose output. Under each, the test process logs its own results in an indented block. Look there for `empty`, `empty_at_deadline`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. The [troubleshooting example](#investigate-a-restart-timeout) shows the error message and service state after a timeout.
 
 The main reaping and signal tests, including the tests for restarts, slow program checks and stop signals during startup, run twice. The first run uses the helper as an ordinary process. The second runs the helper as process 1 of its own process namespace, as it would run in an agent container.
 
