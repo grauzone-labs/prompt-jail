@@ -27,29 +27,30 @@ func systemConnect(ctx context.Context, to netip.AddrPort) (net.Conn, error) {
 	return dialer.DialContext(ctx, "tcp", to.String())
 }
 
-// unreached is why the gateway opened no connection to an allowed host, in
-// words for the client. It completes "the gateway could not reach it: ...".
+// unreached explains why the gateway could not connect to a permitted
+// destination. It follows the host name in the refusal sent to the client.
 //
-// The cause in the system's words, such as the error of a lookup, is not
-// kept: it can name addresses, which the agent container has no business to
-// learn, and the gateway keeps no record of its own yet.
+// System errors can reveal addresses. The gateway reports these broad
+// reasons to the agent container instead of the original errors.
 type unreached string
 
 func (u unreached) Error() string { return string(u) }
 
 const (
-	noAddress        unreached = "no address was found for its name"
-	noAddressOutside unreached = "its name leads to no address outside the sandbox"
-	noConnection     unreached = "every connection attempt failed"
-	connectionTimeUp unreached = "the time for connecting ran out"
-	noAddressCheck   unreached = "the addresses of this machine could not be checked"
+	noAddress                  unreached = "no address was found for its name"
+	noAddressOutside           unreached = "its name leads to no address outside the sandbox"
+	noPermittedDestination     unreached = "no permitted public address was found for its name. For HTTP or TLS access to a non-public address, add an allow-list entry. If this host has a TCP forward, connect to its dedicated port"
+	workstationAddressReserved unreached = "its name resolves to a reserved workstation address: use the workstation service's internal name and configured port"
+	noConnection               unreached = "every connection attempt failed"
+	connectionTimeUp           unreached = "the time for connecting ran out"
+	noAddressCheck             unreached = "the addresses of this machine could not be checked"
 )
 
-// reach opens a connection to a port of an allowed host, within the time
+// reach opens a connection to a port of a permitted host, within the time
 // that limits.dial gives for the lookup and the connection together.
 // A dial can return after its share of the time and still be usable while
 // time remains on the overall budget and the context is active.
-func (g *Gateway) reach(host string, port uint16) (net.Conn, error) {
+func (g *Gateway) reach(host string, port uint16, access hostAccess) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(g.ctx, g.limits.dial)
 	defer cancel()
 	deadline, _ := ctx.Deadline()
@@ -59,16 +60,104 @@ func (g *Gateway) reach(host string, port uint16) (net.Conn, error) {
 	if ctx.Err() != nil || !time.Now().Before(deadline) {
 		return nil, connectionTimeUp
 	}
-	if err != nil || len(found) == 0 {
+	if err != nil {
+		found = nil
+	}
+	outside, err := g.outbound.destinations(found, g.addresses, access)
+	if err != nil {
+		return nil, err
+	}
+	return g.dialOutside(ctx, outside, port)
+}
+
+func (outbound outboundAccess) destinations(found, own []netip.Addr, access hostAccess) ([]netip.Addr, error) {
+	if len(found) == 0 {
+		if access == hostPublicOnly {
+			return nil, noPermittedDestination
+		}
 		return nil, noAddress
 	}
 	var outside []netip.Addr
+	refusedWorkstation := false
 	for _, address := range found {
-		if to := outsideAddress(address, g.addresses); to.IsValid() {
-			outside = append(outside, to)
+		if outbound.isWorkstationAddress(address) {
+			refusedWorkstation = true
+			continue
+		}
+		to := outsideAddress(address, own)
+		if !to.IsValid() {
+			continue
+		}
+		if access == hostPublicOnly && !publicAddress(to) {
+			continue
+		}
+		outside = append(outside, to)
+	}
+	if len(outside) == 0 {
+		switch {
+		case access == hostPublicOnly:
+			return nil, noPermittedDestination
+		case refusedWorkstation:
+			return nil, workstationAddressReserved
 		}
 	}
+	return outside, nil
+}
 
+var (
+	publicIPv6     = netip.MustParsePrefix("2000::/3") // IANA's assignable IPv6 global unicast space.
+	wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFour      = netip.MustParsePrefix("2002::/16")
+	ipv4Translated = netip.MustParsePrefix("::ffff:0:0:0/96")
+	ipv4Compatible = netip.MustParsePrefix("::/96")
+)
+
+// The IANA special-purpose registries identify documentation, testing and
+// other ranges that are unsuitable for automatic public access. The IPv6
+// entries here are within the assignable range checked by publicAddress.
+var nonPublicNetworks = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("168.63.129.16/32"), // Azure WireServer, a host platform address.
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2001:2::/48"),
+	netip.MustParsePrefix("2001:10::/28"),
+	netip.MustParsePrefix("2001:20::/28"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	sixToFour,
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+func publicAddress(address netip.Addr) bool {
+	if address.Is6() && !publicIPv6.Contains(address) {
+		return false
+	}
+	if !address.IsGlobalUnicast() || address.IsPrivate() {
+		return false
+	}
+	for _, block := range nonPublicNetworks {
+		if block.Contains(address) {
+			return false
+		}
+	}
+	return true
+}
+
+func (g *Gateway) reachWorkstation(address netip.Addr, port uint16) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(g.ctx, g.limits.dial)
+	defer cancel()
+	return g.dialOutside(ctx, []netip.Addr{address}, port)
+}
+
+func (g *Gateway) dialOutside(ctx context.Context, outside []netip.Addr, port uint16) (net.Conn, error) {
+	deadline, _ := ctx.Deadline()
 	// Try the addresses in the order of the resolver. Each gets its share of
 	// the time that is left, so that one address that does not answer does
 	// not use up the time of the others.
@@ -115,30 +204,30 @@ func (g *Gateway) reach(host string, port uint16) (net.Conn, error) {
 		}
 		conn.Close()
 	}
+	if ctx.Err() != nil || !time.Now().Before(deadline) {
+		return nil, connectionTimeUp
+	}
 	return nil, result
 }
 
-// outsideAddress returns the normalized destination for an allowed host.
-// It returns an invalid address for a refused destination. An allowed name
-// can resolve to the gateway's own machine through a DNS mistake or a
-// compromised name server. This check keeps that connection from opening.
+// outsideAddress normalizes a permitted destination or returns an invalid
+// address when it refuses it. It checks resolved name-based destinations
+// and is also used to validate workstation service addresses at startup.
 //
 // It refuses:
 //
 //   - the loopback addresses, on which services of the gateway's own
 //     machine listen;
-//   - own, the addresses the gateway listens on. reach also checks the
+//   - own, the addresses the caller supplies. dialOutside also checks the
 //     current interface addresses before dialing and before forwarding;
 //   - link-local addresses, which reach neighbours on the same network and,
 //     at 169.254.169.254, the metadata service of several cloud providers;
 //   - the unspecified and the multicast addresses.
 //
-// This is a short list, not a border. It does not refuse private addresses
-// such as 10.0.0.1: a host in a company network is one a user may allow by
-// name. The workstation, other sandboxes and a metadata service at another
-// address can therefore lie behind a name whose name server is in the wrong
-// hands. Keeping those out of reach is the task of the network that a
-// backend builds around the gateway.
+// Private addresses can be reached through explicit grants. For unlisted
+// names in full mode, publicAddress applies an additional check. The
+// surrounding backend network must isolate the workstation, other
+// sandboxes and platform services from destinations granted by name.
 func outsideAddress(to netip.Addr, own []netip.Addr) netip.Addr {
 	// Judge IPv4-mapped addresses as IPv4.
 	to = to.Unmap().WithZone("")
@@ -153,11 +242,15 @@ func outsideAddress(to netip.Addr, own []netip.Addr) netip.Addr {
 
 // systemInterfaceAddresses reads the machine's current interface addresses.
 func systemInterfaceAddresses() ([]netip.Addr, error) {
-	var own []netip.Addr
 	interfaces, err := net.InterfaceAddrs()
 	if err != nil {
 		return nil, err
 	}
+	return interfaceIPs(interfaces), nil
+}
+
+func interfaceIPs(interfaces []net.Addr) []netip.Addr {
+	var own []netip.Addr
 	for _, each := range interfaces {
 		var ip net.IP
 		switch each := each.(type) {
@@ -170,5 +263,5 @@ func systemInterfaceAddresses() ([]netip.Addr, error) {
 			own = append(own, address.Unmap())
 		}
 	}
-	return own, nil
+	return own
 }

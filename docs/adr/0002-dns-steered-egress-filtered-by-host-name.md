@@ -21,3 +21,17 @@ Traffic from the agent container has to reach the gateway, and the gateway has t
 - The audit log has host names for general traffic and full addresses only for brokered Git.
 - The three network modes `allowlist`, `none` and `full` all stay behind the gateway. `none` overrides declared hosts; `full` allows every host name but keeps logging, the protocol limit and the isolation from the workstation and other sandboxes.
 - A workstation service is allowed by name and one port; the gateway presents it under a fixed internal name and forwards that port only.
+
+## Gateway decisions added in issue #10
+
+The public-address rule below narrows the Consequences statement that `full` allows every host name.
+
+- `none` blocks outbound access through declared hosts, user-added entries, TCP forwards and workstation services.
+- The gateway answers client DNS queries locally in every mode. In `full`, valid host names can be sent to the gateway's upstream resolver when the agent opens a connection. The gateway excludes loopback names and reserved aliases from those lookups. With `allowlist`, outbound lookups require an allow-list entry or TCP forward. With `none`, there are no outbound lookups.
+- In `full`, DNS for an unlisted name could point to a workstation or another sandbox. The gateway narrows forwarding in `full` by limiting unlisted names to public addresses. HTTP or TLS to a non-public address, including a known IPv6 transition address, requires an allow-list entry. A TCP forward grants access on its dedicated port. The gateway also reserves the usual container runtime host and gateway aliases. Destination filtering and backend network isolation together protect the workstation and other sandboxes.
+- An explicit TCP forward names its destination with a DNS host name and a port. A workstation service is configured with a numeric address and a port.
+- The ECH refusal applies to the TLS listener in every mode. Dedicated TCP ports forward to a fixed destination without inspecting a TLS handshake.
+- A workstation service may use a fixed IPv4 link-local address supplied by the backend. Name-based forwarding continues to refuse link-local addresses.
+- Workstation address reservations take precedence over the allow-list and TCP forward grants above. HTTP and TLS forwarding and TCP forwards refuse each configured workstation address. The reservation covers an IPv4 address and its IPv4-mapped, IPv4-translated, IPv4-compatible, NAT64 (`64:ff9b::/96`) and 6to4 forms, whichever form was configured. The gateway still dials the workstation service's configured address and port. The backend network must isolate other translation prefixes.
+- A workstation service uses its service port on the gateway, distinct from DNS, TLS and HTTP. When the gateway uses standard ports, it reserves 53 for DNS, 443 for TLS and 80 for HTTP.
+- The gateway stops forwarding if it cannot write an outbound audit event. [ADR 0010](./0010-audit-log-from-two-sources.md#stop-on-audit-failure-and-preserve-incomplete-records) records the stderr deadline and file requirements.

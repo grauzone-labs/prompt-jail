@@ -1,0 +1,101 @@
+package e2e
+
+import (
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func blockedStderrPipe(t *testing.T) *os.File {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reader.Close() })
+	t.Cleanup(func() { writer.Close() })
+	// Leave the reader open but fill the pipe before the first event.
+	size, err := unix.FcntlInt(writer.Fd(), unix.F_GETPIPE_SZ, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(make([]byte, size)); err != nil {
+		t.Fatal(err)
+	}
+	return writer
+}
+
+func TestGatewayProgramStopsWithBlockedAuditStderr(t *testing.T) {
+	requireLoopbackNetwork(t)
+	for _, action := range []string{"timeout", "SIGTERM"} {
+		t.Run(action, func(t *testing.T) {
+			writer := blockedStderrPipe(t)
+			g := startGatewayWith(t, gatewayLaunch{address: "127.0.0.2", stderr: writer}, "--network-mode", "full",
+				"--workstation-service", "model=192.0.2.7:11434")
+			// Bound both cases well before the usual ten-second test limit.
+			const shutdownLimit = 5 * time.Second
+			start := time.Now()
+			g.connect(t, "workstation service")
+			timer := time.AfterFunc(shutdownLimit, func() { g.process.Process.Kill() })
+			defer timer.Stop()
+			if action == "SIGTERM" {
+				// Give the connection a chance to reach the blocked pipe.
+				// TestShutdownSkipsQueuedAuditWrites synchronizes with Write
+				// directly. Here the audit timeout can win on a slow runner.
+				time.Sleep(100 * time.Millisecond)
+				err := g.process.Process.Signal(unix.SIGTERM)
+				if err != nil && !errors.Is(err, os.ErrProcessDone) {
+					t.Fatal(err)
+				}
+			}
+			if _, err := io.Copy(io.Discard, g.rest); err != nil {
+				t.Fatal(err)
+			}
+			err := g.process.Wait()
+			if elapsed := time.Since(start); elapsed > shutdownLimit {
+				t.Fatalf("shutdown took %v, want at most %v", elapsed, shutdownLimit)
+			}
+			if action == "SIGTERM" && err == nil {
+				return // Signal handled before the audit timeout.
+			}
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 || time.Since(start) < time.Second {
+				t.Fatalf("gateway with blocked stderr ended with %v, want exit code 1 after the audit timeout", err)
+			}
+		})
+	}
+}
+
+func TestGatewayProgramExitsOnAuditFileFailureWithBlockedStderr(t *testing.T) {
+	requireLoopbackNetwork(t)
+	// A full file with a final newline passes startup. The first attempted
+	// append fails before any connection to the workstation service.
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const limit = 16 << 20
+	_, err = file.WriteAt([]byte("\n"), limit-1)
+	if closeErr := file.Close(); err != nil || closeErr != nil {
+		t.Fatalf("prepare full file: write = %v, close = %v", err, closeErr)
+	}
+	g := startGatewayWith(t, gatewayLaunch{address: "127.0.0.2", stderr: blockedStderrPipe(t)},
+		"--audit-events", path, "--workstation-service", "model=192.0.2.7:11434")
+	g.connect(t, "workstation service")
+	timer := time.AfterFunc(5*time.Second, func() { g.process.Process.Kill() })
+	defer timer.Stop()
+	if _, err := io.Copy(io.Discard, g.rest); err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := g.process.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		t.Fatalf("gateway with failed audit file and blocked stderr ended with %v, want exit code 1 within five seconds", err)
+	}
+}

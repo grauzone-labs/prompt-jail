@@ -93,7 +93,7 @@ _Avoid_: Backend, platform
 ### Openings
 
 **Opening**:
-Any explicit grant that widens what a sandbox may reach: a shared folder, an allow-list entry, a granted credential, a published port or an access path. Every opening is visible in `inspect` and can be closed.
+Any explicit grant that widens what a sandbox may reach: a shared folder, an allow-list entry, a TCP forward, a workstation service, a granted credential, a published port or an access path. Every opening is visible in `inspect` and can be closed.
 _Avoid_: Permission, exception, hole
 
 **Allow-list**:
@@ -103,6 +103,10 @@ _Avoid_: Whitelist, firewall rules, egress policy
 **Network mode**:
 One of `allowlist`, `none` and `full`. All three are enforced by the gateway.
 _Avoid_: Network policy, profile
+
+**TCP forward**:
+An explicit `host:port` entry that opens one dedicated gateway port. The gateway passes the byte stream to that host and port.
+_Avoid_: Port forward (unqualified)
 
 **Workstation service**:
 A service on the workstation that a sandbox may reach because the user allowed it by name and one port; the gateway forwards that port only.

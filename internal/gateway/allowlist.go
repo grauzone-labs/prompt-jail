@@ -87,7 +87,13 @@ func ParseAllowList(r io.Reader) (*AllowList, error) {
 // line.
 func entry(line string) (string, error) {
 	name, err := hostName(line)
-	if err == nil || errors.Is(err, errIsAddress) {
+	if err == nil {
+		if problem := nameRestriction(name).configurationProblem(); problem != "" {
+			return "", errors.New(problem)
+		}
+		return name, nil
+	}
+	if errors.Is(err, errIsAddress) {
 		return name, err
 	}
 	if _, err := netip.ParseAddr(strings.Trim(line, "[]")); err == nil {
@@ -106,7 +112,7 @@ func entry(line string) (string, error) {
 	case strings.Contains(line, "/"):
 		return "", errors.New("is the address of a page; write the host name alone, such as example.com")
 	case strings.Contains(line, ":"):
-		return "", errors.New("names a port; write the host name alone, such as example.com")
+		return "", errors.New("names a port: write the host name alone, such as example.com, or configure a TCP forward for the port")
 	}
 	return "", err
 }
@@ -124,8 +130,11 @@ func (l *AllowList) Len() int {
 // it. Text that is not a host name is never allowed.
 func (l *AllowList) allowed(named string) (string, bool) {
 	name, err := hostName(named)
-	if err != nil || l == nil {
+	if err != nil {
 		return "", false
+	}
+	if l == nil {
+		return name, false
 	}
 	_, ok := l.names[name]
 	return name, ok

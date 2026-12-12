@@ -115,16 +115,18 @@ Run "prompt-jail --help" for usage.
 
 A sandbox runs two containers. The agent runs in the agent container, and its network traffic goes through the gateway beside it. The gateway container runs `prompt-jail-gateway`. For now, running that program directly is the only way to start it. Startup through the `prompt-jail` CLI is planned.
 
-The gateway decides by host name what an agent may reach. It holds an allow-list: a list of host names such as `api.example.com`.
+The gateway decides by host name what an agent may reach. In the default `allowlist` mode, it uses an allow-list of host names such as `api.example.com`, read from a file at startup. It also allows configured TCP forwards and workstation services.
 
 | The agent container | What the gateway does |
 | --- | --- |
-| Asks for the address of a host name (a DNS query) | For a name on the allow-list, it answers with its own address, so that the connection comes to the gateway. For every other name, it answers that the name does not exist. It asks no other server for either, so the gateway passes no query on to the outside. |
-| Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name that the connection states at its beginning, before the encryption starts. If the allow-list holds that host, it connects to port 443 of the host and passes every byte on unchanged. Otherwise it refuses the connection. |
-| Sends a plain HTTP request | It reads the host name in the request's `Host` header. If the allow-list holds that host, it connects to port 80 of the host and passes every byte on unchanged. Otherwise it answers with an error that says why. |
-| Tries anything else | Nothing else passes. The gateway offers these three services only. |
+| Asks for the address of a host name (a DNS query) | For a permitted name, it answers with its own address, so that the connection comes to the gateway. For every other name, it answers that the name does not exist. The gateway answers DNS queries locally. |
+| Opens an encrypted connection (TLS, which HTTPS uses) | It reads the host name at the start of the handshake. When the network mode permits the connection, the gateway dials port 443 of that host and passes every byte through. A refused name receives an `unrecognized_name` TLS alert before closing. A malformed handshake, ECH, or failure to reach the destination closes the connection silently. |
+| Sends a plain HTTP request | It reads the host name in the request's `Host` header and dials port 80 when the network mode permits the connection. When the gateway refuses it, the HTTP response explains why. |
+| Connects to a dedicated TCP port | The gateway forwards the byte stream to that port's configured destination. |
 
 The gateway never decrypts TLS. It holds no key or certificate. Traffic encrypted between the agent container and an allowed host stays unreadable to the gateway.
+
+The gateway serves only DNS, named TLS, plain HTTP and TCP on configured dedicated ports.
 
 ### Try it out
 
@@ -136,7 +138,7 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --allow-list bin/allow-list.txt \
     --dns-port 1053 --tls-port 8443 --http-port 8080
 ```
 
-The gateway prints what it allows and where it listens, and runs until you stop it with Ctrl+C. After these lines it prints nothing more, whatever it forwards or refuses:
+The gateway prints what it allows and where it listens, and runs until you stop it with Ctrl+C. In this example it prints nothing for the connections it forwards or refuses.
 
 ```text
 Allowing 1 host name.
@@ -182,10 +184,79 @@ When the gateway cannot reach an allowed host, it gives a reason in the HTTP res
 
 - **Whole host names.** `example.com` allows that host alone, not `www.example.com`. There are no wildcards.
 - **Names, not addresses.** An address such as `192.0.2.1` cannot be on the list.
-- **No ports and no paths.** The gateway forwards TLS to port 443 and plain HTTP to port 80 of an allowed host. It cannot allow one page of a host and refuse another.
+- **No ports or paths.** Each entry grants access to the whole host over TLS on port 443 and plain HTTP on port 80. For any other destination port, configure a TCP forward with `--forward`.
+- **Reserved names.** The gateway reserves `workstation.internal` and its subdomains, along with `host.containers.internal`, `gateway.containers.internal`, `host.docker.internal` and `gateway.docker.internal`. A line with any of these names prevents startup. Configure a workstation service to grant access to one workstation port.
+- **Loopback names.** `localhost` and its subdomains refer to loopback. The gateway rejects them in allow-list files, as TCP forward destinations and in requests.
 - **One name per line.** Upper and lower case make no difference. Empty lines and lines that start with `#` are skipped, so a comment goes on a line of its own.
 
 The gateway reads the allow-list once, when it starts. If a line holds no host name, the gateway does not start, and names the line and what is wrong with it.
+
+### Network modes and dedicated TCP ports
+
+Set `--network-mode` at startup.
+
+| Mode | Outbound access |
+| --- | --- |
+| `allowlist` (default) | HTTP and TLS to listed host names, plus configured TCP forwards and workstation services. |
+| `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
+| `full` | HTTP and TLS to public addresses by host name. Allow-list entries can also grant access to non-public addresses. Configured TCP forwards and workstation services are available. Permitted outbound attempts are audited. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
+
+In `full`, DNS answers valid host names with the gateway's address, except for loopback names and the reserved aliases listed above. Names under `workstation.internal` resolve only for configured workstation services. When an agent connects by name, the gateway looks up the destination and checks the address before dialing. Unlisted names need a public destination. The gateway filters out private and special-use ranges, known IPv6 transition ranges and Azure's WireServer platform address. It limits public IPv6 destinations to the global unicast range `2000::/3`. Add a name to the file passed to `--allow-list` to grant HTTP or TLS access to a destination outside the automatic public-address filter. Connect to configured TCP forwards on their dedicated ports. [IANA IPv6 address space](https://www.iana.org/assignments/ipv6-address-space) · [Azure WireServer](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16)
+
+If HTTPS to an unlisted name closes without an alert after an audit event appears, the name may have no permitted public address. The event records the attempt. Send a plain HTTP request to the same name through the gateway to see any destination refusal. For HTTP or TLS to a trusted non-public destination, add its name to the allow-list file and restart the gateway.
+
+For example, stop any earlier gateway using these ports, then start this one in `full` mode and send an HTTPS request from a second terminal. The gateway prints an event such as `{"event":"egress","host":"example.com","at":"2026-12-11T12:00:00.123Z"}` on stderr.
+
+```sh
+bin/prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
+    --dns-port 1053 --tls-port 8443 --http-port 8080
+curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.com/
+```
+
+In `full` mode without `--audit-events`, the gateway writes outbound audit events to stderr. Each event contains a host name and a UTC timestamp. The gateway writes it before any lookup or dial. For a workstation service, it records the service's internal name. Without `--audit-events`, `allowlist` produces no events. The `none` mode produces no outbound events.
+
+In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. The gateway needs read access to check the final byte and write access to append. Creating a new file also requires write access to its directory. Give each gateway its own file.
+
+On Unix except AIX, the gateway holds an exclusive advisory lock until it closes the file. If another gateway holds the lock, startup fails immediately. Use a filesystem that supports `flock`. On AIX and non-Unix systems, including Windows, the gateway skips locking. On every platform, keep other programs from writing to the file while the gateway runs.
+
+At startup the gateway refuses a nonempty file that lacks a final newline, so a new event cannot join an incomplete record. Move an incomplete file aside before restarting.
+
+If an append fails or would take the file above 16 MiB, the gateway closes its listeners and exits with code 1. The gateway waits up to one second to report the error on stderr. If stderr is blocked, the message may be lost. On Unix, a closed pipe can instead terminate the gateway with `SIGPIPE`. Move a full file aside before restarting.
+
+In `full` mode without `--audit-events`, keep reading stderr. In this configuration the gateway limits every write to stderr, including diagnostics, to one second.
+
+- If a write fails or times out, later writes through the same gateway writer fail immediately. Pausing terminal output can cause a timeout.
+- If an audit event write fails or times out, the gateway stops forwarding, closes its listeners and exits with code 1. On Unix, a closed pipe can instead terminate the gateway with `SIGPIPE`.
+- A blocked stderr cannot carry a shutdown message. If the reader resumes, a timed-out event may still appear. It records a connection attempt that the gateway refused. Restart with a working stderr reader or choose an audit file.
+
+Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
+
+#### TCP forward
+
+`--forward 15432=db.example:5432` makes `db.example` resolve to the gateway. The agent connects to `db.example:15432` and reaches port 5432 on the destination. The gateway chooses the destination by the dedicated port the client connects to. If a client uses a fixed port, use that port on the gateway too, for example `--forward 5432=db.example:5432`. Use a DNS host name as the destination. Choose a gateway port distinct from DNS, TLS, HTTP and every other dedicated port. Add the bare name to the allow-list to enable HTTP or TLS through the standard listeners in `allowlist`, or to grant those protocols access to a non-public address in `full`.
+
+To try a TCP forward by hand, stop any earlier gateway listening on these ports, then start this one from the first terminal. From a second terminal, check the DNS answer and send an HTTP request through the dedicated port.
+
+```sh
+bin/prompt-jail-gateway --listen 127.0.0.1 --forward 18080=example.com:80 \
+    --dns-port 1053 --tls-port 8443 --http-port 8080
+dig @127.0.0.1 -p 1053 example.com
+curl --noproxy '*' -i --connect-to example.com:80:127.0.0.1:18080 http://example.com/
+```
+
+Startup shows `Listening for TCP forward on 127.0.0.1:18080 -> example.com:80`. The DNS answer is `127.0.0.1`, and the HTTP status line comes from the destination. If `dig` is unavailable, you can still run the `curl` command, which connects directly to the gateway. If the connection closes or resets without a reply, check that the gateway can resolve the destination and reach its port. A TCP forward to `localhost` is rejected at startup.
+
+#### Workstation service
+
+`--workstation-service model=192.0.2.7:11434` gives the agent access to `model.workstation.internal:11434`. Replace `192.0.2.7` with the workstation's address as seen from the gateway. This needs a gateway running on another machine or in a separate network namespace, such as a gateway container. When the gateway runs directly on the workstation, as in the examples above, it refuses loopback and its own interface addresses. In a rootless Podman container using pasta's default workstation mapping, use `--workstation-service model=169.254.1.2:11434`. This explicit grant can use the IPv4 link-local mapping because the gateway dials the pinned address and port without resolving a name. [Podman network options](https://docs.podman.io/en/latest/markdown/podman-run.1.html)
+
+The gateway listens on the service's own port. That port must be free on every `--listen` address and different from the DNS, TLS and HTTP ports, which default to 53, 443 and 80. If they clash in a manual setup, run the workstation service on a different port or use `--dns-port`, `--tls-port` or `--http-port` to change the gateway port that clashes. Run `dig @GATEWAY_ADDRESS model.workstation.internal`, replacing `GATEWAY_ADDRESS` with the gateway's address. If you changed the DNS port, pass it to `dig` with `-p`. Then use the service's normal client to connect to `model.workstation.internal:11434`. The gateway reserves names under `workstation.internal` for configured workstation services. HTTP and TLS forwarding and TCP forwards cannot reach a configured workstation address. Whether you configure IPv4 or an IPv6 form that embeds it, the gateway reserves the IPv4 address and all these forms together: IPv4-mapped, IPv4-translated, IPv4-compatible, NAT64 (`64:ff9b::/96`) and 6to4. The backend network must isolate other translation prefixes.
+
+If the connection closes without a response, check that the gateway can reach the configured address and port. With a direct address, check that the service listens on that address. With a pasta mapping such as `169.254.1.2`, check the workstation address the mapping reaches. By default pasta uses the workstation's global address, so a service that listens only on `127.0.0.1` needs a listener on that workstation address for this mapping. [pasta address mapping](https://passt.top/builds/latest/web/passt.1.html#options-map-guest-addr)
+
+On one machine, run `go test ./internal/gateway -run '^TestWorkstationServiceUsesOnlyItsNamedPort$' -v` to verify the gateway with a local fake workstation service. The test checks the DNS alias, the dedicated byte stream and the refusal to forward to the workstation through the HTTP listener.
+
+TCP forwards and workstation services send bytes to a destination fixed at startup. All dedicated ports share one connection limit, so a busy TCP forward can make a connection to a workstation service wait. These listeners pass TLS bytes through unchanged, so ECH does not affect the choice of destination.
 
 ### What the gateway cannot do
 
@@ -195,10 +266,9 @@ The gateway reads the allow-list once, when it starts. If a line holds no host n
   An ECH refusal closes TLS without an alert. If HTTPS fails in the browser while plain HTTP or another TLS client works for the same host, check the browser's ECH setting.
 
   For Google Chrome on Linux, including the full browser running headless, put `{"EncryptedClientHelloEnabled": false}` in a JSON file in `/etc/opt/chrome/policies/managed/` inside the agent container and restart Chrome. For Chromium use `/etc/chromium/policies/managed/`, and for Chrome for Testing use `/etc/opt/chrome_for_testing/policies/managed/`. If your browser cannot use the policy, use a client that sends neither ECH nor GREASE ECH. [Chrome policy](https://chromeenterprise.google/policies/encrypted-client-hello-enabled/) · [Linux policy directories](https://chromium.googlesource.com/chromium/src/+/HEAD/docs/enterprise/policies.md#policy-sources)
-- **It does not choose the address of an allowed host.** The name server of the host does: the DNS server that its owner runs, and that says which address belongs to the name. The gateway refuses a few kinds of address that never belong to a host outside: the addresses of its own machine, loopback addresses such as `127.0.0.1`, with which a machine reaches itself, link-local addresses such as `169.254.1.1`, which reach only neighbours on the same network, and the like. The gateway reads the addresses its machine currently has before each connection attempt and again before forwarding any bytes. It tries other candidates if an address has become local. If it cannot read the addresses, it refuses to forward. It does not refuse private addresses such as `10.0.0.1`, because a host in a company network is one you may want to allow. So whoever controls the name server of an allowed host can point its name at a machine in your network. Keeping your workstation and other sandboxes out of an agent's reach is the task of the network around the gateway, which later versions of prompt-jail build.
+- **The host's DNS server chooses its addresses.** Whoever controls DNS for an allow-list entry or TCP forward destination can point the name at a private machine on your network. When dialing by host name, the gateway skips its own addresses, loopback, link-local, multicast and unspecified addresses. It checks its current interface addresses before dialing and again before forwarding. If it cannot read them, it refuses to forward. In `full` mode an unlisted name must lead to a permitted public address. If a network supplies only known IPv6 translation addresses for IPv4 destinations, those destinations need explicit grants even in `full`. Isolating the workstation and other sandboxes, including when a network uses its own translation prefixes, requires the network that the backend will build. That integration is tracked in [issue #20](https://github.com/grauzone-labs/prompt-jail/issues/20) and [issue #27](https://github.com/grauzone-labs/prompt-jail/issues/27).
 - **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
-- **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation in [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md) relies on the surrounding network stopping that traffic.
-- **It keeps no record yet.** The audit log of refused names is a later part of the project.
+- **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation for client queries relies on the surrounding network stopping that traffic. In `full`, host names from permitted connection attempts can still reach the gateway's upstream resolver. [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md)
 
 ## Test
 
@@ -240,7 +310,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `internal/cli` | The command-line interface: commands, options, help, output and errors. Its package comment in `cli.go` lists the rules and the steps to add a command. |
 | `internal/commandline` | Exit codes and command-line diagnostics shared by `prompt-jail` and `prompt-jail-gateway`. |
 | `internal/definition` | Definitions: reads one from YAML, checks it against the schema and derives the hosts it needs. |
-| `internal/gateway` | The gateway: DNS answers from the allow-list, and forwarding of TLS and plain HTTP by host name. Its package comment in `doc.go` says what it does and what it does not. |
+| `internal/gateway` | Gateway DNS, network modes, HTTP and TLS forwarding, dedicated TCP ports and outbound audit events. See its package comment in `doc.go`. |
 | `internal/helper` | The helper: it supervises services, acts as the first process of the agent container and serves the management endpoint. |
 | `internal/terminal` | Escaping for text shown in a terminal. |
 | `internal/version` | The version of the running build. |

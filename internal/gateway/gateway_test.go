@@ -337,6 +337,41 @@ func TestGatewayStartsServingAfterEveryAddressBinds(t *testing.T) {
 	}
 }
 
+type closeWithStatus func()
+
+func (closeConnection closeWithStatus) Close() error {
+	closeConnection()
+	return nil
+}
+
+func TestShutdownAllowsConnectionsToReadGatewayStatusWhenClosed(t *testing.T) {
+	for _, timing := range []string{"tracked before shutdown", "arrives after shutdown"} {
+		t.Run(timing, func(t *testing.T) {
+			g, err := Start(Config{Addresses: []netip.Addr{loopback}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn := closeWithStatus(func() { _ = g.Err() })
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if timing == "tracked before shutdown" {
+					g.track(conn)
+					g.Close()
+				} else {
+					g.Close()
+					g.track(conn)
+				}
+			}()
+			select {
+			case <-done:
+			case <-time.After(patience):
+				t.Fatal("reading gateway status while closing a connection blocked shutdown")
+			}
+		})
+	}
+}
+
 // The connector may return a net.Conn whose value cannot be a map key.
 type connWithNotes struct {
 	*net.TCPConn

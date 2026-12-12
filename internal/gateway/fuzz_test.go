@@ -126,6 +126,8 @@ func FuzzDNSQuery(f *testing.F) {
 		{name: "allowed.example.", qtype: dnsmessage.TypeA},
 		{name: "allowed.example.", qtype: dnsmessage.TypeAAAA, edns: true},
 		{name: "refused.example.", qtype: dnsmessage.TypeTXT},
+		{name: strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("b", 61) + ".", qtype: dnsmessage.TypeA},
+		{name: "host.containers.internal.", qtype: dnsmessage.TypeAAAA},
 		{name: ".", qtype: dnsmessage.TypeALL, class: dnsmessage.ClassCHAOS},
 	} {
 		f.Add(q.message(f))
@@ -135,24 +137,30 @@ func FuzzDNSQuery(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	g := &Gateway{allowList: list, addresses: []netip.Addr{loopback, netip.IPv6Loopback()}}
+	addresses := []netip.Addr{loopback, netip.IPv6Loopback()}
+	gateways := []*Gateway{
+		{outbound: outboundAccess{mode: ModeAllowList, allowList: list}, addresses: addresses},
+		{outbound: outboundAccess{mode: ModeFull}, addresses: addresses},
+	}
 	f.Fuzz(func(t *testing.T, sent []byte) {
-		answer := g.answer(sent, dnsOverUDP)
+		for _, g := range gateways {
+			answer := g.answer(sent, dnsOverUDP)
 
-		if answer == nil {
-			return
-		}
-		var reply dnsmessage.Message
-		if err := reply.Unpack(answer); err != nil {
-			t.Fatalf("the answer %x is no DNS message: %v", answer, err)
-		}
-		if !reply.Response || len(sent) < 2 || reply.ID != uint16(sent[0])<<8|uint16(sent[1]) {
-			t.Errorf("the answer has the header %+v, want a response with the ID of the query", reply.Header)
-		}
-		// This fixture can add one address record and one OPT record to
-		// the question it repeats.
-		if limit := 2*len(sent) + 64; len(answer) > limit {
-			t.Errorf("the answer to %d bytes has %d bytes, want at most %d", len(sent), len(answer), limit)
+			if answer == nil {
+				continue
+			}
+			var reply dnsmessage.Message
+			if err := reply.Unpack(answer); err != nil {
+				t.Fatalf("in %s mode the answer %x is no DNS message: %v", g.outbound.mode, answer, err)
+			}
+			if !reply.Response || len(sent) < 2 || reply.ID != uint16(sent[0])<<8|uint16(sent[1]) {
+				t.Errorf("in %s mode the answer has the header %+v, want a response with the ID of the query", g.outbound.mode, reply.Header)
+			}
+			// Each fixture can add one address record and one OPT record
+			// to the question it repeats.
+			if limit := 2*len(sent) + 64; len(answer) > limit {
+				t.Errorf("in %s mode the answer to %d bytes has %d bytes, want at most %d", g.outbound.mode, len(sent), len(answer), limit)
+			}
 		}
 	})
 }

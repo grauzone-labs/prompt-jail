@@ -11,9 +11,9 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// The gateway is the only resolver the agent container has, and it resolves
-// nothing: every answer comes from the allow-list and the gateway's own
-// addresses. This file looks nothing up and opens no connection.
+// The gateway is the only resolver the agent container has. It answers
+// locally using the network mode and the names of dedicated TCP ports.
+// This file looks nothing up and opens no connection.
 //
 // What it sends are answers, each to the address a query came from. Over
 // UDP that address is whatever the sender wrote into its packet, so a
@@ -109,10 +109,9 @@ func (g *Gateway) acceptQueries(listener *net.TCPListener) {
 // stays silent if even its fallback reply cannot be encoded within the
 // transport's limit.
 //
-// A name on the allow-list exists, and its addresses are the gateway's own:
-// the agent's connection then arrives at the gateway, which forwards it. Any
-// other name does not exist. The gateway asks no other server in either
-// case.
+// A name permitted by the network mode or a configured dedicated port
+// resolves to the gateway's own addresses. Other names receive NXDOMAIN.
+// The gateway answers both cases without asking another resolver.
 //
 // The transport sets the size limit. An oversized UDP answer omits its
 // address records and sets TC so the client can retry over TCP. An answer
@@ -187,7 +186,7 @@ func (g *Gateway) answer(query []byte, transport dnsTransport) []byte {
 	if question.Class != dnsmessage.ClassINET {
 		return transport.pack(header, dnsmessage.RCodeRefused, &question, nil, hasEDNS, size)
 	}
-	if _, allowed := g.allowList.allowed(question.Name.String()); !allowed {
+	if !g.outbound.answersName(question.Name.String()) {
 		return transport.pack(header, dnsmessage.RCodeNameError, &question, nil, hasEDNS, size)
 	}
 	var records []dnsmessage.Resource
@@ -227,11 +226,28 @@ type ednsQuery struct {
 // expects an OPT record in reply, and may retry without EDNS if it gets
 // none. This gateway speaks EDNS(0) and advertises maxQuerySize.
 func readEDNS(parser *dnsmessage.Parser) (ednsQuery, error) {
-	if err := parser.SkipAllAnswers(); err != nil {
-		return ednsQuery{}, err
-	}
-	if err := parser.SkipAllAuthorities(); err != nil {
-		return ednsQuery{}, err
+	for _, section := range []struct {
+		header func() (dnsmessage.ResourceHeader, error)
+		skip   func() error
+	}{
+		{parser.AnswerHeader, parser.SkipAnswer},
+		{parser.AuthorityHeader, parser.SkipAuthority},
+	} {
+		for {
+			header, err := section.header()
+			if err == dnsmessage.ErrSectionDone {
+				break
+			}
+			if err != nil {
+				return ednsQuery{}, err
+			}
+			if header.Type == dnsmessage.TypeOPT {
+				return ednsQuery{present: true}, errors.New("DNS OPT record belongs in the Additional section")
+			}
+			if err := section.skip(); err != nil {
+				return ednsQuery{}, err
+			}
+		}
 	}
 	var edns ednsQuery
 	for {

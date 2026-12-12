@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -17,7 +18,17 @@ import (
 
 // Config says what a gateway allows and where it listens.
 type Config struct {
-	// AllowList holds the host names the sandbox may reach. Nil allows none.
+	// Mode defaults to ModeAllowList when empty.
+	Mode NetworkMode
+	// EgressAudit receives a JSON line for each permitted outbound attempt.
+	// It is required in ModeFull and must return promptly on each Write.
+	// The caller owns the writer and may close it after Gateway.Close.
+	EgressAudit io.Writer
+	// TCPForwards open dedicated TCP listeners for explicit host:port entries.
+	TCPForwards []TCPForward
+	// WorkstationServices open one TCP port per named workstation service.
+	WorkstationServices []WorkstationService
+	// AllowList grants access to specific host names. Nil grants no names.
 	AllowList *AllowList
 	// Addresses are the gateway's addresses on the sandbox's internal
 	// network, at least one. The gateway listens on each of them and gives
@@ -42,10 +53,12 @@ type Config struct {
 	// both sides when the client finishes sending.
 	//
 	// Resolve and Connect are the only two ways by which the gateway looks
-	// anything up or opens a connection. It calls them for a host on the
-	// allow-list alone, and it never hands Connect a loopback, link-local,
+	// anything up or opens a connection. It calls them only for permitted
+	// destinations and never hands Connect a loopback,
 	// unspecified or multicast address, nor an address found on the gateway's
-	// machine when it checks before connecting. Both must return when their
+	// machine when it checks before connecting. Link-local addresses are
+	// accepted only for an explicitly configured IPv4 workstation address.
+	// Both functions must return when their
 	// context ends. The gateway ends it when the time for reaching a host
 	// is up or when it stops, and Close waits for them.
 	Connect func(ctx context.Context, to netip.AddrPort) (net.Conn, error)
@@ -86,8 +99,8 @@ type limits struct {
 	// farewell is the time the gateway keeps reading from a client it has
 	// refused, so that its answer arrives; see Gateway.refuse.
 	farewell time.Duration
-	// connections is the number of connections that each of the two
-	// forwarding services handles at a time; further ones wait.
+	// connections limits each of HTTP, TLS and the shared dedicated TCP
+	// listener group. Further connections wait.
 	connections int
 	// dnsConnections is the number of DNS connections over TCP at a time.
 	dnsConnections int
@@ -105,15 +118,22 @@ var defaultLimits = limits{
 type Service string
 
 const (
-	ServiceDNS  Service = "DNS"
-	ServiceTLS  Service = "TLS"
-	ServiceHTTP Service = "HTTP"
+	ServiceDNS         Service = "DNS"
+	ServiceTLS         Service = "TLS"
+	ServiceHTTP        Service = "HTTP"
+	ServiceTCPForward  Service = "TCP forward"
+	ServiceWorkstation Service = "workstation service"
 )
+
+// dedicatedTCPGroup is the shared admission key for dedicated listeners.
+const dedicatedTCPGroup Service = "dedicated TCP group"
 
 // An Endpoint is an address on which the gateway offers a service.
 type Endpoint struct {
 	Service Service
 	Address netip.AddrPort
+	// Target describes the fixed destination of a dedicated port.
+	Target string
 }
 
 // A ListenError is a port that the gateway could not open.
@@ -140,7 +160,11 @@ func (e *ListenError) Unwrap() error { return e.Err }
 
 // Gateway is a running gateway.
 type Gateway struct {
-	allowList *AllowList
+	outbound       outboundAccess
+	egressAudit    io.Writer
+	auditMu        sync.Mutex
+	auditFailed    bool // protected by auditMu
+	dedicatedPorts []dedicatedPort
 	// addresses are those the gateway listens on and answers DNS queries
 	// with.
 	addresses []netip.Addr
@@ -165,7 +189,8 @@ type Gateway struct {
 	failed  chan struct{}
 	failure error
 
-	mu sync.Mutex
+	mu       sync.Mutex
+	stopOnce sync.Once
 	// open holds the listeners and every connection, so that stopping ends
 	// them.
 	open    map[*trackedCloser]struct{}
@@ -211,6 +236,15 @@ func start(cfg Config, limits limits) (*Gateway, error) {
 // startWithInterfaceAddresses lets tests control which addresses are local
 // without changing the machine's network interfaces.
 func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses func() ([]netip.Addr, error)) (*Gateway, error) {
+	if err := cfg.Mode.Validate(); err != nil {
+		return nil, err
+	}
+	if cfg.Mode == "" {
+		cfg.Mode = ModeAllowList
+	}
+	if cfg.Mode == ModeFull && cfg.EgressAudit == nil {
+		return nil, errors.New("network mode full requires a writer for audit events")
+	}
 	if len(cfg.Addresses) == 0 {
 		return nil, errors.New("the gateway needs an address to listen on")
 	}
@@ -225,21 +259,24 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 		}
 		addresses = append(addresses, address)
 	}
-	if _, err := interfaceAddresses(); err != nil {
+	own, err := interfaceAddresses()
+	if err != nil {
 		return nil, fmt.Errorf("the gateway cannot read the addresses of its own machine, to which it must not forward: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Gateway{
-		allowList:          cfg.AllowList,
+		outbound:           outboundAccess{mode: cfg.Mode, allowList: cfg.AllowList},
+		egressAudit:        cfg.EgressAudit,
 		addresses:          addresses,
 		interfaceAddresses: interfaceAddresses,
 		resolve:            cfg.Resolve,
 		connect:            cfg.Connect,
 		limits:             limits,
 		places: map[Service]chan struct{}{
-			ServiceDNS:  make(chan struct{}, limits.dnsConnections),
-			ServiceTLS:  make(chan struct{}, limits.connections),
-			ServiceHTTP: make(chan struct{}, limits.connections),
+			ServiceDNS:        make(chan struct{}, limits.dnsConnections),
+			ServiceTLS:        make(chan struct{}, limits.connections),
+			ServiceHTTP:       make(chan struct{}, limits.connections),
+			dedicatedTCPGroup: make(chan struct{}, limits.connections),
 		},
 		ctx:    ctx,
 		cancel: cancel,
@@ -251,6 +288,10 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	}
 	if g.connect == nil {
 		g.connect = systemConnect
+	}
+	if err := g.configureDedicatedPorts(cfg, own); err != nil {
+		cancel()
+		return nil, err
 	}
 	if err := g.bindAndServe(cfg.Ports, g.bind); err != nil {
 		g.Close()
@@ -279,6 +320,12 @@ func (g *Gateway) bindAndServe(ports Ports, bind func(netip.Addr, Ports) ([]func
 // bind opens the listeners on address and returns their serve loops.
 // The caller starts the loops after every listener has been bound.
 func (g *Gateway) bind(address netip.Addr, ports Ports) ([]func(), error) {
+	// Reserve the dedicated ports before any call that asks the system
+	// to choose a port.
+	serve, err := g.bindDedicatedPorts(address)
+	if err != nil {
+		return nil, err
+	}
 	queries, dnsConnections, err := listenDNS(address, ports.DNS)
 	if err != nil {
 		return nil, &ListenError{ServiceDNS, netip.AddrPortFrom(address, ports.DNS), err}
@@ -286,10 +333,10 @@ func (g *Gateway) bind(address netip.Addr, ports Ports) ([]func(), error) {
 	g.track(queries)
 	g.track(dnsConnections)
 	g.announce(ServiceDNS, dnsConnections)
-	serve := []func(){
+	serve = append(serve,
 		func() { g.answerQueries(queries) },
 		func() { g.acceptQueries(dnsConnections) },
-	}
+	)
 
 	for _, forwarded := range []struct {
 		protocol *protocol
@@ -333,7 +380,9 @@ func boundTo(listener net.Listener) netip.AddrPort {
 
 func (g *Gateway) announce(service Service, listener net.Listener) {
 	bound := boundTo(listener)
-	g.endpoints = append(g.endpoints, Endpoint{service, netip.AddrPortFrom(bound.Addr().Unmap(), bound.Port())})
+	g.endpoints = append(g.endpoints, Endpoint{
+		Service: service, Address: netip.AddrPortFrom(bound.Addr().Unmap(), bound.Port()),
+	})
 }
 
 // run starts one of the gateway's goroutines. A panic in it is an error in
@@ -378,13 +427,14 @@ func (g *Gateway) Err() error {
 // returns nil and closes c when the gateway has stopped already.
 func (g *Gateway) track(c closer) *trackedCloser {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.stopped {
+		g.mu.Unlock()
 		c.Close()
 		return nil
 	}
 	open := &trackedCloser{c}
 	g.open[open] = struct{}{}
+	g.mu.Unlock()
 	return open
 }
 
@@ -403,14 +453,17 @@ func (g *Gateway) Endpoints() []Endpoint {
 
 // stop closes the gateway's ports and every connection. It does not wait.
 func (g *Gateway) stop() {
-	g.cancel()
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.stopped = true
-	for c := range g.open {
-		c.Close()
-	}
-	clear(g.open)
+	g.stopOnce.Do(func() {
+		g.cancel()
+		g.mu.Lock()
+		g.stopped = true
+		open := g.open
+		g.open = nil
+		g.mu.Unlock()
+		for c := range open {
+			c.Close()
+		}
+	})
 }
 
 // Close stops the gateway: it closes its ports and every connection, and

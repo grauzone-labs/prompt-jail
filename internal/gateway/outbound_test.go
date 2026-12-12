@@ -117,21 +117,22 @@ func TestGatewayCollectsItsInterfaceAddresses(t *testing.T) {
 	if !slices.Contains(own, loopback) {
 		t.Errorf("interface addresses = %v, want to include %v", own, loopback)
 	}
-	interfaces, err := net.InterfaceAddrs()
-	if err != nil {
-		t.Fatal(err)
+}
+
+func TestInterfaceAddressesNormalizeIPNetAndIPAddr(t *testing.T) {
+	interfaces := []net.Addr{
+		&net.IPNet{IP: net.IP{192, 0, 2, 1}, Mask: net.CIDRMask(24, 32)},
+		&net.IPAddr{IP: net.ParseIP("::ffff:192.0.2.2")},
+		&net.IPAddr{IP: net.ParseIP("2001:db8::1")},
+		&net.UnixAddr{Name: "not-an-ip"},
 	}
-	for _, block := range interfaces {
-		if _, ok := block.(*net.IPNet); !ok {
-			continue
-		}
-		prefix, err := netip.ParsePrefix(block.String())
-		if err != nil {
-			t.Fatalf("parse interface address %v: %v", block, err)
-		}
-		if address := prefix.Addr().Unmap(); !slices.Contains(own, address) {
-			t.Errorf("interface address %v missing from %v", address, own)
-		}
+	want := []netip.Addr{
+		netip.MustParseAddr("192.0.2.1"),
+		netip.MustParseAddr("192.0.2.2"),
+		netip.MustParseAddr("2001:db8::1"),
+	}
+	if got := interfaceIPs(interfaces); !slices.Equal(got, want) {
+		t.Errorf("interface addresses = %v, want %v", got, want)
 	}
 }
 
@@ -169,7 +170,7 @@ func TestGatewayRefusesAnAddressAddedAfterStartup(t *testing.T) {
 			t.Cleanup(func() { g.Close() })
 			started = true
 
-			conn, err := g.reach("allowed.example", httpPort)
+			conn, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed)
 			if conn != nil {
 				conn.Close()
 			}
@@ -205,7 +206,7 @@ func TestMixedLocalAndFailedDestinations(t *testing.T) {
 			}
 			t.Cleanup(func() { g.Close() })
 
-			conn, err := g.reach("allowed.example", httpPort)
+			conn, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed)
 			if conn != nil {
 				conn.Close()
 			}
@@ -245,7 +246,7 @@ func TestExpiredLookupReportsATimeout(t *testing.T) {
 				return nil, ctx.Err()
 			},
 		}
-		if conn, err := g.reach("allowed.example", httpPort); conn != nil || err != connectionTimeUp {
+		if conn, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed); conn != nil || err != connectionTimeUp {
 			t.Fatalf("reach = %v, %v, want a timeout without a connection", conn, err)
 		}
 	})
@@ -290,7 +291,7 @@ func TestGatewayChecksTheDeadlineBeforeDialing(t *testing.T) {
 					},
 				}
 
-				conn, err := g.reach("allowed.example", httpPort)
+				conn, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed)
 				if conn != nil {
 					conn.Close()
 					t.Fatal("reach returned a connection after the budget expired")
@@ -347,7 +348,7 @@ func TestGatewayClosesADialThatOutlastsItsBudget(t *testing.T) {
 					interfaceAddresses: func() ([]netip.Addr, error) { return nil, nil },
 				}
 
-				got, err := g.reach("allowed.example", httpPort)
+				got, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed)
 				if got != nil {
 					got.Close()
 					t.Fatal("reach returned a connection after the budget expired")
@@ -415,7 +416,7 @@ func TestGatewayClosesADialIfItCannotConfirmTheAddressIsOutside(t *testing.T) {
 			}
 			defer g.Close()
 
-			conn, err := g.reach("allowed.example", httpPort)
+			conn, err := g.reach("allowed.example", httpPort, hostExplicitlyAllowed)
 			if !dialed || conn != nil || err != tt.want {
 				t.Fatalf("dialed = %v, reach = %v, %v, want one dial followed by %v", dialed, conn, err, tt.want)
 			}
@@ -526,13 +527,38 @@ func TestAllowedHostThatDoesNotAnswerInTimeIsNotWaitedFor(t *testing.T) {
 
 	status, body := request(t, g, "GET / HTTP/1.1\r\nHost: allowed.example\r\n\r\n")
 
-	if want := `prompt-jail: the host "allowed.example" is on the allow-list of this sandbox, but the gateway could not reach it: every connection attempt failed.` + "\n"; status != http.StatusBadGateway || body != want {
+	if want := `prompt-jail: the host "allowed.example" is on the allow-list of this sandbox, but the gateway could not reach it: the time for connecting ran out.` + "\n"; status != http.StatusBadGateway || body != want {
 		t.Errorf("response = %d %q, want 502 %q", status, body, want)
 	}
 	// That an answer came at all shows that the gateway gave up: this host
 	// answers only once the gateway does.
 	if waited := time.Since(began); waited < impatient.dial {
 		t.Errorf("the gateway answered after %v, want it to give the host %v", waited, impatient.dial)
+	}
+}
+
+func TestPromptConnectionRefusalIsNotATimeout(t *testing.T) {
+	world := &outside{}
+	world.resolvesTo("allowed.example", "203.0.113.8")
+	g := startGateway(t, world, "allowed.example")
+
+	status, body := request(t, g, "GET / HTTP/1.1\r\nHost: allowed.example\r\n\r\n")
+	if status != http.StatusBadGateway || !strings.Contains(body, "every connection attempt failed") {
+		t.Errorf("response = %d %q, want 502 with a connection failure", status, body)
+	}
+	world.expectReached(t, "lookup allowed.example.", "connect 203.0.113.8:80")
+}
+
+func TestFullModeExcludesKnownIPv6TransitionRangesFromPublicDestinations(t *testing.T) {
+	for _, address := range []string{
+		"64:ff9b::c000:201",
+		"64:ff9b:1::1",
+		"2001:0:1::1",
+		"2002:c000:201::1",
+	} {
+		if publicAddress(netip.MustParseAddr(address)) {
+			t.Errorf("%s is an IPv6 transition address, want an explicit grant in full mode", address)
+		}
 	}
 }
 
@@ -680,7 +706,7 @@ func TestDefaultResolverLooksUpAnAllowedHost(t *testing.T) {
 }
 
 // Guard against use of common network APIs outside outbound.go, where the
-// gateway does lookups and opens connections behind the allow-list. This
+// gateway does lookups and opens connections only after its access checks. This
 // source check complements the assertions about actual DNS behavior.
 func TestOnlyTheOutboundCodeLooksUpNamesAndOpensConnections(t *testing.T) {
 	files, err := filepath.Glob("*.go")
@@ -711,7 +737,7 @@ func TestOnlyTheOutboundCodeLooksUpNamesAndOpensConnections(t *testing.T) {
 				continue
 			}
 			if reachingOut.MatchString(line) {
-				t.Errorf("%s:%d reaches out: %s\nLooking up names and opening connections belongs in outbound.go, behind the allow-list", file, number+1, strings.TrimSpace(line))
+				t.Errorf("%s:%d reaches out: %s\nLooking up names and opening connections belongs in outbound.go, after the access checks", file, number+1, strings.TrimSpace(line))
 			}
 		}
 	}

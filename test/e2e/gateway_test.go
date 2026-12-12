@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,9 +23,9 @@ import (
 
 // The tests in this file run the gateway program, prompt-jail-gateway, the
 // way a container does: they start it, reach it over real sockets on the
-// loopback address, and stop it. They reach it only with names it refuses
-// and with DNS queries, for which the gateway contacts no host; the tests
-// in internal/gateway cover what it forwards, against local fake hosts.
+// loopback address, and stop it. The audit test makes a connection attempt
+// in a loopback-only network. The other tests use DNS and refused names.
+// Tests in internal/gateway check forwarding against local fake hosts.
 
 // patience is how long a test waits for the gateway program.
 const patience = 10 * time.Second
@@ -65,9 +66,10 @@ type runningGateway struct {
 	process *exec.Cmd
 	// firstLine is the first line the program printed.
 	firstLine string
-	// endpoints maps "DNS", "TLS" and "HTTP" to the address the program
-	// listens on for it.
+	// endpoints indexes announced listener addresses by service.
 	endpoints map[string]string
+	targets   map[string]string
+	stderr    *strings.Builder
 	// rest reads what the program prints after that.
 	rest *bufio.Reader
 }
@@ -75,15 +77,27 @@ type runningGateway struct {
 // startGateway starts prompt-jail-gateway on the loopback address, on ports
 // the system chooses, with the given host names on its allow-list. A nil
 // allow-list starts it without the option. The test stops it.
-func startGateway(t *testing.T, allowed []string) *runningGateway {
+func startGateway(t *testing.T, allowed []string, options ...string) *runningGateway {
+	t.Helper()
+	return startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", allowed: allowed}, options...)
+}
+
+type gatewayLaunch struct {
+	address string
+	allowed []string
+	stderr  *os.File
+}
+
+func startGatewayWith(t *testing.T, launch gatewayLaunch, options ...string) *runningGateway {
 	t.Helper()
 	if err := watchSources(); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--listen", "127.0.0.1", "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}
-	if allowed != nil {
+	args := []string{"--listen", launch.address, "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}
+	args = append(args, options...)
+	if launch.allowed != nil {
 		file := filepath.Join(t.TempDir(), "allow-list")
-		if err := os.WriteFile(file, []byte(strings.Join(allowed, "\n")+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(file, []byte(strings.Join(launch.allowed, "\n")+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		args = append(args, "--allow-list", file)
@@ -94,28 +108,42 @@ func startGateway(t *testing.T, allowed []string) *runningGateway {
 		t.Fatal(err)
 	}
 	var stderr strings.Builder
-	process.Stderr = &stderr
+	if launch.stderr != nil {
+		process.Stderr = launch.stderr
+	} else {
+		process.Stderr = &stderr
+	}
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		process.Process.Kill()
 		process.Wait()
+		// Wait for the process to finish copying stderr before reading it.
+		if t.Failed() && stderr.Len() != 0 {
+			t.Logf("gateway stderr: %s", stderr.String())
+		}
 	})
 
-	g := &runningGateway{process: process, endpoints: make(map[string]string), rest: bufio.NewReader(stdout)}
+	g := &runningGateway{
+		process: process, endpoints: make(map[string]string), targets: make(map[string]string),
+		rest: bufio.NewReader(stdout), stderr: &stderr,
+	}
 	started := make(chan error, 1)
 	go func() {
 		line, err := g.rest.ReadString('\n')
 		g.firstLine = line
-		for err == nil && len(g.endpoints) < 3 {
+		for err == nil && (g.endpoints["DNS"] == "" || g.endpoints["TLS"] == "" || g.endpoints["HTTP"] == "") {
 			if line, err = g.rest.ReadString('\n'); err == nil {
-				var service, address string
-				if _, err := fmt.Sscanf(line, "Listening for %s on %s\n", &service, &address); err != nil {
+				description, announcement := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "Listening for ")
+				service, where, found := strings.Cut(description, " on ")
+				address, target, _ := strings.Cut(where, " -> ")
+				if !announcement || !found || service == "" || address == "" {
 					started <- fmt.Errorf("unexpected line %q", line)
 					return
 				}
 				g.endpoints[service] = address
+				g.targets[address] = target
 			}
 		}
 		started <- err
@@ -123,12 +151,80 @@ func startGateway(t *testing.T, allowed []string) *runningGateway {
 	select {
 	case err := <-started:
 		if err != nil {
-			t.Fatalf("the gateway did not start: %v\nstderr: %s", err, stderr.String())
+			t.Fatalf("the gateway did not start: %v", err)
 		}
 	case <-time.After(patience):
-		t.Fatalf("the gateway did not say where it listens\nstderr: %s", stderr.String())
+		t.Fatal("the gateway did not say where it listens")
 	}
 	return g
+}
+
+func TestGatewayProgramAnnouncesDedicatedDestinations(t *testing.T) {
+	// Reserve a separate loopback address for the fixed-port example so
+	// gateway tests on the primary loopback address cannot claim its ports.
+	const address = "127.0.0.2"
+	probe, err := net.Listen("tcp", address+":0")
+	if errors.Is(err, syscall.EADDRNOTAVAIL) {
+		t.Skipf("the system does not provide %s: %v", address, err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.Close()
+	g := startGatewayWith(t, gatewayLaunch{address: address},
+		"--forward", "15432=db.example:5432",
+		"--workstation-service", "model=192.0.2.7:11434",
+	)
+	for service, want := range map[string]string{
+		"TCP forward":         "db.example:5432",
+		"workstation service": "model.workstation.internal:11434 at 192.0.2.7:11434",
+	} {
+		if got := g.targets[g.endpoints[service]]; got != want {
+			t.Errorf("%s target = %q, want %q", service, got, want)
+		}
+	}
+}
+
+func TestGatewayProgramRefusesANamedPipeForAuditEvents(t *testing.T) {
+	mkfifo, err := exec.LookPath("mkfifo")
+	if errors.Is(err, exec.ErrNotFound) {
+		t.Skip("the system cannot create a named pipe with mkfifo")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "events")
+	if output, err := exec.Command(mkfifo, path).CombinedOutput(); err != nil {
+		t.Fatalf("create named pipe: %v: %s", err, output)
+	}
+	got := gatewayProgram(t, "--listen", "127.0.0.1", "--network-mode", "full", "--audit-events", path)
+	if got.exitCode != 1 || !strings.Contains(got.stderr, "use a regular file for outbound audit events") {
+		t.Errorf("startup with the named pipe = %v, want exit 1 and a regular-file diagnostic", got)
+	}
+}
+
+func TestGatewayProgramRejectsReservedWorkstationNamesInAnAllowList(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "allow-list")
+	if err := os.WriteFile(file, []byte("example.com\nModel.Workstation.Internal.\nworkstation.internal\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := gatewayProgram(t, "--listen", "127.0.0.1", "--allow-list", file)
+	if got.exitCode != 1 ||
+		!strings.Contains(got.stderr, `line 2: "Model.Workstation.Internal." is reserved for workstation services: replace this entry with a workstation service grant`) ||
+		!strings.Contains(got.stderr, `line 3: "workstation.internal" is reserved for workstation services: replace this entry with a workstation service grant`) {
+		t.Errorf("startup with the reserved names = %v, want exit 1 and a workstation service remedy for both invalid lines", got)
+	}
+}
+
+func TestGatewayProgramRefusesLoopbackForwardTargets(t *testing.T) {
+	for _, host := range []string{"localhost", "db.localhost"} {
+		args := []string{"--listen", "127.0.0.1", "--forward", "15432=" + host + ":5432"}
+		got := gatewayProgram(t, args...)
+		want := fmt.Sprintf("prompt-jail-gateway: TCP forward host %q points to loopback: use a host name outside the gateway\n", host)
+		if got.exitCode != 1 || got.stderr != want {
+			t.Errorf("prompt-jail-gateway %q = %v, want exit 1 and %q", args, got, want)
+		}
+	}
 }
 
 // resolver returns a resolver that asks the gateway, as the resolver of a
@@ -168,6 +264,29 @@ func TestGatewayProgramSaysWhatItAllowsAndWhereItListens(t *testing.T) {
 			t.Errorf("the gateway listens for %s on %q, want a port on 127.0.0.1", service, address)
 		}
 	}
+}
+
+func TestGatewayProgramUsesTheConfiguredNetworkMode(t *testing.T) {
+	const host = "allowed.example"
+	t.Run("none", func(t *testing.T) {
+		g := startGateway(t, []string{host}, "--network-mode", "none")
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		defer cancel()
+		if _, err := g.resolver().LookupHost(ctx, host+"."); err == nil {
+			t.Fatal("none mode resolved a name on the allow-list")
+		} else if dns, ok := errors.AsType[*net.DNSError](err); !ok || !dns.IsNotFound {
+			t.Fatalf("lookup = %v, want NXDOMAIN", err)
+		}
+	})
+	t.Run("full", func(t *testing.T) {
+		g := startGateway(t, nil, "--network-mode", "full", "--audit-events", filepath.Join(t.TempDir(), "egress.jsonl"))
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		defer cancel()
+		addresses, err := g.resolver().LookupHost(ctx, host+".")
+		if err != nil || !slices.Equal(addresses, []string{"127.0.0.1"}) {
+			t.Fatalf("full mode resolved an unlisted name to %v, %v, want the gateway address", addresses, err)
+		}
+	})
 }
 
 // The first acceptance criterion of issue #9, on the program: a name that is
@@ -248,7 +367,14 @@ func TestGatewayProgramStopsWhenItsContainerIsStopped(t *testing.T) {
 		t.Skip("Windows has no signals to send; the gateway runs in Linux containers")
 	}
 	g := startGateway(t, nil)
+	stopGatewayProgram(t, g)
+	if _, err := net.DialTimeout("tcp", g.endpoints["TLS"], time.Second); err == nil {
+		t.Error("the gateway still accepts connections after it stopped")
+	}
+}
 
+func stopGatewayProgram(t *testing.T, g *runningGateway) {
+	t.Helper()
 	if err := g.process.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
@@ -270,8 +396,60 @@ func TestGatewayProgramStopsWhenItsContainerIsStopped(t *testing.T) {
 	case <-time.After(patience):
 		t.Fatalf("the gateway still runs %v after the signal", patience)
 	}
-	if _, err := net.DialTimeout("tcp", g.endpoints["TLS"], time.Second); err == nil {
-		t.Error("the gateway still accepts connections after it stopped")
+}
+
+func TestGatewayProgramStartsFullModeWithTheDefaultAuditWriter(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the gateway runs in Linux containers and the test stops it with SIGTERM")
+	}
+	g := startGateway(t, nil, "--network-mode", "full")
+	if !strings.HasPrefix(g.firstLine, "Network mode full allows public destinations by host name") {
+		t.Errorf("startup line = %q, want full mode", g.firstLine)
+	}
+	stopGatewayProgram(t, g)
+	if got := g.stderr.String(); got != "" {
+		t.Errorf("stderr without outbound attempts = %q, want no audit events", got)
+	}
+}
+
+func requireLoopbackNetwork(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("the audit test requires a loopback-only Linux network namespace")
+	}
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp != 0 && iface.Flags&net.FlagLoopback == 0 {
+			t.Skip("the audit test requires a loopback-only Linux network namespace")
+		}
+	}
+}
+
+func TestGatewayProgramAuditsFullModeAttemptsToStderrByDefault(t *testing.T) {
+	requireLoopbackNetwork(t)
+	g := startGatewayWith(t, gatewayLaunch{address: "127.0.0.2"}, "--network-mode", "full",
+		"--workstation-service", "model=192.0.2.7:11434")
+	conn := g.connect(t, "workstation service")
+	// The gateway records the attempt before dialing the unreachable
+	// documentation address. A closed connection confirms it tried.
+	if _, err := io.Copy(io.Discard, conn); err != nil {
+		t.Fatal(err)
+	}
+	stopGatewayProgram(t, g)
+
+	var event struct {
+		Event string
+		Host  string
+		At    time.Time
+	}
+	if err := json.Unmarshal([]byte(g.stderr.String()), &event); err != nil {
+		t.Fatalf("audit event on stderr = %q: %v", g.stderr.String(), err)
+	}
+	if event.Event != "egress" || event.Host != "model.workstation.internal" || event.At.IsZero() {
+		t.Errorf("audit event = %+v, want a timestamped outbound attempt for the workstation service", event)
 	}
 }
 
@@ -315,7 +493,10 @@ func TestGatewayProgramShowsHelpWithExamples(t *testing.T) {
 		"Examples:\n",
 		"  prompt-jail-gateway --listen 10.89.0.2 --allow-list /etc/allow-list\n",
 		"No command of prompt-jail starts the gateway yet",
-		"After startup it prints no messages about traffic.",
+		"--network-mode mode ",
+		"--forward entry ",
+		"--workstation-service entry ",
+		"--audit-events file ",
 		"SIGTERM",
 		"--allow-list bin/allow-list.txt",
 		"  prompt-jail-gateway --listen 127.0.0.1 --dns-port 0 --tls-port 0 --http-port 0\n",
@@ -377,7 +558,10 @@ func TestGatewayProgramRefusesACommandLineItDoesNotUnderstand(t *testing.T) {
 		{"an IPv6 address with a zone", []string{"--listen", "fe80::1%\x1b[31m", "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}, `invalid value "fe80::1%\x1b[31m" for option --listen: use an address without an IPv6 zone, because DNS answers carry only the address`},
 		{"an address given twice", []string{"--listen", "127.0.0.1", "--listen", "127.0.0.1"}, `invalid value "127.0.0.1" for option --listen: the option names this address twice`},
 		{"an address given twice in different forms", []string{"--listen", "::ffff:127.0.0.1", "--listen", "127.0.0.1", "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}, `invalid value "127.0.0.1" for option --listen: the option names this address twice`},
-		{"an allow-list without a path", []string{"--listen", "127.0.0.1", "--allow-list", ""}, `option --allow-list has an empty value: give the path of the file, or leave the option out to allow nothing`},
+		{"an allow-list without a path", []string{"--listen", "127.0.0.1", "--allow-list", ""}, `option --allow-list has an empty value: give the path of the file, or leave the option out to grant no host names`},
+		{"an unknown network mode", []string{"--listen", "127.0.0.1", "--network-mode", "open"}, `unknown network mode "open": use allowlist, none or full`},
+		{"forwarding without a dedicated port", []string{"--listen", "127.0.0.1", "--forward", "db.example:5432"}, `invalid --forward value "db.example:5432": use gateway-port=host:port, such as 15432=db.example:5432`},
+		{"a workstation service without a port", []string{"--listen", "127.0.0.1", "--workstation-service", "model=192.0.2.7"}, `invalid --workstation-service value "model=192.0.2.7": use name=address:port, such as model=192.0.2.7:11434`},
 		{"a port that is none", []string{"--listen", "127.0.0.1", "--dns-port", "70000"}, `invalid value "70000" for option --dns-port: use a port number from 0 to 65535`},
 		{"an argument", []string{"--listen", "127.0.0.1", "start"}, `unexpected argument "start": prompt-jail-gateway takes options only`},
 		{"an escape sequence", []string{"--\x1b[31m"}, `unknown option "--\x1b[31m"`},

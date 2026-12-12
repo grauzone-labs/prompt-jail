@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"time"
@@ -35,11 +36,8 @@ type refusalWriter func(w io.Writer, r refusal) (wrote bool)
 // A refusal says why the gateway does not forward a connection.
 type refusal struct {
 	reason reason
-	// host is the name the client gave, for notAllowed and notReached.
-	host string
-	// detail says more, in words for the client: what is wrong with the
-	// beginning, for notUnderstood, and what kept the gateway from the
-	// host, for notReached.
+	// detail explains the refusal. For notUnderstood it completes the
+	// phrase "the request". Quote any client-supplied values when building it.
 	detail string
 }
 
@@ -50,7 +48,7 @@ const (
 	// notUnderstood: the beginning is malformed, names no host or uses a
 	// protocol feature the gateway refuses.
 	notUnderstood reason = iota
-	// notAllowed: the named host is not on the allow-list.
+	// notAllowed: the network mode does not permit the host on this listener.
 	notAllowed
 	// notReached: the named host is allowed, and the gateway could not open
 	// a connection to it.
@@ -68,7 +66,7 @@ type malformed struct{ problem string }
 func (m *malformed) Error() string { return m.problem }
 
 // forward accepts the connections of one protocol and forwards each to the
-// host it names, if the allow-list holds that host.
+// host it names, if the network mode permits it.
 func (g *Gateway) forward(listener *net.TCPListener, p *protocol) {
 	g.accept(listener, p.service, func(conn net.Conn) { g.forwardConnection(conn, p) })
 }
@@ -94,15 +92,22 @@ func (g *Gateway) forwardConnection(conn net.Conn, p *protocol) {
 		// Any other error is a client that hung up or took too long.
 		return
 	}
-	host, allowed := g.allowList.allowed(beginning.host)
-	if !allowed {
-		g.refuse(conn, beginning.refuse, refusal{reason: notAllowed, host: beginning.host})
+	host, access := g.outbound.accessForName(beginning.host)
+	if !access.permitsForwarding() {
+		g.refuse(conn, beginning.refuse, refusal{reason: notAllowed, detail: access.denial(beginning.host)})
 		return
 	}
 
-	there, err := g.reach(host, p.port)
+	if !g.auditEgress(host) {
+		return
+	}
+	there, err := g.reach(host, p.port, access)
 	if err != nil {
-		g.refuse(conn, beginning.refuse, refusal{reason: notReached, host: host, detail: err.Error()})
+		detail := fmt.Sprintf("the gateway could not reach the host %q: %s", host, err)
+		if access == hostExplicitlyAllowed {
+			detail = fmt.Sprintf("the host %q is on the allow-list of this sandbox, but the gateway could not reach it: %s", host, err)
+		}
+		g.refuse(conn, beginning.refuse, refusal{reason: notReached, detail: detail})
 		return
 	}
 	tracked := g.track(there)
