@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"encoding/pem"
@@ -70,7 +71,7 @@ func TestCatalogueExplainsEmptySourceBuild(t *testing.T) {
 func TestCatalogueListsEmbeddedBaseline(t *testing.T) {
 	for _, tc := range catalogueListCommands {
 		out := promptJail(t, tc.args...)
-		want := `{"source":"embedded","catalogue_version":1,"server_configured":false,"fallback":false,"` + tc.key + `":[]}` + "\n"
+		want := `{"source":"embedded","catalogue_version":1,"catalogue_sha256":"b4dc420befa421f914e0ed85b39fd8d65678df018bdb5e2561633e52a7dcb1b2","server_configured":false,"fallback":false,"` + tc.key + `":[]}` + "\n"
 		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
 			t.Errorf("prompt-jail %q = %v, want %q", tc.args, out, want)
 		}
@@ -109,7 +110,14 @@ func TestConfiguredCatalogueListsOnlyVerifiedDefinitions(t *testing.T) {
 		`{"yaml":"schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\n"},` +
 		`{"yaml":"schema: 1\nkind: agent\nname: offline-agent\nversion: '1'\ndescription: Offline agent\n"}]}`)
 	fixture := newCatalogueFixture(t, embedded)
-	t.Run("verified definitions", fixture.listVerified)
+	t.Run("verified definitions", func(t *testing.T) {
+		fixture.listVerified(t, fixture.document)
+	})
+	t.Run("same version with different signed bytes", func(t *testing.T) {
+		// Both documents are newer than the embedded baseline. The lists
+		// are identical, but a publisher must be able to tell them apart.
+		fixture.listVerified(t, append([]byte(" "), fixture.document...))
+	})
 	t.Run("explicit offline", func(t *testing.T) {
 		before := fixture.requests.Load()
 		fixture.checkBaseline(t, "--offline")
@@ -144,8 +152,14 @@ func TestConfiguredCatalogueListsOnlyVerifiedDefinitions(t *testing.T) {
 	})
 }
 
-func (fixture *catalogueFixture) listVerified(t *testing.T) {
-	body := signedResponse(t, fixture.document, fixture.document, fixture.key)
+func documentSHA256(document []byte) string {
+	digest := sha256.Sum256(document)
+	return hex.EncodeToString(digest[:])
+}
+
+func (fixture *catalogueFixture) listVerified(t *testing.T, document []byte) {
+	t.Helper()
+	body := signedResponse(t, document, document, fixture.key)
 	fixture.response.Store(&body)
 	text := run(t, fixture.buildDir, "prompt-jail", "agent", "list", "--available", "--dry-run")
 	t.Log(strings.TrimSpace(text.stdout))
@@ -162,7 +176,7 @@ func (fixture *catalogueFixture) listVerified(t *testing.T) {
 	}
 	for i, tc := range catalogueListCommands {
 		out := run(t, fixture.buildDir, "prompt-jail", tc.args...)
-		want := `{"source":"remote","catalogue_version":3,"server_configured":true,"fallback":false,"` + tc.key + `":` + wantItems[i] + "}\n"
+		want := `{"source":"remote","catalogue_version":3,"catalogue_sha256":"` + documentSHA256(document) + `","server_configured":true,"fallback":false,"` + tc.key + `":` + wantItems[i] + "}\n"
 		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
 			t.Errorf("prompt-jail %q = %v, want %q", tc.args, out, want)
 		}
@@ -170,6 +184,7 @@ func (fixture *catalogueFixture) listVerified(t *testing.T) {
 }
 
 type catalogueFixture struct {
+	embedded []byte
 	key      *ecdsa.PrivateKey
 	document []byte
 	response atomic.Pointer[[]byte]
@@ -183,7 +198,8 @@ type catalogueFixture struct {
 func newCatalogueFixture(t *testing.T, embedded []byte) *catalogueFixture {
 	t.Helper()
 	fixture := &catalogueFixture{
-		key: fixtureSigningKey(t),
+		embedded: embedded,
+		key:      fixtureSigningKey(t),
 		document: []byte(`{"purpose":"prompt-jail/catalogue","schema":1,"version":3,"definitions":[` +
 			`{"yaml":"schema: 1\nkind: tool\nname: test-tool\nversion: '1.0'\ndescription: A tool in the catalogue fixture\n"},` +
 			`{"yaml":"schema: 1\nkind: module\nname: test-module\nversion: '1.0'\ndescription: A module in the catalogue fixture\n` +
@@ -423,7 +439,7 @@ func (fixture *catalogueFixture) checkBaseline(t *testing.T, flags ...string) {
 	for i, tc := range catalogueListCommands {
 		out := run(t, fixture.buildDir, "prompt-jail", append(tc.args, flags...)...)
 		t.Log(strings.TrimSpace(out.stderr + out.stdout))
-		want := `{"source":"embedded","catalogue_version":2,"server_configured":true,"fallback":` + strconv.FormatBool(len(flags) == 0) + `,"` + tc.key + `":` + wantItems[i] + "}\n"
+		want := `{"source":"embedded","catalogue_version":2,"catalogue_sha256":"` + documentSHA256(fixture.embedded) + `","server_configured":true,"fallback":` + strconv.FormatBool(len(flags) == 0) + `,"` + tc.key + `":` + wantItems[i] + "}\n"
 		if out.exitCode != 0 || out.stderr != warning || out.stdout != want {
 			t.Errorf("offline prompt-jail %q = %v, want %q and stderr %q", tc.args, out, want, warning)
 		}

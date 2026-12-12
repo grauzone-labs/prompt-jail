@@ -438,7 +438,7 @@ The first line fills the local module cache, including dependencies used only by
 
 The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list`, catalogue and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, and connection refusals. They also cover inbound authentication, live route updates and the user-facing SSH tunnel.
 
-The catalogue tests in `test/e2e` also build a CLI with a signed baseline and a catalogue server on loopback. They check both list commands, rejection of changed content, refusal to send proxy credentials over plaintext and use of the baseline when the server is unreachable. The tests in `internal/catalogue` check the signed baseline, the bytes and digest of each entry, and how catalogue downloads handle proxy failures.
+The catalogue tests in `test/e2e` also build a CLI with a signed baseline and a catalogue server on loopback. They check both list commands, rejection of changed content, refusal to send proxy credentials over plaintext and use of the baseline when the server is unreachable. See [Testing catalogue publication](#testing-catalogue-publication). The tests in `internal/catalogue` check the signed baseline, the bytes and digest of each entry, and how catalogue downloads handle proxy failures.
 
 The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands. They exercise `doctor` and `setup` with example prerequisite checks, including checks that use temporary folders. Some preview tests construct definitions that the parser would reject and check that the preview escapes their values.
 
@@ -459,6 +459,16 @@ Two fuzz tests in `internal/gateway/access` cover requests from the workstation.
 Go reuses the result of an earlier run when nothing has changed, and marks it `(cached)`. The tests in `test/e2e` register every file of the repository with Go, so after a change `go test` runs them again instead of reusing the result. One test checks exactly that by running `go test` itself, which takes about two seconds; `go test -short ./...` skips it.
 
 Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux runner hosted by GitHub; see [.github/workflows/ci.yml](.github/workflows/ci.yml). `-count=1` makes Go run every test, whatever it has cached.
+
+### Testing catalogue publication
+
+The Linux end-to-end test runs the [publication check](docs/catalogue-build.md#check-the-download) against a local HTTPS server. It needs Bash, `sha256sum` and jq. A missing tool fails the test on GitHub Actions, when `CI=true` or when `PROMPT_JAIL_TEST_REQUIRE_PUBLICATION` is nonempty. Otherwise the test skips if a tool is missing.
+
+To require the test locally on Linux and see each result, run
+
+```sh
+PROMPT_JAIL_TEST_REQUIRE_PUBLICATION=1 go test -count=1 -v -run '^TestCataloguePublicationRequiresExactDownload$' ./test/e2e
+```
 
 ## Layout
 

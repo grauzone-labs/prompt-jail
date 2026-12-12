@@ -19,13 +19,14 @@ The optional `--offline` flag skips the download and reads the baseline. Try `pr
 A source build prints this for `prompt-jail module list --offline --output json`.
 
 ```json
-{"source":"embedded","catalogue_version":1,"server_configured":false,"fallback":false,"modules":[]}
+{"source":"embedded","catalogue_version":1,"catalogue_sha256":"b4dc420befa421f914e0ed85b39fd8d65678df018bdb5e2561633e52a7dcb1b2","server_configured":false,"fallback":false,"modules":[]}
 ```
 
 | JSON field | Meaning |
 | --- | --- |
 | `source` | `remote` for a verified download or `embedded` for the baseline. |
 | `catalogue_version` | Each revision gets a higher number, independent of the CLI version. Compare it with the value from `--offline` to see if a download is newer than the baseline. |
+| `catalogue_sha256` | SHA-256 digest of the exact signed catalogue document in lowercase hexadecimal, as printed by `sha256sum`. It covers all definitions and their files, even when listing just one kind. It excludes the signature bundle. |
 | `server_configured` | Whether this build has a catalogue server configured, even with `--offline`. |
 | `fallback` | `true` only after automatic fallback to the baseline. |
 | `agents` or `modules` | Entries sorted by `name`, with `version` and `description`. |

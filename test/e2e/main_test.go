@@ -86,9 +86,9 @@ func buildAndRun(m *testing.M) int {
 // program.
 //
 // Go records what a test looks at only while tests run, not during the
-// builds in TestMain. Every test that runs the program does so through
-// runWithStdout, which therefore calls this; a test that looks at the
-// repository or at the build without running the program calls it itself.
+// builds in TestMain. runWithStdout calls watchSources for tests that use
+// it. Tests that inspect the repository or invoke the program another way,
+// such as through the publication check in Bash, call it themselves.
 var watchSources = sync.OnceValue(func() error { return watch(repositoryRoot) })
 
 // watch looks at every file below root, without Git's own files.

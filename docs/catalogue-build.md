@@ -9,7 +9,7 @@ For list commands and download errors, see the [catalogue guide](catalogue.md).
 
 ## Sign a catalogue and build the CLI
 
-Maintainers need Bash on Linux with Go, jq 1.7, OpenSSL 3 and Cosign 3.1.6. Run commands from the repository root and stop on failure.
+Maintainers need Bash on Linux with Go, jq 1.7, `sha256sum`, OpenSSL 3 and Cosign 3.1.6. Run commands from the repository root and stop on failure.
 
 ### Catalogue document
 
@@ -34,7 +34,7 @@ Give each schema its own URL, for example `/schema-1/catalogue.json`. This CLI r
 
 One signature covers the document, including each [definition](definitions.md) and its `files`. Include exactly the `lockfile` and `from` paths, matching case. Use standard base64 for contents (`""` for zero bytes). The example encodes `ruff==0.6.9` plus a newline.
 
-Set `catalogue_dir` to the absolute path of a private directory outside the repository. Save the catalogue document there as `document.json`.
+Use a separate private directory outside the repository for each revision. Set `catalogue_dir` to its absolute path. Save the catalogue document there as `document.json`. Keep those exact bytes unchanged through verification.
 
 Use a dedicated ECDSA P-256 key. The `purpose` field identifies the document as a catalogue, but anyone with access to the signing key can set that field. For a new key, run `cosign generate-key-pair` in a separate empty private directory outside the repository. Keep `cosign.key` there, password-protected. For existing keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
 
@@ -44,7 +44,9 @@ Before signing or checking a build, run `jq -en '9007199254740993 > 900719925474
 
 ### Sign a new revision
 
-Skip if you already have the signed `catalogue.json`. Set `signing_dir` to the absolute directory path for `cosign.key` and `previous_version` to the highest version published or shipped (0 initially). The new version must be higher.
+The publisher allocates versions. For each catalogue, finish signing, publishing and checking one revision before allocating the next version. Never reuse a version for different bytes. The local comparison below cannot reserve a version or detect a concurrent publisher.
+
+Skip signing if you already have the signed `catalogue.json` and its original `document.json`. Otherwise, set `signing_dir` to the absolute directory path for `cosign.key` and `previous_version` to the highest version allocated before this revision (0 initially), including versions shipped in a CLI. The new version must be higher.
 
 Cosign writes the signature and digest to `bundle.json` (Sigstore bundle format v0.3) without a transparency log or timestamp authority. See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
@@ -98,7 +100,9 @@ The Go overlay (`overlay.json`) substitutes your baseline and settings without e
 
 If the check fails, inspect `server.json` for a direct HTTPS URL without credentials or a fragment and a base64-encoded DER public key. For `invalid embedded baseline`, check the document and its signing key.
 
-Build the CLI once and whenever the embedded URL, key or baseline changes. For routine publication, skip to [Publish a revision](#publish-a-revision).
+For routine publication with the same server and key, keep using your existing CLI and skip to [Publish a revision](#publish-a-revision). Publishing leaves its embedded baseline unchanged.
+
+For a new CLI, choose the revision to embed and use its `catalogue_dir` for the build. Retain that directory with `document.json`, `catalogue.json`, `cosign.pub`, `server.json` and `overlay.json` for rebuilds. The overlay contains absolute paths. If you move the directory, rerun the settings check above to regenerate it.
 
 ### Build a new CLI
 
@@ -135,16 +139,30 @@ Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build
 
 ### Check the download
 
-Verify the downloaded version after every publication. Use your CLI's path for `bin/prompt-jail`. The check fails on fallback.
+After every publication, compare `catalogue_sha256` with the SHA-256 of the exact `document.json` you signed. Hashing the published `catalogue.json` gives a different value because it wraps the document with the signature bundle.
+
+Use your configured CLI's path for `bin/prompt-jail`. The check requires a verified download with the intended version and digest. It rejects fallback and any different document, including one signed at the same version, even when the CLI embeds an older baseline.
 
 ```bash
 (
   set -eo pipefail
+  checksum=$(sha256sum < "${catalogue_dir:?}/document.json")
   bin/prompt-jail module list --output json |
-    jq -e --slurpfile doc "$catalogue_dir/document.json" \
-      '.source == "remote" and .fallback == false and .catalogue_version == $doc[0].version'
+    jq -e --arg expected "${checksum%% *}" --slurpfile doc "$catalogue_dir/document.json" '
+      if .source == "remote" and .fallback == false
+         and .catalogue_version == $doc[0].version and .catalogue_sha256 == $expected
+      then true
+      else error("unexpected catalogue " + ({source, fallback, catalogue_version, catalogue_sha256} | tojson))
+      end'
 )
 ```
+
+A successful check prints `true` for the response this CLI received. If you serve multiple regions or caches, repeat the check from each location you need to verify. On a mismatch, `unexpected catalogue` shows the source, fallback flag, version and hexadecimal digest.
+
+- If the CLI reports `catalogue download failed:`, it rejected the download before printing JSON. See [download errors](catalogue.md#troubleshooting-downloads). Treat `older than embedded version` as a stale publication and `differs from the embedded baseline` as a version conflict.
+- If the CLI fell back to the embedded baseline, restore the connection and retry.
+- If the server still serves an older revision, wait for any caches to refresh. If the upload failed and no other publication intervened, upload the original `catalogue.json` again. Rerun the check.
+- If you see a newer version or different bytes at the intended version, stop and reconcile the publication history. Never overwrite a newer revision or reuse a version for different bytes. Sign any correction with a higher version, publish it and check it again.
 
 ## Replace the embedded baseline for source builds
 
@@ -179,6 +197,7 @@ go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$'
 | Subtest | Expected result |
 | --- | --- |
 | `verified_definitions` | Downloaded version 3 lists `test-agent`. |
+| `same_version_with_different_signed_bytes` | Adding one space to version 3 and signing it again changes the digest even though the list stays the same. |
 | `explicit_offline` | Version 2 lists `offline-agent` and `offline-module` without a request. |
 | `same_version_and_document` | The CLI accepts a new signature on the unchanged version 2 document. |
 | `reject_tampering` | Changing the YAML, a lockfile or a file named by a step invalidates the signature. |

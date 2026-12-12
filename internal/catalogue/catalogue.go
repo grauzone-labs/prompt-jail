@@ -47,6 +47,10 @@ func (r Revision) FallbackCause() error { return r.fallbackCause }
 // Version returns the version in the signed document.
 func (r Revision) Version() uint64 { return r.version }
 
+// DocumentDigest returns the SHA-256 of the exact signed catalogue document,
+// excluding the signature bundle.
+func (r Revision) DocumentDigest() [sha256.Size]byte { return r.documentDigest }
+
 // List returns the summaries for kind sorted by component name.
 func (r Revision) List(kind definition.Kind) []Summary {
 	var summaries []Summary

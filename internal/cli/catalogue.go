@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -134,15 +135,18 @@ const (
 type catalogueInfo struct {
 	Source           catalogueSource `json:"source"`
 	CatalogueVersion uint64          `json:"catalogue_version"`
+	CatalogueSHA256  string          `json:"catalogue_sha256"`
 	ServerConfigured bool            `json:"server_configured"`
 	Fallback         bool            `json:"fallback"`
 }
 
 func catalogueInfoFor(revision catalogue.Revision) catalogueInfo {
 	source := revision.Source()
+	digest := revision.DocumentDigest()
 	info := catalogueInfo{
 		Source:           embeddedCatalogue,
 		CatalogueVersion: revision.Version(),
+		CatalogueSHA256:  hex.EncodeToString(digest[:]),
 		ServerConfigured: source != catalogue.Unconfigured,
 		Fallback:         source == catalogue.Fallback,
 	}
