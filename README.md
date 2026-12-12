@@ -21,6 +21,8 @@ The first line writes `prompt-jail`, the command-line interface, and `prompt-jai
 
 The second line creates `pjail`, an alias for `prompt-jail`: a symbolic link in the same folder that points to the program. The link holds the bare name `prompt-jail`, because a link looks for its target from its own folder. Create the link once; it stays valid when you build again.
 
+This default build uses an empty signed catalogue and makes no catalogue requests. To build all the programs with catalogue downloads enabled in the CLI, follow the [configured build instructions](docs/catalogue-build.md#sign-a-catalogue-and-build-the-cli). You can try it locally with a disposable signing key and a loopback HTTPS server.
+
 `prompt-jail` and `pjail` start the same program, so every command works with either. Under both names the program calls itself `prompt-jail` in help, version and error messages.
 
 ```sh
@@ -97,11 +99,7 @@ prompt-jail agent list --available
 prompt-jail module list
 ```
 
-Both commands show the catalogue version and where it came from. A regular source build uses the repository defaults. It has no catalogue server and reads the signed copy in the program, called the embedded baseline. The initial baseline is empty.
-
-A configured build includes a catalogue server URL and a public key for verifying downloads. Run `prompt-jail module list --offline --output json` and check `server_configured` to see whether your build has a server.
-
-By default, a configured build fetches and verifies the catalogue. Add `--offline` to skip the download. The catalogue guide explains [when the CLI uses the baseline](docs/catalogue.md#choosing-the-catalogue-source), [how to resolve download errors](docs/catalogue.md#troubleshooting-downloads) and [what the JSON fields mean](docs/catalogue.md). The [build guide](docs/catalogue-build.md) includes a local trial.
+Both commands show the catalogue version and source. Add `--offline` to list the signed copy in the binary. The [catalogue guide](docs/catalogue.md) explains how to identify your build, read the JSON output and [troubleshoot downloads](docs/catalogue.md#troubleshooting-downloads).
 
 Every command follows the same rules:
 

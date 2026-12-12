@@ -72,6 +72,14 @@ _Avoid_: Snapshot, cache
 The HTTPS server that supplies the signed catalogue to the CLI. The CLI verifies the signature with a public key included in the binary.
 _Avoid_: Registry server, catalogue host
 
+**Source build**:
+A CLI built with the repository's default catalogue settings. It has no catalogue server and uses only the embedded baseline.
+_Avoid_: Offline build
+
+**Configured build**:
+A CLI built with a catalogue server URL, a trusted public key and an embedded baseline signed with the matching private key.
+_Avoid_: Online build
+
 **Declared hosts**:
 The host names a definition says its component needs. Build-time hosts apply to the build container; runtime hosts are added to the sandbox's allow-list when the component is installed.
 _Avoid_: Default allow-list, required endpoints

@@ -55,7 +55,9 @@ the headers arrive, the CLI has the rest of that minute to read the body.
 ## Troubleshooting downloads
 
 Find the part of the message that matches your terminal output.
-The HTTP status code may differ from the examples.
+Numbers in the examples may differ. If a proxy replies
+with an error because it cannot reach the server, the CLI reports the
+proxy error. Add `--offline` to skip the proxy and read the baseline.
 
 | Message on standard error | What to do |
 | --- | --- |
@@ -66,6 +68,11 @@ The HTTP status code may differ from the examples.
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 | `catalogue signature rejected because it does not match the catalogue and public key` | Report the failed signature check to the catalogue maintainer. |
 | `is older than embedded version` or `differs from the embedded baseline at version` | Report the version numbers to the catalogue maintainer. |
+| `signed catalogue is missing or malformed` or `signed catalogue exceeds the 16 MiB limit` | Ask the catalogue maintainer to check the published response and its size. |
+| `catalogue signature must be a keyed Cosign v0.3 blob bundle` | Ask the catalogue maintainer to check the signature format. |
+| `catalogue document has an unknown field at byte offset` or another document error | Send the maintainer the error, including the byte offset if present. |
+| `catalogue definition 1 is invalid` | Report the definition number and the listed problems to the maintainer. |
+| `invalid embedded baseline` or `invalid embedded catalogue server settings` | Obtain a corrected build. These checks also run with `--offline`. |
 
 The [build guide](catalogue-build.md#download-failures) explains how
 the CLI handles connection failures and protocol errors.

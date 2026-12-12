@@ -1,8 +1,6 @@
 # Building a signed catalogue
 
-This guide is for catalogue maintainers and developers testing a configured
-CLI. For list commands, JSON output and troubleshooting, see the
-[catalogue guide](catalogue.md).
+For list commands, JSON output and troubleshooting, see the [catalogue guide](catalogue.md).
 
 ## Catalogue document
 
@@ -31,27 +29,23 @@ the YAML, JSON and signature bundle.
 
 ## Sign a catalogue and build the CLI
 
-[ADR 0021](adr/0021-signed-catalogue-published-separately-with-gated-bumps.md)
-explains how the catalogue is published separately from the CLI.
-[ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md)
-explains the signature coverage, trust root and limits of offline use.
-[Catalogue publication](https://github.com/grauzone-labs/prompt-jail/issues/45)
-and [release automation](https://github.com/grauzone-labs/prompt-jail/issues/57)
-are planned. The following manual example uses Bash on Linux, Go,
-Cosign 3.1.6, OpenSSL 3 and jq. Run the commands from the repository root.
+Run the example from the repository root with Bash on Linux, Go,
+Cosign 3.1.6, OpenSSL 3 and jq. It uses the format in proposed
+[ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
+[Catalogue updates](https://github.com/grauzone-labs/prompt-jail/issues/45)
+and [release builds](https://github.com/grauzone-labs/prompt-jail/issues/57)
+are separate automation tasks.
 
 ### Prepare a document and key
 
-For a release, set `catalogue_dir` to the absolute path of a private
-working directory outside the repository. Put the catalogue document
-in `document.json` there and supply an ECDSA P-256 Cosign key pair as
-`cosign.key` and `cosign.pub`. Reserve this key pair for signing catalogues
-only. Set `catalogue_url` to the direct HTTPS URL for `catalogue.json`.
+For an existing catalogue, set `catalogue_dir` to an absolute, private
+directory outside the repository containing `document.json` and a dedicated
+ECDSA P-256 Cosign key pair (`cosign.key` and `cosign.pub`). Set
+`catalogue_url` to the direct HTTPS URL of `catalogue.json`.
 
-For a local trial, use the following disposable key and example module
-instead. Keep this terminal open for the signing and build steps. Cosign
-prompts you to choose a password for the private key. Use the same
-password each time you sign a document.
+For a local trial, use the example below instead. Keep this terminal
+open and use the password you choose for the disposable key when
+Cosign prompts you to sign each document.
 
 ```sh
 catalogue_dir=$(mktemp -d)
@@ -71,11 +65,9 @@ printf 'catalogue_dir=%q\n' "$catalogue_dir"
 
 ### Sign the document
 
-Cosign's default signing configuration can contact public services,
-including the Rekor transparency log. This example creates a local
-configuration with no services. The CLI checks the keyed Sigstore v0.3
-blob signature against the pinned public key using SHA-256. It ignores
-key hints, timestamps and transparency log entries.
+This example disables Cosign's default public services, including Rekor.
+The CLI checks the SHA-256 digest and ECDSA signature in the keyed Cosign v0.3 blob bundle
+using the pinned public key. It ignores key hints, timestamps and log entries.
 
 ```sh
 sign_catalogue_revision() (
@@ -96,30 +88,22 @@ private.
 
 ### Check the revision and build the CLI
 
-**Before publishing a changed document**, compare its `version` with
-the highest version previously published or embedded in a released CLI.
-The new version must be higher. The offline check below treats the
-candidate as its own baseline and cannot detect a missed version
-increment. A CLI rejects a download older than its embedded baseline
-or one with the same version but different document bytes.
+Before publishing a changed document, ensure its `version` exceeds
+every previously published or shipped version. The offline check
+treats the candidate as its own baseline and cannot detect a missed
+increment. [Version rules](catalogue.md#limits-of-verification) apply
+to downloads.
 
-A release needs the URL, the public key and a signed baseline. The
-example uses one Go build overlay to supply all three. Take the key
-from the local key pair independently of the catalogue server. Both the
-embedded baseline and every download must verify with that key. A key
-mismatch makes both list commands fail, even with `--offline`.
+Run the offline check before publishing each revision and before each
+configured build. One run covers both if the inputs stay unchanged.
+It verifies the signature and reports the remaining size allowance.
+`PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1` also rejects a missing
+server configuration. For a catalogue-only update, stop after this check.
 
-The overlay supplies the URL and base64-encoded DER public key in
-`server.json` and uses the signed `catalogue.json` as `baseline.json`.
-The following offline check requires a configured server, verifies the
-baseline and reports the response size and how many bytes remain before
-the size limit.
-
-Run the check before publishing each catalogue revision and before
-building each configured CLI. When publishing and building together,
-one run on the build machine covers both if the overlay and its inputs
-stay unchanged. For a catalogue-only update, check the new revision
-and skip the CLI build.
+The Go overlay substitutes the signed response for `baseline.json` and
+the URL and base64-encoded DER public key for `server.json`. Obtain
+the key independently of the server. A mismatched key prevents even
+offline use.
 
 ```sh
 (
@@ -141,13 +125,13 @@ and skip the CLI build.
 )
 ```
 
-If you are building a CLI, use the same overlay to build the binary
-and verify its configuration and version.
+Build with the same overlay using the [usual build command](../README.md#build).
+Check that the resulting CLI has a server and the expected embedded version.
 
 ```sh
 (
   set -eo pipefail
-  go build -overlay "$catalogue_dir/overlay.json" -o bin/ ./cmd/prompt-jail
+  go build -overlay "$catalogue_dir/overlay.json" -o bin/ ./cmd/...
   bin/prompt-jail module list --offline --output json |
     jq -e --slurpfile doc "$catalogue_dir/document.json" \
       '.server_configured and .source == "embedded" and .catalogue_version == $doc[0].version'
@@ -156,10 +140,9 @@ and verify its configuration and version.
 
 For a local trial, continue with [Try a download on loopback](#try-a-download-on-loopback).
 
-For a release, serve only `catalogue.json` at the configured URL with
-HTTP 200. Before distributing the CLI, run this check from the repository
-root. It fails if the built CLI cannot download and verify
-the published revision, including when a mistyped host causes fallback.
+For a release, serve only `catalogue.json` at the configured URL with HTTP 200.
+Before distribution, verify the live download. This catches fallback caused
+by a mistyped host, which the offline check cannot detect.
 
 ```sh
 (
@@ -172,13 +155,10 @@ the published revision, including when a mistyped host causes fallback.
 
 ### Replace the source baseline
 
-The overlay leaves the regular source build unchanged. Its `server.json`
-contains `null`, so it never contacts a catalogue server. To replace the
-source baseline, sign the new document with a fresh, disposable key pair.
-Discard the private key after signing this source baseline. Update both
+The source build has `null` in `server.json`. To change its baseline,
+sign with a fresh disposable key, then discard the private key. Replace
 `internal/catalogue/baseline.json` and `sourcePublicKey` in
-`internal/catalogue/client.go` together. Use the same signed response
-and base64-encoded DER public key formats as in the example above.
+`internal/catalogue/client.go` together using the formats above.
 
 ### Try a download on loopback
 
@@ -198,11 +178,9 @@ with an extra module. Leave the CLI and its embedded baseline unchanged.
 )
 ```
 
-Open a second terminal on the same Linux machine and paste the
-`catalogue_dir=...` assignment printed during setup. The following
-example uses OpenSSL 3 to serve version 2 for a single request on port
-8443. Only the signed response goes in the directory served over HTTPS.
-Both private keys stay outside it.
+In a second terminal on the same machine, paste the `catalogue_dir=...`
+assignment printed during setup. Serve just the signed response for
+one request on port 8443. Keep both private keys outside the served directory.
 
 ```sh
 (
@@ -221,9 +199,8 @@ Both private keys stay outside it.
 )
 ```
 
-Wait for `ACCEPT`. In the first terminal, run the following command
-from the repository root. It trusts the trial certificate for this
-invocation only.
+Wait for `ACCEPT`. Back in the first terminal, trust the trial
+certificate for one invocation.
 
 ```sh
 SSL_CERT_FILE="$catalogue_dir/trial.crt" bin/prompt-jail module list --output json
