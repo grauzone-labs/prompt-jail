@@ -484,7 +484,7 @@ func TestEarlyScanHasNoShortOptionsThatConsumeValues(t *testing.T) {
 }
 
 func TestOnlyOutermostDiagnosticSuppliesDetails(t *testing.T) {
-	inner := newNoChecksError(formatJSON, "doctor", "")
+	inner := newNoChecksError("doctor", "")
 	err := fmt.Errorf("setup: %w", &detailedError{
 		summary: "inspection failed",
 		details: []string{"see the setup plan"},
@@ -536,5 +536,14 @@ func TestFailurePreservesReportFields(t *testing.T) {
 		if failure.String() != want+"}\n" {
 			t.Errorf("%T: want diagnostic followed by original fields %s, got %s", report, &success, &failure)
 		}
+	}
+}
+
+func TestNoChecksCanBeRenderedInBothFormats(t *testing.T) {
+	err := newNoChecksError("doctor", "podman")
+	text, _ := describeFailure(formatText, err)
+	doc, _ := describeFailure(formatJSON, err)
+	if len(text.Details) != 0 || !slices.Equal(doc.Details, []string{`See "prompt-jail doctor --backend podman --help".`}) || text.Message != doc.Message {
+		t.Errorf("want only JSON to add the help command: text %+v, JSON %+v", text, doc)
 	}
 }

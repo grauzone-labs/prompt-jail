@@ -49,22 +49,16 @@ func backendCommand(command, name string) string {
 	return line
 }
 
-func noChecksHelpHint(command, name string) string {
-	return fmt.Sprintf("See %q.", helpCommand(backendCommand(command, name)))
-}
-
-// newNoChecksError keeps the one-line text diagnostic and gives scripts
-// the help command for the same selection.
-func newNoChecksError(format outputFormat, command, name string) error {
+// newNoChecksError identifies the help page for the requested selection.
+func newNoChecksError(command, name string) error {
 	message := noChecksMessage
 	if name != "" {
 		message += " for " + name
 	}
-	failure := &detailedError{summary: message, cause: errNoPrerequisiteChecks}
-	if format == formatJSON {
-		failure.details = []string{noChecksHelpHint(command, name)}
+	return &detailedError{
+		summary: message, cause: errNoPrerequisiteChecks,
+		helpCommand: helpCommand(backendCommand(command, name)),
 	}
-	return failure
 }
 
 // hasChecks reports whether the selection includes any checks, without
@@ -81,13 +75,19 @@ func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) 
 	return false
 }
 
-// noChecksHelp covers both an empty registry and individual backends
-// without checks. Help describes the registry without running checks.
+// noChecksHelp gives manual guidance if any selection lacks both shared
+// and backend checks. Rendering help never runs checks.
 func noChecksHelp(registry prerequisiteRegistry) string {
 	const manual = `
 
-For a local backend, check that its software is installed and runs.
-For a remote backend, check that you can connect to its server.`
+To check the basics manually, choose your backend:
+  podman   On Linux, run "podman --version" to see the installed version.
+  wslc     For WSL Containers on Windows 11, run "wsl --status" in
+           PowerShell to check the local WSL configuration.
+  proxmox  Check that you can open the web interface of your remote
+           Proxmox VE server.
+
+These checks alone cannot confirm readiness.`
 	if !registry.hasChecks(registry.backends...) {
 		return `
 

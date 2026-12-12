@@ -26,8 +26,7 @@ Doctor runs the workstation checks that apply to every backend, plus the
 checks available for each backend. Use --backend to select one backend.
 
 Each check reports OK, MISSING or OUTDATED, with a reason and guidance on
-what to fix. ERROR means a check could not determine the status. Use
-"prompt-jail setup --backend podman --dry-run" to preview fixes for Podman.` + noChecksHelp(registry) + `
+what to fix. ERROR means a check could not determine the status.` + noChecksHelp(registry) + `
 
 With --output json, an inspection report has "shared" for workstation
 checks and "backends", with a "backend" name and "checks" list in each entry.
@@ -49,7 +48,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 				selected = []backendRegistration{registered}
 			}
 			if !registry.hasChecks(selected...) {
-				return newNoChecksError(options.output, cmd.Name(), name)
+				return newNoChecksError(cmd.Name(), name)
 			}
 			report := doctorResult{prerequisiteReport: registry.inspect(cmd.Context(), selected)}
 			if err := report.findings().inspectionFailure(); err != nil {

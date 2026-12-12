@@ -34,11 +34,14 @@ func newUsageError(cmd *cobra.Command, format string, args ...any) *usageError {
 	}
 }
 
-// detailedError carries a summary and detail lines shared by both formats.
+// detailedError carries a failure code, its explanation and an optional
+// command for further help. A zero code inherits the cause's classification.
 type detailedError struct {
-	summary string
-	details []string
-	cause   error
+	code        errorCode
+	summary     string
+	details     []string
+	helpCommand string
+	cause       error
 }
 
 func (e *detailedError) Error() string { return e.summary }
@@ -129,7 +132,8 @@ func printError(stderr io.Writer, err error) int {
 type errorCode uint8
 
 const (
-	codeUsage errorCode = iota
+	codeInternal errorCode = iota
+	codeUsage
 	codeCheckFailed
 	codeNoChecks
 	codeRepairFailed
@@ -140,7 +144,6 @@ const (
 	codeDefinitionInvalid
 	codeFileUnreadable
 	codeDryRunUnsupported
-	codeInternal
 	errorCodeCount
 )
 
@@ -180,33 +183,36 @@ type diagnostic struct {
 	usage   string
 }
 
-// codedError gives a failure a stable name independent of its wording.
-type codedError struct {
-	code errorCode
-	error
+// withCode classifies a failure without changing the existing diagnostic.
+func withCode(code errorCode, err error) error {
+	failure := &detailedError{code: code, summary: err.Error(), cause: err}
+	var detail *detailedError
+	if errors.As(err, &detail) {
+		failure.details = detail.details
+		failure.helpCommand = detail.helpCommand
+	}
+	return failure
 }
-
-func (e *codedError) Unwrap() error { return e.error }
-
-// withCode attaches the JSON name of a failure without changing its text.
-func withCode(code errorCode, err error) error { return &codedError{code, err} }
 
 // classifyFailure pairs a failure code with its process status (ADR 0024).
 // An interruption takes precedence over any underlying command error.
 func classifyFailure(err error) (errorCode, int) {
 	var interrupted *interruption
 	var usage *usageError
-	var coded *codedError
 	switch {
 	case errors.As(err, &interrupted):
 		return codeInterrupted, interrupted.status
 	case errors.As(err, &usage):
 		return codeUsage, commandline.ExitUsage
-	case errors.As(err, &coded):
-		return coded.code, commandline.ExitFailure
-	default:
-		return codeInternal, commandline.ExitFailure
 	}
+	var failure *detailedError
+	for errors.As(err, &failure) {
+		if failure.code != codeInternal {
+			return failure.code, commandline.ExitFailure
+		}
+		err = failure.cause
+	}
+	return codeInternal, commandline.ExitFailure
 }
 
 // describeFailure assembles the diagnostic for either output format.
@@ -225,7 +231,13 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 		problem.Details = append(problem.Details, detail.details...)
 	}
 
+	if format == formatJSON && detail != nil && detail.helpCommand != "" {
+		problem.Details = append(problem.Details, fmt.Sprintf("See %q.", detail.helpCommand))
+	}
 	if format == formatText {
+		if code == codeDefinitionInvalid && len(problem.Details) != 0 {
+			problem.Message += ":"
+		}
 		if guidance.textReference != "" {
 			problem.Message += ". " + guidance.textReference
 		}

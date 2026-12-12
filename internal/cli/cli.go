@@ -22,13 +22,12 @@
 //     with the error on stdout (ADR 0024). Implement reportWithGuidance
 //     to add report-specific references or next steps to the message.
 //   - Return newUsageError for a command line that was not understood
-//     (exit 2). For other failures use withCode and a code documented in
-//     the root help (exit 1). Uncoded errors such as output failures map
-//     to internal. A detailedError adds one line per detail in both
-//     formats. Only the outermost detailedError contributes details.
-//     If the wording differs by format, use the parsed output option
-//     when building the error, as in invalidDefinition and newNoChecksError.
-//     Explain what went wrong and name a command that can fix it.
+//     (exit 2). For other failures use withCode or a detailedError with
+//     a code documented in the root help (exit 1). Uncoded errors such as
+//     output failures map to internal. Only the outermost detailedError
+//     supplies details. Keep format choices in describeFailure.
+//     Explain what went wrong and name a command that can fix it when
+//     one is available.
 //   - Honor cancellation of cmd.Context(). An interrupt exits with 130
 //     or 143 and supersedes the command's result (ADR 0025). A command
 //     that makes changes takes the interrupt state from cmd.Context()

@@ -140,8 +140,7 @@ An ERROR result takes precedence over missing or outdated prerequisites.
 The command exits 0 for all three results. When no backend is ready,
 the last line in text mode points to setup for the default backend, or
 to doctor on systems without a default. If no prerequisite checks apply
-to that selection, the line gives the command's --help form for manual
-checks.
+to that selection, the line also names the help command for manual checks.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -233,14 +232,15 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 // readinessHint gives the last line to show when no backend is ready.
 // Point to help when the suggested command cannot run any checks.
 func readinessHint(registry prerequisiteRegistry, operatingSystem string) string {
-	command, purpose := "prompt-jail doctor", "check prerequisites"
+	name, backendName, purpose := "doctor", "", "check prerequisites"
 	backends := registry.backends
 	if selected, ok := defaultSetupBackend(backends, operatingSystem); ok {
-		command, purpose = backendCommand("setup", selected.Name), "review available fixes"
+		name, backendName, purpose = "setup", selected.Name, "review available fixes"
 		backends = []backendRegistration{selected}
 	}
+	command := backendCommand(name, backendName)
 	if !registry.hasChecks(backends...) {
-		return fmt.Sprintf("For help with prerequisites, run %q.", helpCommand(command))
+		return fmt.Sprintf("For help on %q, run %q.", command, "prompt-jail help "+name)
 	}
 	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }

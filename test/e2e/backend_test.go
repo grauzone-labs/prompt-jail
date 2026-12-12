@@ -20,7 +20,7 @@ Capabilities:
 `
 
 // The README shows the Linux example.
-const backendListText = backendListTable + `For help with prerequisites, run "prompt-jail setup --backend podman --help".
+const backendListText = backendListTable + `For help on "prompt-jail setup --backend podman", run "prompt-jail help setup".
 `
 
 const backendListJSON = `{"backends":[` +
@@ -37,10 +37,10 @@ func TestBackendListShowsEachBackendWithItsCapabilities(t *testing.T) {
 			switch runtime.GOOS {
 			case "linux":
 			case "windows":
-				text = backendListTable + `For help with prerequisites, run "prompt-jail setup --backend wslc --help".
+				text = backendListTable + `For help on "prompt-jail setup --backend wslc", run "prompt-jail help setup".
 `
 			default:
-				text = backendListTable + `For help with prerequisites, run "prompt-jail doctor --help".
+				text = backendListTable + `For help on "prompt-jail doctor", run "prompt-jail help doctor".
 `
 			}
 			want := invocation{stdout: text}

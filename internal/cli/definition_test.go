@@ -215,9 +215,12 @@ func TestProblemsBeyondThoseShownAreCounted(t *testing.T) {
 			problems = append(problems, definition.Problem{Line: line, Message: "wrong"})
 		}
 
+		err := invalidDefinition("x.yaml", &definition.InvalidError{Problems: problems})
 		for _, format := range []outputFormat{formatText, formatJSON} {
-			err := invalidDefinition(format, "x.yaml", &definition.InvalidError{Problems: problems})
 			problem, _ := describeFailure(format, err)
+			if strings.HasSuffix(problem.Message, ":") != (format == formatText) {
+				t.Errorf("only text should introduce the list with a colon, got %q in %s", problem.Message, format)
+			}
 			details := problem.Details
 			if len(details) == 0 || details[len(details)-1] != want {
 				t.Errorf("for %d problems in %s, want details ending with %q, got %q", count, format, want, details)

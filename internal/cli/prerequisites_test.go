@@ -683,8 +683,13 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		if !strings.HasSuffix(empty.stdout, "\n") {
 			t.Errorf("%s help must end on a complete line", command)
 		}
-		if !strings.Contains(empty.stdout, "For a local backend") || !strings.Contains(empty.stdout, "connect to its server") || strings.Contains(empty.stdout, "README") {
-			t.Errorf("%s help must explain manual checks without requiring a source checkout", command)
+		for _, step := range []string{"Podman", "podman --version", "WSL Containers", "wsl --status", "Proxmox VE", "web interface"} {
+			if !strings.Contains(empty.stdout, step) {
+				t.Errorf("%s help must explain how to check prerequisites manually, missing %q", command, step)
+			}
+		}
+		if command == "doctor" && strings.Contains(empty.stdout, "setup --backend podman --dry-run") {
+			t.Error("doctor should not recommend a preview with no checks")
 		}
 		if empty.exitCode != 0 || !strings.Contains(empty.stdout, "This version has no prerequisite checks, so readiness is unknown.") ||
 			!strings.Contains(empty.stdout, `"prompt-jail backend list"`) {

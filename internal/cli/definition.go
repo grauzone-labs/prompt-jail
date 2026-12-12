@@ -111,7 +111,7 @@ The format of a definition is described at
 			parsed, err := readDefinition(cmd.Context(), args[0])
 			var invalid *definition.InvalidError
 			if errors.As(err, &invalid) {
-				return invalidDefinition(options.output, args[0], invalid)
+				return invalidDefinition(args[0], invalid)
 			}
 			if err != nil {
 				return err
@@ -154,7 +154,7 @@ func unreadableDefinition(path string, err error) error {
 }
 
 // invalidDefinition lists the first problemsShown validation problems.
-func invalidDefinition(format outputFormat, path string, invalid *definition.InvalidError) error {
+func invalidDefinition(path string, invalid *definition.InvalidError) error {
 	problems := invalid.Problems
 	summary := fmt.Sprintf("%q is not a valid definition (%s reported)", path, counted(len(problems), "problem"))
 	var details []string
@@ -165,12 +165,9 @@ func invalidDefinition(format outputFormat, path string, invalid *definition.Inv
 		}
 		details = append(details, issue.String())
 	}
-	if format == formatText && len(details) > 0 {
-		summary += ":"
+	return &detailedError{
+		code: codeDefinitionInvalid, summary: summary, details: details, cause: invalid,
 	}
-	return withCode(codeDefinitionInvalid, &detailedError{
-		summary: summary, details: details, cause: invalid,
-	})
 }
 
 // counted writes a number of things: "1 problem", "2 problems".

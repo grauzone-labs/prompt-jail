@@ -131,36 +131,41 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 	return backendRegistration{}, false
 }
 
-func (setup setupCommand) requireYesFlag() error {
-	if !setup.yes {
-		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
+// checkRequest enforces JSON approval first, even if no checks apply.
+// Neither decision runs a check or constructs a plan.
+func (setup setupCommand) checkRequest(command string, selected backendRegistration) error {
+	available := setup.registry.hasChecks(selected)
+	if setup.options.output == formatJSON && !setup.options.dryRun && !setup.yes {
+		return missingSetupApproval(selected.Name, available)
+	}
+	if !available {
+		return newNoChecksError(command, selected.Name)
 	}
 	return nil
 }
 
-// checkRequest rejects an unapproved JSON request before any inspection.
-func (setup setupCommand) checkRequest(command string, selected backendRegistration) error {
-	var approvalErr error
-	if setup.options.output == formatJSON && !setup.options.dryRun {
-		approvalErr = setup.requireYesFlag()
+// Avoid recommending --yes or --dry-run when neither can produce a plan.
+func missingSetupApproval(name string, available bool) error {
+	if available {
+		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 	}
-	if !setup.registry.hasChecks(selected) {
-		if approvalErr != nil {
-			return confirmationRequired("setup cannot ask for confirmation in JSON mode",
-				fmt.Sprintf("%s for %s, so --dry-run and --yes would both return no_checks.",
-					capitalised(noChecksMessage), selected.Name),
-				noChecksHelpHint(command, selected.Name))
-		}
-		return newNoChecksError(setup.options.output, command, selected.Name)
+	return &detailedError{
+		code:    codeConfirmationRequired,
+		summary: "setup cannot ask for confirmation in JSON mode",
+		details: []string{fmt.Sprintf("%s for %s, so --dry-run and --yes would both return no_checks.",
+			capitalised(noChecksMessage), name)},
+		helpCommand: helpCommand(backendCommand("setup", name)),
 	}
-	return approvalErr
 }
 
 // approve shows the plan before asking. JSON mode cannot prompt, even
 // if called independently of the pre-inspection check.
 func (setup setupCommand) approve(cmd *cobra.Command, plan setupPlan) error {
 	if setup.options.output == formatJSON {
-		return setup.requireYesFlag()
+		if !setup.yes {
+			return missingSetupApproval(plan.Backend, true)
+		}
+		return nil
 	}
 	if err := printReport(cmd.ErrOrStderr(), plan); err != nil {
 		return fmt.Errorf("show setup plan: %w", err)

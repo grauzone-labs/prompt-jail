@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `For help with prerequisites, run "prompt-jail doctor --help".
+const noDoctorChecksHint = `For help on "prompt-jail doctor", run "prompt-jail help doctor".
 `
 
 // These backends are made up, so that the list also shows what the
@@ -246,11 +246,11 @@ func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
 	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
 	if got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") ||
-		!strings.HasSuffix(got.stdout, "For help with prerequisites, run \"prompt-jail setup --backend podman --help\".\n") {
+		!strings.HasSuffix(got.stdout, "For help on \"prompt-jail setup --backend podman\", run \"prompt-jail help setup\".\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
-	help := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"setup", "--backend", "podman", "--help"})
-	if help.exitCode != 0 || !strings.Contains(help.stdout, "For a local backend") {
+	help := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"help", "setup"})
+	if help.exitCode != 0 || !strings.Contains(help.stdout, "podman --version") {
 		t.Error("the suggested command should still give manual guidance when other backends have checks")
 	}
 }
@@ -274,14 +274,14 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 
 func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	registry := prerequisiteRegistry{backends: knownBackends()}
-	for _, tc := range []struct{ system, command string }{
-		{"linux", "prompt-jail setup --backend podman"},
-		{"windows", "prompt-jail setup --backend wslc"},
-		{"darwin", "prompt-jail doctor"},
+	for _, tc := range []struct{ system, command, help string }{
+		{"linux", "prompt-jail setup --backend podman", "prompt-jail help setup"},
+		{"windows", "prompt-jail setup --backend wslc", "prompt-jail help setup"},
+		{"darwin", "prompt-jail doctor", "prompt-jail help doctor"},
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `For help with prerequisites, run "` + tc.command + ` --help".`
+			hint := `For help on "` + tc.command + `", run "` + tc.help + `".`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])
