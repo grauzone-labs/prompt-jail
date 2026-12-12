@@ -93,8 +93,8 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 	log := func(format string, args ...any) {
 		fmt.Fprintln(output[1], "prompt-jail-helper: "+harmlessLine(fmt.Sprintf(format, args...)))
 	}
-	supervised := newServices(parsed.stopTimeout, log)
-	if err := runHelper(parsed, output, supervised); err != nil {
+	config := serviceConfig{stopTimeout: parsed.stopTimeout, log: log, check: checkProgram}
+	if err := runHelper(parsed, output, config); err != nil {
 		code = exitFailure
 	}
 	return code
@@ -114,8 +114,8 @@ func exitCodeOfWrite(_ int, err error) int {
 // account or program check is blocked.
 // The SIGCHLD handler keeps cleaning up children while the services stop.
 // output holds the helper's stdout and stderr.
-func runHelper(parsed options, output [2]*sink, supervised *services) (runErr error) {
-	log := supervised.log
+func runHelper(parsed options, output [2]*sink, config serviceConfig) (runErr error) {
+	log := config.log
 	var listener net.Listener
 	defer func() {
 		if runErr != nil {
@@ -131,7 +131,8 @@ func runHelper(parsed options, output [2]*sink, supervised *services) (runErr er
 	}()
 
 	// Validate the files and address before the first launch.
-	if err := supervised.readDeclarations(parsed.servicesFile); err != nil {
+	declarations, err := loadServices(parsed.servicesFile)
+	if err != nil {
 		return err
 	}
 	if err := keepOpenFilesFromServices(); err != nil {
@@ -165,7 +166,7 @@ func runHelper(parsed options, output [2]*sink, supervised *services) (runErr er
 		}
 	}()
 
-	supervised.output = pipes
+	supervised := newServices(declarations, pipes, config)
 	var management *endpoint
 	if parsed.managementListen != "" {
 		managementKey, err := loadManagementKey(parsed.managementKeyFile)
@@ -201,15 +202,9 @@ func runHelper(parsed options, output [2]*sink, supervised *services) (runErr er
 	if len(supervised.declared) == 0 {
 		log("no service is declared")
 	}
-	// Only this loop decides to launch a service or serve the endpoint.
-	// Shutdown waits only for running services. If a blocked check
-	// finishes later, startService sees that shutdown has begun.
-	//
-	// A value on launchSlot means no launch is in progress. Start with one
-	// value so the first service can start. Only the current launch can
-	// send the next one. Its send fits in the buffer even if shutdown
-	// has ended the loop. After the last step nothing sends again, so
-	// the loop only handles signals.
+	// One slot keeps launches in order while this loop handles signals.
+	// The first launch can start now. Each launch returns the slot for
+	// the next step. The buffer lets it finish even after shutdown.
 	launchSlot := make(chan struct{}, 1)
 	launchSlot <- struct{}{}
 	remaining := supervised.declared

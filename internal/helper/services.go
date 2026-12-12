@@ -90,6 +90,14 @@ type run struct {
 	final status
 }
 
+// serviceConfig is fixed for the lifetime of the helper. stopTimeout
+// limits the wait after SIGTERM and the separate wait for an old group.
+type serviceConfig struct {
+	stopTimeout time.Duration
+	log         func(string, ...any)
+	check       programCheck
+}
+
 // services holds the declared services. It starts and stops them, and it
 // cleans up every child process of the helper that has ended, whether it
 // belongs to a service or not.
@@ -119,8 +127,8 @@ type run struct {
 // but services starts processes so far; before other code does, it needs a
 // way to register a process here, as startLocked does for a service.
 type services struct {
-	mu    sync.Mutex
-	check programCheck
+	serviceConfig
+	mu sync.Mutex
 	// declared are the services in the order of the services file.
 	declared []*service
 	// running maps the process ID of every running service to the service.
@@ -130,45 +138,26 @@ type services struct {
 	draining map[int]*processGroup
 	// Closing this channel also wakes starts waiting for a previous run.
 	closing chan struct{}
-	// stopTimeout is how long a process may take to end after SIGTERM,
-	// before the helper kills it. It also bounds the separate wait for
-	// the previous process group on a new start.
-	stopTimeout time.Duration
-	// output are the writing ends of the two pipes that the services write
-	// their stdout and their stderr to.
+	// output holds the writing ends of the pipes for stdout and stderr.
 	output [2]*os.File
-	log    func(format string, args ...any)
 }
 
-// newServices creates the service table before the helper reads its file.
-func newServices(stopTimeout time.Duration, log func(string, ...any)) *services {
-	return &services{
-		check:       checkProgram,
-		closing:     make(chan struct{}),
-		draining:    make(map[int]*processGroup),
-		running:     map[int]*service{},
-		stopTimeout: stopTimeout,
-		log:         log,
+// newServices builds the complete table before the first launch or request.
+func newServices(declarations []declaration, output [2]*os.File, config serviceConfig) *services {
+	s := &services{
+		serviceConfig: config,
+		output:        output,
+		closing:       make(chan struct{}),
+		draining:      make(map[int]*processGroup),
+		running:       make(map[int]*service),
 	}
-}
-
-// readDeclarations fills the service table once, before any requests or signals.
-func (s *services) readDeclarations(file string) error {
-	declarations, err := loadServices(file)
-	if err != nil {
-		return err
+	for _, d := range declarations {
+		s.declared = append(s.declared, &service{
+			declaration: d,
+			status:      status{Name: d.Name, State: stateStopped},
+		})
 	}
-	for _, declared := range declarations {
-		s.declare(declared)
-	}
-	return nil
-}
-
-// declare adds a service in its initial state, before the first launch.
-func (s *services) declare(d declaration) *service {
-	entry := &service{declaration: d, status: status{Name: d.Name, State: stateStopped}}
-	s.declared = append(s.declared, entry)
-	return entry
+	return s
 }
 
 // errUnknownService is the answer to a request that names a service which
@@ -209,7 +198,7 @@ func (s *services) shuttingDown() bool {
 }
 
 // startService is shared by initial startup and management requests.
-// No call releases a lock held by its caller. See services for the steps.
+// Reserve the start, prepare it without mu, then lock again to launch.
 func (s *services) startService(service *service) (status, error) {
 	s.mu.Lock()
 	for service.run != nil && service.run.stopRequested && !s.shuttingDown() {
@@ -242,7 +231,7 @@ func (s *services) startService(service *service) (status, error) {
 
 	attempt := &startAttempt{done: make(chan struct{})}
 	service.pendingStart = attempt
-	group := s.previousGroupLocked(service)
+	group := s.remainingGroupLocked(service)
 	s.mu.Unlock()
 
 	prepared, err := s.prepareStart(service.declaration, group)
@@ -273,7 +262,7 @@ func (s *services) prepareStart(service declaration, group *processGroup) (prepa
 			return preparedProcess{}, errShuttingDown
 		case <-time.After(s.stopTimeout):
 			s.mu.Lock()
-			remaining := s.previousGroupLocked(group.owner)
+			remaining := s.remainingGroupLocked(group.owner)
 			s.mu.Unlock()
 			if remaining != nil {
 				return preparedProcess{}, fmt.Errorf("processes of the previous run are still running in group %d after %v", group.id, s.stopTimeout)
@@ -308,9 +297,7 @@ func (s *services) startLocked(service *service, prepared preparedProcess) (stat
 	service.run = &run{started: process, ended: make(chan struct{})}
 	// A new leader proves that Linux has released this number, even if
 	// another parent collected the last member of the previous group.
-	if old := s.draining[process.pid]; old != nil {
-		s.releaseGroupLocked(old)
-	}
+	s.releaseReusedIDLocked(process.pid)
 	s.running[process.pid] = service
 	s.log("starting service %q as process %d", service.Name, process.pid)
 	return service.status, nil
@@ -443,7 +430,7 @@ func (s *services) cleanUpOne() bool {
 		return false
 	}
 	service, isService := s.running[pid]
-	var group int
+	var groupID int
 	if isService {
 		// Kill any processes left in the service's process group so they
 		// do not keep running alongside a later start. The ended leader
@@ -454,7 +441,10 @@ func (s *services) cleanUpOne() bool {
 		// This adopted child might be the last member of a group. Read
 		// its group before Wait4 removes the child's process table entry.
 		// Only that group's waiter needs a check after collection.
-		group, _ = syscall.Getpgid(pid)
+		// Even an unrelated child can have reused a leader's ID.
+		// Record that fact while the child's ID still proves reuse.
+		s.releaseReusedIDLocked(pid)
+		groupID, _ = syscall.Getpgid(pid)
 	}
 	// Ask for the result of exactly this process. That removes its entry.
 	var result syscall.WaitStatus
@@ -463,7 +453,7 @@ func (s *services) cleanUpOne() bool {
 		_, err = syscall.Wait4(pid, &result, 0, nil)
 	}
 	if !isService {
-		if old := s.draining[group]; old != nil && groupGone(group) {
+		if old := s.draining[groupID]; old != nil && groupGone(groupID) {
 			s.releaseGroupLocked(old)
 		}
 		return true
@@ -510,10 +500,9 @@ func groupGone(id int) bool {
 	if errors.Is(syscall.Kill(-id, 0), syscall.ESRCH) {
 		return true
 	}
-	// A positive ID here names a single process. Linux reserves the
-	// old leader's number while any group member remains. For example,
-	// if process 42 exists again after we collected leader 42, its
-	// original group must have emptied before Linux reused 42.
+	// Linux cannot reuse leader 42's ID while group 42 still exists.
+	// If we can look up process 42 again after collecting the leader,
+	// the original group is gone. Any new group 42 belongs to someone else.
 	_, err := syscall.Getpgid(id)
 	numberReused := err == nil
 	return numberReused
@@ -528,12 +517,20 @@ func (s *services) rememberGroupLocked(owner *service, id int) {
 	s.draining[id] = group
 }
 
-// previousGroupLocked also catches groups emptied outside our reaping.
-func (s *services) previousGroupLocked(owner *service) *processGroup {
+// remainingGroupLocked also catches groups emptied outside our reaping.
+func (s *services) remainingGroupLocked(owner *service) *processGroup {
 	if group := owner.previous; group != nil && groupGone(group.id) {
 		s.releaseGroupLocked(group)
 	}
 	return owner.previous
+}
+
+// releaseReusedIDLocked handles a known process ID. If this number also
+// identifies a group we still track, that group must have emptied.
+func (s *services) releaseReusedIDLocked(pid int) {
+	if old := s.draining[pid]; old != nil {
+		s.releaseGroupLocked(old)
+	}
 }
 
 // releaseGroupLocked forgets the old group and wakes its waiting start.

@@ -122,7 +122,7 @@ The helper acts on these signals:
 During startup the helper passes signals on to running services. It queues stop signals separately so a burst of other signals cannot crowd them out.
 
 - Before each service launch and before serving the management endpoint, the helper checks for a queued stop. If a stop signal arrives just after that check, the step may already be underway when the helper reads the signal.
-- When the helper reads the stop signal, it begins shutdown. It stops all running services and starts nothing else. It does not wait for a [user account or program check](#how-a-service-runs) to finish. A check that finishes later cannot start a service.
+- When the helper reads the stop signal, it begins shutdown. It stops all running services, including any that just started, and starts nothing else. It does not wait for a [user account or program check](#how-a-service-runs) to finish. A check that finishes later cannot start a service.
 
 Only the services get time to end. When the first process of a container ends, Linux kills every process left in the container, including the agent and any processes a service left behind.
 
@@ -174,13 +174,13 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 | `service start <name>` | Starts the service, unless it runs already. | `<service>`, as it is after the start |
 | `service stop <name>` | Stops the service, if it runs, and answers when its process has ended. For a service that does not run, it changes nothing. | `<service>`, as the stop left it |
 
-If the previous run is still stopping, `service start` first waits for its main process to end. The stop timeout determines when the helper sends SIGKILL. It cannot guarantee when Linux will finish ending the process, so this first wait has no fixed deadline.
+If the service is still stopping, `service start` first waits for the service's process to end. The stop timeout determines when the helper sends SIGKILL. Linux may take longer to end the process, so this first wait has no fixed deadline.
 
 After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise a separate wait of up to `--stop-timeout` begins. Concurrent starts share the same attempt and result.
 
 - If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can try `service start` again.
 - If shutdown begins during the wait, the start returns exit status `4`.
-- The previous run has already ended when the group wait begins. A `service stop` request during that wait reports the current state, usually `stopped` or `exited` with the previous exit code or signal. It does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
+- If you send `service stop` during the group wait, it reports the current state, usually `stopped` or `exited` with the previous exit code or signal. The previous run has already ended, so the stop does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
 
 To investigate a timeout, run `ps -e -o pid,pgid,stat,comm` in the same process namespace as the helper. In a sandbox, run it inside the agent container. This command uses the Linux version of `ps` from procps. Look for the reported ID in the `PGID` column. A `D` in `STAT` means an uninterruptible wait, often for disk I/O. The processes may have ended by the time you look.
 
@@ -334,7 +334,9 @@ Most tests start the helper as a process of its own and watch it from the outsid
 
 The tests for a slow program check and a stop during startup pause a check inside the helper. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To run just the tests for a previous group that still has members, use `go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup`.
 
-The main reaping and signal tests run twice. They include the restart, slow program check and stop during startup tests. Each runs once with the helper as an ordinary process and once as process 1 of its own process namespace, as it would run in an agent container. A process namespace gives its processes their own view of process IDs, starting at 1. Linux can allow ordinary users to create one. On a system that forbids it, `go test -v ./internal/helper` shows that the process-1 runs were skipped. Set this variable to make the suite fail if those runs cannot start.
+The main reaping and signal tests, including the tests for restarts, slow program checks and stop signals during startup, run twice. The first run uses the helper as an ordinary process. The second runs the helper as process 1 of its own process namespace, as it would run in an agent container.
+
+A process namespace gives its processes their own view of process IDs, starting at 1. Linux can allow ordinary users to create one. On a system that forbids it, `go test -v ./internal/helper` shows that the process-1 runs were skipped. Set this variable to make the suite fail if those runs cannot start.
 
 ```sh
 PROMPT_JAIL_TEST_REQUIRE_PROCESS_1=1 go test -v ./internal/helper

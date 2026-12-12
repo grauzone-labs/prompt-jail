@@ -82,8 +82,9 @@ the management key to --management-key. Its key line starts with "ssh-ed25519".
 A time is a number with a unit, such as 500ms, 5s or 1m30s. The stop timeout
 limits how long the helper waits after SIGTERM before sending SIGKILL.
 The wait for the service process to end has no fixed deadline.
-A restart then waits up to the stop timeout for the previous group to empty.
-If processes remain, the start fails. You can try the start again later.
+A restart waits for the previous process group to empty. If any processes
+remain in that group after a separate stop timeout, the start fails.
+You can try the start again later.
 
 During shutdown the stop timeouts of different services overlap. Allow time
 after the stop timeout to clean up services, plus up to 3 seconds to drain

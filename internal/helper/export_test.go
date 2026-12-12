@@ -47,9 +47,8 @@ func testLog(output io.Writer) func(string, ...any) {
 // RunWithBlockedCheck runs the helper at the startup signal boundary.
 func RunWithBlockedCheck(file, key string, pause *ProgramCheckPause, output io.Writer) error {
 	parsed := options{servicesFile: file, managementListen: "127.0.0.1:0", managementKeyFile: key, stopTimeout: 3 * time.Second}
-	s := newServices(parsed.stopTimeout, testLog(output))
-	s.check = pause.check
-	return runHelper(parsed, [2]*sink{newSink(io.Discard), newSink(io.Discard)}, s)
+	config := serviceConfig{stopTimeout: parsed.stopTimeout, log: testLog(output), check: pause.check}
+	return runHelper(parsed, [2]*sink{newSink(io.Discard), newSink(io.Discard)}, config)
 }
 
 // ServiceHarness lets a test make real requests while controlling reaping.
@@ -65,15 +64,16 @@ func NewServiceHarness(t *testing.T, file string, timeout time.Duration, pause *
 	if err := adoptOrphans(); err != nil {
 		t.Fatal(err)
 	}
-	h := new(ServiceHarness)
-	h.s = newServices(timeout, testLog(&h.Log))
-	if err := h.s.readDeclarations(file); err != nil {
+	declared, err := loadServices(file)
+	if err != nil {
 		t.Fatal(err)
 	}
-	h.s.output = [2]*os.File{os.Stdout, os.Stderr}
+	h := new(ServiceHarness)
+	config := serviceConfig{stopTimeout: timeout, log: testLog(&h.Log), check: checkProgram}
 	if pause != nil {
-		h.s.check = pause.check
+		config.check = pause.check
 	}
+	h.s = newServices(declared, [2]*os.File{os.Stdout, os.Stderr}, config)
 	return h
 }
 
@@ -98,4 +98,18 @@ func (h *ServiceHarness) ReapChild(t *testing.T) {
 	if !h.s.cleanUpOne() {
 		t.Fatal("the helper did not collect the child")
 	}
+}
+
+// RememberGroup simulates an old group record surviving until ID reuse.
+// The returned channel closes when the helper retires the record.
+func (h *ServiceHarness) RememberGroup(t *testing.T, name string, id int) <-chan struct{} {
+	t.Helper()
+	owner, err := h.s.find(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	h.s.rememberGroupLocked(owner, id)
+	return owner.previous.empty
 }

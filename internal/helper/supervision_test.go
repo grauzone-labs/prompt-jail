@@ -4,6 +4,7 @@ package helper_test
 
 import (
 	"fmt"
+	"os/exec"
 	"strings"
 	"syscall"
 	"testing"
@@ -204,5 +205,42 @@ func TestConcurrentStartsShareOneLaunch(t *testing.T) {
 			}
 			s.ReapChild(t)
 		})
+	})
+}
+
+// An adopted child may have taken an old leader's ID. Once we collect
+// that child, probing the group alone cannot distinguish the two runs.
+func TestCollectingAReusedLeaderReleasesOnlyTheOldGroup(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		dir := t.TempDir()
+		file := servicesFile(t, dir, service(t, "database", "exit", "0"))
+		s := helper.NewServiceHarness(t, file, time.Minute, nil)
+		leader := exec.Command(testProgram(), runAsService, "exit", "0")
+		leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := leader.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer leader.Process.Release()
+		id := leader.Process.Pid
+		// The leader keeps its group ID until we reap it. Keep another
+		// member in the new group even after the leader exits.
+		member := exec.Command(testProgram(), runAsService, "outsider", dir)
+		member.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: id}
+		if err := member.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer member.Wait()
+		defer member.Process.Kill()
+
+		old := s.RememberGroup(t, "database", id)
+		s.ReapChild(t)
+		select {
+		case <-old:
+		default:
+			t.Error("new group kept the old group's waiter blocked")
+		}
+		if err := syscall.Kill(-id, 0); err != nil {
+			t.Fatalf("the other process group should still exist: %v", err)
+		}
 	})
 }

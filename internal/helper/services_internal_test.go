@@ -13,9 +13,14 @@ import (
 	"time"
 )
 
+func oneService(t *testing.T, d declaration) *services {
+	t.Helper()
+	config := serviceConfig{stopTimeout: time.Minute, log: t.Logf, check: checkProgram}
+	return newServices([]declaration{d}, [2]*os.File{os.Stdout, os.Stderr}, config)
+}
+
 func TestRepeatedShutdownKeepsStartsClosed(t *testing.T) {
-	s := newServices(time.Minute, t.Logf)
-	s.declare(declaration{Name: "database"})
+	s := oneService(t, declaration{Name: "database"})
 	s.shutDown(syscall.SIGTERM)
 	s.shutDown(syscall.SIGINT)
 	if got := s.answerRequest("service start database"); got.exitStatus != 4 {
@@ -39,8 +44,8 @@ func TestReusedGroupNumberDoesNotDelayAStart(t *testing.T) {
 		}
 		missing := t.TempDir() + "/missing"
 		database := declaration{Name: "database", User: account.Username, Command: []string{missing}}
-		s := newServices(time.Minute, t.Logf)
-		owner := s.declare(database)
+		s := oneService(t, database)
+		owner := s.declared[0]
 		s.mu.Lock()
 		s.rememberGroupLocked(owner, other.Process.Pid)
 		s.mu.Unlock()
