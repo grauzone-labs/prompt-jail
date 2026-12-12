@@ -40,6 +40,8 @@ func (r Revision) Source() Source { return r.source }
 
 // FallbackCause returns the download failure that led to automatic
 // fallback, or nil when the caller received the requested revision.
+// Error returns a safe message. Unwrapping a dial failure can reveal
+// the server or proxy address, so keep the cause out of user output.
 func (r Revision) FallbackCause() error { return r.fallbackCause }
 
 // Version returns the version in the signed document.

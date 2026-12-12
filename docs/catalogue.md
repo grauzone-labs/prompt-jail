@@ -61,7 +61,7 @@ Use `--offline` for the baseline. If that fails too,
 | `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. Report persistent errors to the server or proxy administrator. |
 | `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask your network administrator to check the certificate. |
 | `catalogue server returned HTTP 301`, `HTTP 302`, `HTTP 303`, `HTTP 307` or `HTTP 308` | The CLI refuses redirects. Ask the catalogue publisher to serve the file at the configured URL. |
-| `proxy returned HTTP 502`, `proxy returned HTTP 503`, `proxy returned HTTP 504` or `catalogue server returned HTTP 503` | The proxy or server could not complete the request. Retry later or use `--offline` to see the baseline now. |
+| `HTTP 500`, `HTTP 502`, `HTTP 503` or `HTTP 504` from the server or proxy | Retry later or use `--offline` to see the baseline now. |
 | `catalogue server returned HTTP 401` | The server requires sign-in. Ask the catalogue publisher to check access at the URL built into your CLI. |
 | `catalogue server returned HTTP 404` | Ask the catalogue publisher to check that the file is available at the URL built into your CLI. |
 | `proxy returned HTTP 407` | Check your proxy sign-in details and retry. |
@@ -92,8 +92,8 @@ catalogue versions, file names or byte offsets.
 
 ## Build errors
 
-If `--offline` also fails, ask the person who supplied your CLI for a
-corrected build. If you built it yourself,
+If `--offline` also fails, ask your CLI provider for a corrected build.
+If you built it yourself,
 [check the embedded settings, key and baseline](catalogue-build.md#build-errors).
 
 ## Proxy settings and time limits

@@ -14,7 +14,6 @@ import (
 )
 
 const (
-	maxDownload    = 16 << 20 // 16 MiB for the signed catalogue and its bundle
 	phaseTimeout   = 5 * time.Second
 	requestTimeout = time.Minute
 )

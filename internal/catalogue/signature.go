@@ -10,9 +10,14 @@ import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"fmt"
 )
 
-const bundleType = "application/vnd.dev.sigstore.bundle.v0.3+json"
+const (
+	bundleType     = "application/vnd.dev.sigstore.bundle.v0.3+json"
+	maxDownloadMiB = 16 // signed catalogue and bundle, embedded or downloaded
+	maxDownload    = maxDownloadMiB << 20
+)
 
 type signedCatalogue struct {
 	Catalogue []byte `json:"catalogue"`
@@ -36,7 +41,7 @@ type signedCatalogue struct {
 
 func verifyAndParse(body []byte, key *ecdsa.PublicKey) (Revision, error) {
 	if len(body) > maxDownload {
-		return Revision{}, errors.New("signed catalogue exceeds the 16 MiB limit")
+		return Revision{}, fmt.Errorf("signed catalogue exceeds the %d MiB limit", maxDownloadMiB)
 	}
 
 	var signed signedCatalogue
