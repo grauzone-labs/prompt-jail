@@ -32,7 +32,10 @@ jobs:
     steps:
       # Actions are pinned to a commit, so that a moved tag cannot change what runs.
       - name: Check out the code
-        uses: useblacksmith/checkout@v1 # v7.0.1
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
+        env:
+          # Match the object format of the repository's Blacksmith mirror.
+          GIT_DEFAULT_HASH: sha256
         with:
           # Do not leave the token on the runner for later steps to find.
           persist-credentials: false
