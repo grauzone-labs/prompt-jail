@@ -36,6 +36,7 @@ func (s *Server) proxy(port uint16) http.Handler {
 			// Only the gateway can issue an HTTP authentication challenge.
 			response.Header.Del("WWW-Authenticate")
 			response.Header.Set("X-DNS-Prefetch-Control", "off")
+			removeBrowserReporting(response.Header)
 			// Keep the tool's own policy. Bound the workstation browser's
 			// requests while allowing tool scripts and same-origin WebSockets.
 			response.Header.Add("Content-Security-Policy", "default-src 'self'; "+
@@ -55,22 +56,58 @@ func (s *Server) proxy(port uint16) http.Handler {
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		proxy.ServeHTTP(withoutEarlyHints{ResponseWriter: w}, r)
+		proxy.ServeHTTP(toolResponseWriter{ResponseWriter: w}, r)
 	})
 }
 
-// withoutEarlyHints stops a tool from suggesting browser preloads before
-// the final response carries the gateway's security policy.
-type withoutEarlyHints struct{ http.ResponseWriter }
-
-func (w withoutEarlyHints) WriteHeader(status int) {
-	if status != http.StatusEarlyHints {
-		w.ResponseWriter.WriteHeader(status)
+// A tool must not choose where the workstation browser sends reports.
+// CSP headers can contain several comma-separated policies. Keep each
+// policy separate so its restrictions still apply independently.
+func removeBrowserReporting(header http.Header) {
+	header.Del("Reporting-Endpoints")
+	header.Del("Report-To")
+	header.Del("NEL")
+	header.Del("Content-Security-Policy-Report-Only")
+	const csp = "Content-Security-Policy"
+	values := header.Values(csp)
+	header.Del(csp)
+	for _, value := range values {
+		var policies []string
+		for policy := range strings.SplitSeq(value, ",") {
+			var kept []string
+			for directive := range strings.SplitSeq(policy, ";") {
+				fields := strings.Fields(directive)
+				if len(fields) == 0 || strings.EqualFold(fields[0], "report-uri") || strings.EqualFold(fields[0], "report-to") {
+					continue
+				}
+				kept = append(kept, strings.Trim(directive, " \t"))
+			}
+			if len(kept) != 0 {
+				policies = append(policies, strings.Join(kept, "; "))
+			}
+		}
+		if len(policies) != 0 {
+			header.Add(csp, strings.Join(policies, ", "))
+		}
 	}
 }
 
+// ReverseProxy forwards informational responses before ModifyResponse.
+// Drop Early Hints to stop preloads and filter other interim headers.
+type toolResponseWriter struct{ http.ResponseWriter }
+
+func (w toolResponseWriter) WriteHeader(status int) {
+	if status == http.StatusEarlyHints {
+		return
+	}
+	if status < 200 {
+		removeBrowserReporting(w.Header())
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
 // Unwrap lets the HTTP response controller flush and hand off upgrades.
-func (w withoutEarlyHints) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+func (w toolResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // accessError keeps refusals out of caches and releases the connection even
 // if the client announces a body and never sends it.
