@@ -13,8 +13,9 @@ import (
 
 const setupReference = `Confirmation, failures and interrupts:
   Setup discards input typed before the question. If your terminal
-  cannot discard pending input, setup refuses to ask. If setup cannot
-  read your answer, it applies no fixes.
+  cannot discard pending input, setup refuses to ask.
+  ` + previewBeforeApproval + ` if you agree.
+  If setup cannot read your answer, it applies no fixes.
 
   If an automatic fix fails, setup skips later automatic fixes and rechecks
   the workstation.

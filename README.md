@@ -70,7 +70,7 @@ For manual checks, run "prompt-jail backend list --help".
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-Automatic checks unavailable for "prompt-jail setup --backend podman".
+"prompt-jail setup --backend podman" cannot run checks in this version.
 ```
 
 Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.

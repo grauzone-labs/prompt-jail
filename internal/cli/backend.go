@@ -170,9 +170,10 @@ With --output json, "backends" lists each backend's "name", "description",
 
 // backendListResult reports the backends that prompt-jail knows.
 type backendListResult struct {
-	Backends []listedBackend `json:"backends"`
-	hint     string
-	note     string
+	Backends   []listedBackend `json:"backends"`
+	hint       string
+	manualHint string
+	note       string
 }
 
 // listedBackend is one backend in a backendListResult.
@@ -236,25 +237,25 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 	}
 	result.note = registry.readinessNote()
 	if !anyReady {
-		result.hint = registry.readinessHint(operatingSystem)
+		result.manualHint, result.hint = registry.readinessHints(operatingSystem)
 	}
 	return result
 }
 
-// readinessHint gives the last line to show when no backend is ready.
-// Always name the bare command. Only recommend running it if checks apply.
-func (registry prerequisiteRegistry) readinessHint(operatingSystem string) string {
-	subcommand, backendName, purpose := "doctor", "", "check prerequisites"
-	backends := registry.backends
-	if selected, ok := defaultSetupBackend(backends, operatingSystem); ok {
-		subcommand, backendName, purpose = "setup", selected.Name, "review available fixes"
-		backends = []backendRegistration{selected}
+// readinessHints names the bare command on the final line. Only advise
+// running it if checks apply. Otherwise point to manual checks by the table.
+func (registry prerequisiteRegistry) readinessHints(operatingSystem string) (manual, hint string) {
+	command := "prompt-jail doctor"
+	if selected, ok := defaultSetupBackend(registry.backends, operatingSystem); ok {
+		command = backendCommand("setup", selected.Name)
+		if registry.hasApplicableChecks(selected) {
+			return "", fmt.Sprintf("Run %q to review available fixes.", command)
+		}
+	} else if registry.hasApplicableChecks(registry.backends...) {
+		return "", fmt.Sprintf("Run %q to check prerequisites.", command)
 	}
-	command := backendCommand(subcommand, backendName)
-	if !registry.hasApplicableChecks(backends...) {
-		return fmt.Sprintf("Automatic checks unavailable for %q.", command)
-	}
-	return fmt.Sprintf("Run %q to %s.", command, purpose)
+	return fmt.Sprintf("For manual checks, run %q.", helpCommand("prompt-jail backend list")),
+		fmt.Sprintf("%q cannot run checks in this version.", command)
 }
 
 // text lays out a table with one line for every backend and one column for
@@ -282,9 +283,9 @@ func (r backendListResult) text() string {
 	table.Flush()
 	if r.note != "" {
 		fmt.Fprintln(&b, "\n"+terminal.Line(r.note))
-		if r.hint != "" {
-			fmt.Fprintln(&b, `For manual checks, run "prompt-jail backend list --help".`)
-		}
+	}
+	if r.manualHint != "" {
+		fmt.Fprintln(&b, terminal.Line(r.manualHint))
 	}
 	b.WriteString("\nCapabilities:\n")
 	meanings := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)

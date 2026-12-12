@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `Automatic checks unavailable for "prompt-jail doctor".
+const noDoctorChecksHint = `"prompt-jail doctor" cannot run checks in this version.
 `
 
 // These backends are made up, so that the list also shows what the
@@ -262,7 +262,7 @@ func TestGuidanceTracksAvailableChecks(t *testing.T) {
 	got := run("backend", "list")
 	if got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") ||
 		!strings.Contains(got.stdout, "No prerequisite checks are available for podman, proxmox.") ||
-		!strings.HasSuffix(got.stdout, "Automatic checks unavailable for \"prompt-jail setup --backend podman\".\n") {
+		!strings.HasSuffix(got.stdout, "\"prompt-jail setup --backend podman\" cannot run checks in this version.\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 	help := run("setup", "--help")
@@ -274,7 +274,7 @@ func TestGuidanceTracksAvailableChecks(t *testing.T) {
 	// Adding the default backend's checks must update every path without
 	// changing the CLI or waiting for the other backends to have checks.
 	b[0].Prerequisites = b[1].Prerequisites
-	if got := run("backend", "list"); got.exitCode != 0 || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "Automatic checks unavailable") {
+	if got := run("backend", "list"); got.exitCode != 0 || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "backend list --help") {
 		t.Errorf("want the setup command now that checks apply: %+v", got)
 	}
 	if help := run("setup", "--help"); !strings.Contains(help.stdout, "No prerequisite checks are available for proxmox.") {

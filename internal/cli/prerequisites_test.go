@@ -772,6 +772,11 @@ func TestSetupKeepsRepairsAlignedWithManualSteps(t *testing.T) {
 
 func TestSetupHelpExplainsDiscardFailure(t *testing.T) {
 	got := execute([]string{"setup", "--help"})
+	_, guidance, _ := strings.Cut(got.stdout, "cannot discard pending input")
+	guidance, _, _ = strings.Cut(guidance, "\n\n")
+	if !strings.Contains(strings.Join(strings.Fields(guidance), " "), previewBeforeApproval) {
+		t.Errorf("missing preview and approval fallback in %q", guidance)
+	}
 	for _, want := range []string{"cannot discard", "refuses", "--dry-run", "--yes"} {
 		if !strings.Contains(got.stdout, want) {
 			t.Errorf("setup help does not explain the terminal fallback: missing %q", want)
