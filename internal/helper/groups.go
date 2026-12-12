@@ -8,8 +8,14 @@ import (
 )
 
 // processGroups tracks groups that outlive their leaders. All methods run
-// under services.mu. Reaping knows the group ID. A start knows the service.
-// Both refer to one record, linked by remember and unlinked by release.
+// under services.mu. When the helper collects a leader and its group may
+// still have members, leaderCollected records the group in two places.
+//
+// When the helper collects another child, it uses the child's group ID to
+// find the record in this map. A start finds the same record through
+// service.previous and waits on its empty channel. Once the helper knows
+// the original group is gone, release removes both references and closes
+// the channel to wake the start.
 type processGroups map[int]*processGroup
 
 // processGroup tracks the remaining members after the leader was collected.

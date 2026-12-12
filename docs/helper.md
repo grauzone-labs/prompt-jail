@@ -26,7 +26,7 @@ prompt-jail-helper [options]
 | --- | --- |
 | `--services <file>` | Read the services to supervise from the [services file](#the-services-file). Without the option, the helper supervises no service. |
 | `--management-listen <address>` | Serve the [management endpoint](#the-management-endpoint) on this address, such as `10.89.0.2:2222` or `[::1]:2222`. `0.0.0.0` and `[::]` are wildcard addresses. Use a specific IP to limit where the endpoint listens. Needs `--management-key`. |
-| `--management-key <file>` | Read the [management key](#the-management-key) from this file. Needs `--management-listen`. |
+| `--management-key <file>` | Read the public half of the [management key](#the-management-key) from this file. Needs `--management-listen`. |
 | `--stop-timeout <time>` | How long the helper waits after SIGTERM before sending SIGKILL. Also limits the [restart wait](#when-a-start-waits) for the previous process group. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
 | `-h`, `--help` | Show the help. |
 | `--version` | Show the version. It is the version of `prompt-jail` from the same build. |
@@ -303,7 +303,7 @@ In a second terminal, define this shortcut for sending requests. The shortcut us
 
 - `-F /dev/null` skips your usual SSH configuration.
 - `-p 2222` selects the port set by `--management-listen`.
-- `-i` names the management key. `IdentitiesOnly=yes` keeps `ssh` from offering other keys from your SSH agent.
+- `-i` names the private half of the management key (`bin/try/management-key`). `IdentitiesOnly=yes` keeps `ssh` from offering other keys from your SSH agent.
 - `StrictHostKeyChecking=ask` makes `ssh` ask before accepting an unfamiliar host key.
 - `UserKnownHostsFile` keeps the host key in `bin/try/known_hosts`. `GlobalKnownHostsFile=/dev/null` skips the system list of known hosts.
 
