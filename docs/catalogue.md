@@ -42,11 +42,11 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 
 **Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors).
 
-Skip the `catalogue download failed:` prefix. Match the start of the network error to the first column. Retry later for HTTP 5xx from the server or proxy.
+Find the message after `catalogue download failed:` in the table. Retry later for HTTP 5xx from the server or proxy.
 
 | Message | What to do |
 | --- | --- |
-| `could not verify the TLS certificate for the catalogue connection` | Sign in to your network if required. If the error persists, ask network support to check the certificate. |
+| `could not verify the TLS certificate for the catalogue connection` | Sign in to your network if required. If the error persists, ask network support (whoever manages your network) to check the certificate. |
 | `proxy returned HTTP` | For 407, check [proxy sign-in](#proxy-settings-and-time-limits). For 403, ask network support whether the proxy allows HTTPS to the server. |
 | `catalogue server returned HTTP` | For redirects, 401, 403 or 404, ask the publisher to check the URL and allow direct, anonymous downloads. |
 | `could not complete the exchange with the catalogue server or proxy` | Check with network support, then the publisher. |
@@ -56,7 +56,7 @@ Skip the `catalogue download failed:` prefix. Match the start of the network err
 
 For `invalid embedded baseline`, see [build errors](#build-errors). For a rejected download, use `--offline` and send the full error and `prompt-jail version` output to the publisher.
 
-The publisher supplies signed catalogues. If you don't know the publisher, use the support channel for the CLI you installed.
+The publisher supplies signed catalogues and can correct rejected downloads. If you don't know the publisher, use the support channel for the CLI you installed.
 
 In `catalogue download failed: catalogue definition 2: the file "requirements.txt" is missing`, the second definition names a file the publisher left out. Numbers and names in these examples vary.
 
@@ -74,13 +74,15 @@ For `catalogue must use schema 1`, ask the publisher to correct the schema. For 
 
 ### Build errors
 
-If you see `invalid embedded baseline` or an error about the catalogue server settings, URL or public key, request a corrected CLI from your supplier. Offline mode still checks the built-in settings and baseline.
+If you see `invalid embedded baseline` or an error about the catalogue server settings, URL or public key, request a corrected build through the support channel for the CLI you installed. Offline mode still checks the built-in settings and baseline.
 
 ### Proxy settings and time limits
 
-If you need a proxy, set `HTTPS_PROXY` in your shell. Use `NO_PROXY` for exceptions. Lowercase forms also work. Windows system proxy settings are ignored.
+If you need a proxy, the CLI reads its URL from the `HTTPS_PROXY` environment variable. Use `NO_PROXY` for exceptions. Lowercase forms also work. Windows system proxy settings are ignored.
 
-**HTTP 407** means the proxy requires sign-in. For HTTP and HTTPS proxies, the CLI supports only Basic authentication. The username and password go in the `HTTPS_PROXY` URL, as in `https://user:password@proxy.example:8443`. Ask network support for a secure way to set this value or for help with other sign-in methods. Keep credentials out of shell history and support requests.
+**HTTP 407** means the proxy requires sign-in. For HTTP and HTTPS proxies, the CLI supports only Basic authentication. The URL format is `https://user:password@proxy.example:8443`.
+
+Have your secret manager set `HTTPS_PROXY` for the CLI process. If you don't have one or your proxy requires another sign-in method, ask network support for help. To keep the password out of shell history, never type the URL with credentials on the command line. Leave it out of support requests too.
 
 Connection, TLS and headers each have a five-second limit. The full request, including the proxy tunnel and response body, has one minute.
 
