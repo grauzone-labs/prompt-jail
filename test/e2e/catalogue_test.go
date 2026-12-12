@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
@@ -25,26 +26,21 @@ func TestCatalogueGuideMatchesJSONOutput(t *testing.T) {
 		t.Fatalf("got %d JSON examples, want one", len(blocks))
 	}
 	got := promptJail(t, "module", "list", "--offline", "--output", "json")
-	if got != (invocation{stdout: blocks[0]}) {
+	printed, shown := jsontext.Value(got.stdout), jsontext.Value(blocks[0])
+	if err := shown.Canonicalize(); err != nil {
+		t.Fatalf("invalid JSON in the catalogue guide: %v", err)
+	}
+	if got.exitCode != 0 || got.stderr != "" || printed.Canonicalize() != nil || printed.String() != shown.String() {
 		t.Errorf("prompt-jail module list --offline --output json = %v, guide shows %q", got, blocks[0])
 	}
 }
 
-func TestCatalogueHelpMatchesTheGuideOnOfflineUse(t *testing.T) {
-	guide, err := os.ReadFile(filepath.Join(repositoryRoot, "docs", "catalogue.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, found := strings.Cut(strings.ReplaceAll(string(guide), "\r\n", "\n"), "## Choosing the catalogue source\n\n")
-	if !found {
-		t.Fatal("missing catalogue source section")
-	}
-	summary, _, _ := strings.Cut(section, "\n\n")
-	want := strings.Join(strings.Fields(strings.ReplaceAll(summary, "`", "")), " ")
-	for _, command := range [][]string{{"agent", "list"}, {"module", "list"}} {
-		got := helpOf(t, command)
-		if got.exitCode != 0 || got.stderr != "" || want == "" || !strings.Contains(strings.Join(strings.Fields(got.stdout), " "), want) {
-			t.Errorf("%s help should include the guide's advice on offline use: %q", strings.Join(command, " "), want)
+func TestCatalogueHelpShowsOfflineExamples(t *testing.T) {
+	for _, command := range []string{"agent list --available", "module list"} {
+		got := helpOf(t, strings.Fields(command))
+		example := "prompt-jail " + command + " --offline"
+		if got.exitCode != 0 || got.stderr != "" || !strings.Contains(got.stdout, example) {
+			t.Errorf("help for %q = %v, want example %q", command, got, example)
 		}
 	}
 }

@@ -5,23 +5,23 @@ workstation to see available agents or modules. Neither command lists tools.
 You can do this before creating a sandbox. The commands show the catalogue
 version and source, then the name, version and description of each match.
 
-A **source build** uses the repository defaults. It has no catalogue
-server and reads the signed copy in the binary, called the **embedded
-baseline**. The initial baseline is empty. A **configured build** includes
-a catalogue server URL, a trusted public key and an embedded baseline
-signed with the matching private key.
-
 ## Choosing the catalogue source
 
-Use `--offline` to read the signed copy in the binary (the embedded baseline).
+The **embedded baseline** is the signed catalogue in the CLI binary.
+Use `--offline` to read it without contacting the server.
 If the server or proxy is unreachable, or the connection drops or times
 out before a reply, the CLI warns and uses this copy. It may be out of date.
 Error replies, protocol errors, incomplete or invalid data and failed
 security checks stop the command with exit code 1.
 
-With Wi-Fi off and no other connection, a configured build shows the
-baseline. To choose it yourself, run `prompt-jail module list --offline` or
+To choose the baseline yourself, run `prompt-jail module list --offline` or
 `prompt-jail agent list --available --offline`.
+
+A **source build** uses the repository defaults. It has no catalogue
+server and always reads the embedded baseline, which is initially empty.
+A **configured build** includes a catalogue server URL, a trusted public
+key and an embedded baseline signed with the matching private key.
+With Wi-Fi off and no other connection, it shows that baseline.
 
 ## Reading JSON output
 
@@ -30,7 +30,13 @@ To check your build without contacting a server, run
 `server_configured`. A source build prints the following result.
 
 ```json
-{"source":"embedded","catalogue_version":1,"server_configured":false,"fallback":false,"modules":[]}
+{
+  "source": "embedded",
+  "catalogue_version": 1,
+  "server_configured": false,
+  "fallback": false,
+  "modules": []
+}
 ```
 
 | JSON field | Meaning |

@@ -51,12 +51,21 @@ than 9 MiB for file contents.
 
 ## Sign a catalogue and build the CLI
 
-Maintainers need a direct HTTPS URL, a signed baseline and an independently
-trusted ECDSA P-256 public key. The commands below use Bash on Linux, Go,
-OpenSSL 3 and jq. The signing example uses Cosign 3.1.6.
-Set `catalogue_dir` to an absolute path outside the
-repository for a private directory containing `document.json` and `cosign.pub`.
-Set `catalogue_url` to the direct HTTPS URL for `catalogue.json`.
+The commands below use Bash on Linux, Go, OpenSSL 3 and jq. The signing
+example uses Cosign 3.1.6. Set `catalogue_url` to the direct HTTPS URL for
+`catalogue.json` and `catalogue_dir` to the absolute path of a private
+directory outside the repository containing `document.json`.
+
+### Choose the signing key
+
+The CLI requires an ECDSA P-256 key dedicated to catalogue revisions.
+The signature covers the bytes without a purpose label. For an existing
+catalogue, copy its independently trusted `cosign.pub` to `catalogue_dir`.
+Changing the key requires a new CLI build.
+
+For a new catalogue, run `cosign generate-key-pair` once in an empty
+private directory outside the repository and choose a password when prompted.
+Keep `cosign.key` there. Copy only `cosign.pub` to `catalogue_dir`.
 
 ### Sign a new revision
 
@@ -65,10 +74,9 @@ in `catalogue_dir`. For a new revision, increase the version above every
 previously published or shipped version. The offline check cannot detect
 a missed increment.
 
-Use a dedicated key only to sign catalogue revisions. The signature covers
-the bytes without a purpose label. Set `signing_dir` to the absolute path
-of a separate private directory with the matching `cosign.key`. This
-example disables public services and packages the exact document
+Set `signing_dir` to the absolute path of the separate private directory
+with the matching `cosign.key`. Enter the key password when prompted.
+This example disables public services and packages the exact document
 bytes with the keyed Cosign v0.3 blob bundle as described in
 [proposed ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
@@ -116,13 +124,16 @@ if `server.json` is `null`. **Stop on failure.**
 
 For a catalogue-only update, skip this build and [check the download](#check-the-download)
 with the existing configured CLI in `bin/`. For a new CLI, keep the overlay.
-Follow the [alias setup](../README.md#build) once for `pjail` and add a
-[version stamp](../internal/version/version.go) for a release.
+Set `release_version` to the CLI release tag (for example, `v1.2.3`).
+For a local build, omit the `-ldflags` line to use the [default version](../README.md#build).
+After building, follow the alias setup there once for `pjail`.
 
 ```sh
 (
   set -eo pipefail
-  go build -overlay "$catalogue_dir/overlay.json" -o bin/ ./cmd/...
+  go build -overlay "$catalogue_dir/overlay.json" \
+    -ldflags "-X github.com/grauzone-labs/prompt-jail/internal/version.release=${release_version:?Set the CLI release tag}" \
+    -o bin/ ./cmd/...
   bin/prompt-jail module list --offline --output json |
     jq -e --slurpfile doc "$catalogue_dir/document.json" \
       '.server_configured and .source == "embedded" and .catalogue_version == $doc[0].version'
