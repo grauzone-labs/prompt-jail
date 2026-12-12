@@ -1,7 +1,7 @@
 # Catalogue
 
 Run `prompt-jail agent list --available` or `prompt-jail module list` on your
-workstation to see the definitions available for each kind of component.
+workstation to see available agents or modules. Neither command lists tools.
 You can do this before creating a sandbox. The commands show the catalogue
 version and source, then the name, version and description of each match.
 
@@ -28,8 +28,9 @@ the catalogue server, run `pjail module list --offline` or
 after a failed download. Check the version before relying on an older list.
 
 By default, a build configured with a catalogue server requests the entire
-signed catalogue over HTTPS each time you list components. The CLI
-waits up to five seconds for the response headers. The whole request,
+signed catalogue over HTTPS each time you list components. The CLI uses
+`HTTPS_PROXY` and `NO_PROXY` (or their lowercase forms) for proxy settings.
+It waits up to five seconds for the response headers. The whole request,
 including the time to download the body, has a one-minute deadline.
 
 | What happens | Result |
@@ -57,7 +58,7 @@ new key.
 ## Catalogue document
 
 The document is a UTF-8 JSON object. The CLI rejects duplicate keys,
-unknown fields in the document or a definition object, and duplicate
+unknown keys in the document or a definition object, and duplicate
 combinations of component kind and name.
 
 | Field | Type and meaning |
@@ -73,8 +74,11 @@ the spelling and case of each path. Each value is the file's standard
 base64 encoding, including an empty string for a zero-byte file.
 
 One signature covers the entire document, including the YAML and every
-file it names. These files count toward the 16 MiB limit on the complete
-signed response, including the base64 encoding and signature bundle.
+file it names. The 16 MiB limit applies to the complete signed response.
+File bytes are base64-encoded twice, first inside the document and then
+as part of the encoded document in the response. That leaves less than
+9 MiB for the original files after accounting for the YAML, JSON and
+signature bundle.
 
 ## Sign a catalogue and build the CLI
 
@@ -118,10 +122,11 @@ from the local key pair independently of the server and stamps the URL
 and base64-encoded DER public key into the CLI. The same key must verify
 the baseline and every downloaded catalogue.
 
-A release needs all three inputs together. Stamping a new key without
-replacing the source baseline makes both list commands fail, even with
-`--offline`. The last step checks the baseline signature and version
-without contacting the catalogue server.
+A release needs the catalogue server URL, the public key and a signed
+baseline together. Stamping a new key without replacing the source
+baseline makes both list commands fail, even with `--offline`. The last
+step checks the baseline signature and version without contacting the
+catalogue server.
 
 ```sh
 (
@@ -134,7 +139,7 @@ without contacting the catalogue server.
     '{Replace: {"internal/catalogue/baseline.json": $file}}' > "$catalogue_dir/overlay.json"
   pkg=github.com/grauzone-labs/prompt-jail/internal/catalogue
   go build -overlay "$catalogue_dir/overlay.json" -o bin/ \
-    -ldflags "-X $pkg.releaseURL=$catalogue_url -X $pkg.releasePublicKey=$catalogue_public_key" \
+    -ldflags "-X $pkg.releaseServerURL=$catalogue_url -X $pkg.releasePublicKey=$catalogue_public_key" \
     ./cmd/prompt-jail
   bin/prompt-jail module list --offline --output json |
     jq -e --slurpfile doc "$catalogue_dir/document.json" \
