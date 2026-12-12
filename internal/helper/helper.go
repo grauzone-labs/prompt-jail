@@ -41,7 +41,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
-	"slices"
 	"strconv"
 	"syscall"
 	"time"
@@ -94,7 +93,7 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 	log := func(format string, args ...any) {
 		fmt.Fprintln(output[1], "prompt-jail-helper: "+harmlessLine(fmt.Sprintf(format, args...)))
 	}
-	if err := runHelper(parsed, output, log); err != nil {
+	if err := runHelper(parsed, output, log, checkProgram); err != nil {
 		code = exitFailure
 	}
 	return code
@@ -109,12 +108,11 @@ func exitCodeOfWrite(_ int, err error) int {
 	return exitOK
 }
 
-// runHelper starts the services and serves the management endpoint. During
-// startup the signal loop checks for queued signals before deciding on each
-// step. After startup it waits for signals. A stop signal ends the loop.
+// runHelper starts services one at a time. The signal loop stays active
+// even when a service's account or program check is blocked.
 // The SIGCHLD handler keeps cleaning up children while the services stop.
 // output are the helper's stdout and stderr.
-func runHelper(parsed options, output [2]*sink, log func(format string, args ...any)) (runErr error) {
+func runHelper(parsed options, output [2]*sink, log func(format string, args ...any), checkProgram func(string) error) (runErr error) {
 	var listener net.Listener
 	defer func() {
 		if runErr != nil {
@@ -167,6 +165,7 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	}()
 
 	supervised := newServices(declarations, parsed.stopTimeout, pipes, log)
+	supervised.checkProgram = checkProgram
 	var management *endpoint
 	if parsed.managementListen != "" {
 		managementKey, err := loadManagementKey(parsed.managementKeyFile)
@@ -191,14 +190,14 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	// Go drops a signal when the channel for it is full. For SIGCHLD one
 	// place is enough: a waiting SIGCHLD makes the helper clean up every
 	// process that has ended by then, however many signals arrived. The
-	// other signals each count, so their channel has room for a burst.
+	// first stop ends the helper, so it too needs only one place. Keep it
+	// separate so a burst of forwarded signals cannot fill that place.
 	childEnded := make(chan os.Signal, 1)
 	signal.Notify(childEnded, syscall.SIGCHLD)
-	received := make(chan os.Signal, 32)
-	signal.Notify(received, syscall.SIGPIPE)
-	for _, sig := range append(stopSignals, passedOnSignals...) {
-		signal.Notify(received, sig)
-	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPWR)
+	forward := make(chan os.Signal, 32)
+	signal.Notify(forward, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE)
 	go func() {
 		for range childEnded {
 			supervised.cleanUp()
@@ -208,48 +207,41 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	if len(declarations) == 0 {
 		log("no service is declared")
 	}
-	starting := true
-	next := 0
+	// Only this loop decides to launch a service or serve the endpoint.
+	// A blocked check need never finish: shutdown waits for running
+	// processes alone, and startService checks for shutdown after the check.
+	ready := make(chan struct{}, 1)
+	ready <- struct{}{}
+	remaining := supervised.declared
 	for {
-		var receivedSignal os.Signal
-		if starting {
-			// Check the signal channel before deciding to start the next
-			// service or serve the management endpoint. If a stop signal
-			// is queued after this check, that step can go ahead. Shutdown
-			// stops any service started at that step that is still running.
-			select {
-			case receivedSignal = <-received:
-			default:
-				if next < len(declarations) {
-					supervised.startService(supervised.declared[next])
-					next++
-				} else {
-					starting = false
-					if listener != nil {
-						go management.serve(listener)
-						log("management endpoint listens on %v with host key %s", listener.Addr(), ssh.FingerprintSHA256(management.hostKey))
-					}
-				}
-				continue
-			}
-		} else {
-			receivedSignal = <-received
-		}
-		sig := receivedSignal.(syscall.Signal)
-		switch {
-		case sig == syscall.SIGPIPE:
-			// Whoever read the output of the helper is gone. Go would end
-			// the program for it; the first process of an agent container
-			// goes on without its output.
-		case slices.Contains(stopSignals, sig):
-			supervised.shutDown(sig)
-			// The helper ends now. Only the services got time to end. When
-			// the first process of a container ends, Linux kills every
-			// process that is left in the container at once: an agent, for
-			// example, or a process that a service left behind.
+		select {
+		case sig := <-stop:
+			supervised.shutDown(sig.(syscall.Signal))
 			return nil
-		default:
-			supervised.passOn(sig)
+		case sig := <-forward:
+			// A broken output pipe must not end the first process.
+			if sig != syscall.SIGPIPE {
+				supervised.passOn(sig.(syscall.Signal))
+			}
+		case <-ready:
+			// Prefer a stop already queued when the last step finished.
+			select {
+			case sig := <-stop:
+				supervised.shutDown(sig.(syscall.Signal))
+				return nil
+			default:
+			}
+			if len(remaining) != 0 {
+				service := remaining[0]
+				remaining = remaining[1:]
+				go func() {
+					supervised.startService(service)
+					ready <- struct{}{}
+				}()
+			} else if listener != nil {
+				go management.serve(listener)
+				log("management endpoint listens on %v with host key %s", listener.Addr(), ssh.FingerprintSHA256(management.hostKey))
+			}
 		}
 	}
 }
@@ -289,17 +281,6 @@ func markOpenFilesCloseOnExec(first int) error {
 	}
 	return nil
 }
-
-var (
-	// stopSignals tell the helper to stop the services and to end. SIGTERM
-	// is what Podman sends to stop a container; SIGPWR is what LXC, the
-	// container technology of Proxmox, sends to shut one down, and SIGINT
-	// what it sends to restart one.
-	stopSignals = []syscall.Signal{syscall.SIGTERM, syscall.SIGINT, syscall.SIGPWR}
-	// passedOnSignals are the signals that the helper passes on to every
-	// running service as they are.
-	passedOnSignals = []syscall.Signal{syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2}
-)
 
 // adoptOrphans makes the helper the parent of every process below it whose
 // own parent has ended, so that it can clean them up. The first process of

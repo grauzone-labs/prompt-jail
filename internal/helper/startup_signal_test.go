@@ -3,7 +3,6 @@
 package helper
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -14,9 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"os/user"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -24,33 +21,21 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// TestStopDuringStartupSkipsRemainingServices runs the helper in a child
-// so the test can send SIGTERM while the first launch is still in progress.
-// It uses runHelper's log callback to pause startup, a seam the external
-// helper tests cannot access through the command line.
+// A blocked program check must not hold up the signal loop. Send enough
+// signals to fill the forwarding queue if the loop has stopped reading.
 func TestStopDuringStartupSkipsRemainingServices(t *testing.T) {
 	const startupDirEnv = "PROMPT_JAIL_TEST_STOP_DURING_STARTUP"
 	if dir := os.Getenv(startupDirEnv); dir != "" {
 		runHelperUntilStartupStop(t, dir)
 		return
 	}
-	program, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	account, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := []string{program, "run-as-service", "exit", "0"}
-	content, err := json.Marshal(map[string][]declaration{"services": {
-		{Name: "first", Command: command, User: account.Username},
-		{Name: "second", Command: command, User: account.Username},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
+	first := testService(t, "first", "serve", dir)
+	second := testService(t, "second", "exit", "0")
+	content, err := json.Marshal(map[string][]declaration{"services": {first, second}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "services.json"), content, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -68,66 +53,60 @@ func TestStopDuringStartupSkipsRemainingServices(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "-test.run=^TestStopDuringStartupSkipsRemainingServices$")
+	cmd := exec.CommandContext(ctx, first.Command[0], "-test.run=^TestStopDuringStartupSkipsRemainingServices$")
 	cmd.Env = append(os.Environ(), startupDirEnv+"="+dir)
-	stdout, err := cmd.StdoutPipe()
+	output, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("helper exit: %v\n%s", err, output)
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
+	signals, err := os.ReadFile(filepath.Join(dir, "signals"))
+	if err != nil || !bytes.Contains(signals, []byte("user defined signal 1")) || !bytes.Contains(signals, []byte("terminated")) {
+		t.Errorf("first service received %q, want SIGUSR1 and SIGTERM: %v\n%s", signals, err, output)
 	}
-	reader := bufio.NewReader(stdout)
-	first, err := reader.ReadString('\n')
-	if err != nil || !strings.HasPrefix(first, `starting service "first"`) {
-		cancel()
-		cmd.Wait()
-		t.Fatalf("waiting for the first service: %q, %v\n%s", first, err, stderr.String())
-	}
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		cancel()
-		cmd.Wait()
-		t.Fatal(err)
-	}
-	remaining, readErr := io.ReadAll(reader)
-	if err := cmd.Wait(); err != nil || readErr != nil {
-		t.Fatalf("helper exit: %v, output read: %v\n%s\n%s", err, readErr, remaining, stderr.String())
-	}
-	output := string(remaining)
-	if !strings.Contains(output, "received SIGTERM\n") || strings.Contains(output, `starting service "second"`) ||
-		strings.Contains(output, "management endpoint listens on ") {
-		t.Errorf("helper should stop before launching the second service or serving the endpoint; output:\n%s%s", first, output)
+	if !bytes.Contains(output, []byte("received SIGTERM\n")) || bytes.Contains(output, []byte(`starting service "second"`)) ||
+		bytes.Contains(output, []byte("management endpoint listens on ")) {
+		t.Errorf("helper should stop before launching the second service or serving the endpoint; output:\n%s", output)
 	}
 }
 
 func runHelperUntilStartupStop(t *testing.T, dir string) {
 	t.Helper()
 	observed := make(chan os.Signal, 1)
-	signal.Notify(observed, syscall.SIGTERM)
+	signal.Notify(observed, syscall.SIGUSR1)
 	defer signal.Stop(observed)
 	parsed := options{
 		servicesFile:      filepath.Join(dir, "services.json"),
 		managementListen:  "127.0.0.1:0",
 		managementKeyFile: filepath.Join(dir, "management.pub"),
-		stopTimeout:       300 * time.Millisecond,
+		stopTimeout:       3 * time.Second,
 	}
-	log := func(format string, args ...any) {
-		line := fmt.Sprintf(format, args...)
-		fmt.Fprintln(os.Stdout, line)
-		if strings.HasPrefix(line, `starting service "first"`) {
-			select {
-			case <-observed:
-				// Go delivers to all subscribed channels under the same lock.
-				// Stop synchronizes with that lock before startup continues.
-				signal.Stop(observed)
-			case <-time.After(5 * time.Second):
-				t.Fatal("did not receive SIGTERM during startup")
-			}
+	log := func(format string, args ...any) { fmt.Printf(format+"\n", args...) }
+	checks := 0
+	check := func(path string) error {
+		checks++
+		if checks == 1 {
+			return checkProgram(path)
 		}
+		for {
+			if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
+				break
+			}
+			time.Sleep(time.Millisecond)
+		}
+		for range 64 {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGUSR1); err != nil {
+				return err
+			}
+			// Wait for each delivery so Linux cannot combine the signals.
+			<-observed
+		}
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			return err
+		}
+		// The child must exit even if the check never returns.
+		select {}
 	}
-	if err := runHelper(parsed, [2]*sink{newSink(io.Discard), newSink(io.Discard)}, log); err != nil {
+	if err := runHelper(parsed, [2]*sink{newSink(io.Discard), newSink(io.Discard)}, log, check); err != nil {
 		t.Fatal(err)
 	}
 }

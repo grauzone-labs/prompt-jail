@@ -111,7 +111,8 @@ func fakeService(behaviour []string) int {
 
 // serve runs until SIGTERM, or for a stubborn service until it is killed.
 func serve(dir string, stubborn bool) int {
-	signals := make(chan os.Signal, 16)
+	// Leave room for the startup test's burst and the final SIGTERM.
+	signals := make(chan os.Signal, 128)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2)
 	folder, _ := os.Getwd()
 	note(dir, "environment", strings.Join(os.Environ(), "\n"))
