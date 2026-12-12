@@ -18,9 +18,7 @@ Exit codes:
     1  a check or fix failed, a prerequisite is still unmet, no checks
        are available, the plan was declined or setup could not obtain
        a valid answer
-    2  the command line was not understood
-  130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
-  143  interrupted by SIGTERM
+` + usageAndSignalExits + `
 
 JSON fields for scripts:
   If "backend_checks_available" is false, only shared checks ran. A report
@@ -65,7 +63,7 @@ to see what remains.` + setupDefaultsHelp(registry.backends) + explanation + bac
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
-  # Apply the fixes after confirming the plan
+  # Review the plan and answer y at [y/N] to apply the fixes
   prompt-jail setup
 
   # Preview and then apply fixes from a script
@@ -146,10 +144,11 @@ func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) 
 	initial := observed.report().findings()
 	changes.preparePlan(observed)
 	if setup.options.dryRun {
+		preview := setupPreview{changes.plan}
 		if err := initial.inspectionFailure(); err != nil {
-			return &failedReport{error: err, report: changes.plan}
+			return &failedReport{error: err, report: preview}
 		}
-		return setup.options.print(cmd.OutOrStdout(), changes.plan)
+		return setup.options.print(cmd.OutOrStdout(), preview)
 	}
 
 	if changes.plan.hasAutomaticSteps() {
@@ -181,7 +180,6 @@ func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) 
 }
 
 type setupPlan struct {
-	inspectionGuidance
 	Backend                string           `json:"backend"`
 	Steps                  []setupStep      `json:"plan"`
 	BackendChecksAvailable bool             `json:"backend_checks_available"`

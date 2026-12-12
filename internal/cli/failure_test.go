@@ -127,6 +127,9 @@ func TestJSONFailures(t *testing.T) {
 		if fields[0] == "no_checks" && !strings.Contains(line, "No checks are available") {
 			t.Errorf("want the availability of checks explained: %s", line)
 		}
+		if fields[0] == "confirmation_required" && !strings.Contains(line, "cannot ask for confirmation") {
+			t.Errorf("the failure to ask does not imply a plan exists: %s", line)
+		}
 		listed = append(listed, fields[0])
 	}
 	slices.Sort(listed)
@@ -419,7 +422,7 @@ func TestOnlyPrerequisiteReportsReferToTheirDetails(t *testing.T) {
 		want   string
 	}{
 		{doctorResult{}, errInspectionFailed, ". See the details above"},
-		{setupPlan{}, errInspectionFailed, ". See the details above"},
+		{setupPreview{}, errInspectionFailed, ". See the details above"},
 		{setupResult{}, errInspectionFailed, ". See the details above"},
 		{setupResult{}, errPrerequisitesUnmet, ". See the report above for fixes"},
 		{outsideText{}, errInspectionFailed, ""},
@@ -438,5 +441,12 @@ func TestRedirectedInterruptStartsWithDiagnostic(t *testing.T) {
 	publishResult(io.Discard, &redirected, &bytes.Buffer{}, false, &interruption{130})
 	if got := redirected.String(); got != "prompt-jail: interrupted\n" {
 		t.Errorf("redirected: %q", got)
+	}
+}
+
+func TestInterruptedSetupDoesNotInheritInspectionGuidance(t *testing.T) {
+	var report result = interruptedSetupReport{}
+	if _, ok := report.(reportWithGuidance); ok {
+		t.Error("an interrupt has no final inspection to refer to")
 	}
 }

@@ -787,3 +787,16 @@ func TestPrerequisiteHelpDoesNotDependOnDryRunRegistration(t *testing.T) {
 		}
 	}
 }
+
+func TestPrerequisiteHelpListsExitCodes(t *testing.T) {
+	for _, name := range []string{"doctor", "setup"} {
+		help := execute([]string{name, "--help"})
+		_, table, found := strings.Cut(help.stdout, "Exit codes:\n")
+		table, _, _ = strings.Cut(table, "\n\n")
+		for _, status := range []string{"0", "1", "2", "130", "143"} {
+			if !found || !strings.Contains(table, " "+status+"  ") {
+				t.Errorf("%s help does not list exit %s", name, status)
+			}
+		}
+	}
+}

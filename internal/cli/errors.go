@@ -152,7 +152,7 @@ var errorCodes = [errorCodeCount]struct{ name, meaning string }{
 	codeNoChecks:             {"no_checks", "No checks are available for this selection."},
 	codeRepairFailed:         {"repair_failed", "An automatic fix failed."},
 	codePrerequisitesUnmet:   {"prerequisites_unmet", "A prerequisite still needs attention after setup."},
-	codeConfirmationRequired: {"confirmation_required", "Setup needs approval before it can apply fixes."},
+	codeConfirmationRequired: {"confirmation_required", "Setup cannot ask for confirmation."},
 	codeCancelled:            {"cancelled", "Setup was declined or the answer was unusable."},
 	codeInterrupted:          {"interrupted", "A signal stopped the command."},
 	codeDefinitionInvalid:    {"definition_invalid", "The definition has errors."},

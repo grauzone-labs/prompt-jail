@@ -28,11 +28,9 @@ var (
 	errInspectionFailed     = withCode(codeCheckFailed, errors.New("could not determine the status of some prerequisites"))
 )
 
-// Doctor and the setup preview both show the failed checks above
-// their summary. The final setup report can also suggest a next step.
-type inspectionGuidance struct{}
-
-func (inspectionGuidance) failureGuidance(code errorCode) reportGuidance {
+// checkFailureGuidance refers to the failed checks above the summary
+// in doctor, setup previews and completed setup reports.
+func checkFailureGuidance(code errorCode) reportGuidance {
 	if code == codeCheckFailed {
 		return reportGuidance{textReference: "See the details above"}
 	}

@@ -17,7 +17,7 @@ The container inside a sandbox in which agents, tools and modules run. Its only 
 _Avoid_: Sandbox container, workload container, main container
 
 **Peer**:
-A participant on one of a sandbox's networks. In a sandbox's status, the adapter lists which peers share a network with the agent container and which sandbox containers are on an outbound network. A peer can be the agent container, the gateway or a foreign participant such as another container or the workstation. The gateway must be the agent container's only peer.
+A participant on one of a sandbox's networks. The agent container and the gateway are peers. Anything outside the sandbox on that network, such as another container or the workstation, is a foreign peer. Only the gateway may share a network with the agent container.
 _Avoid_: Neighbour
 
 **Internal network**:
@@ -141,7 +141,7 @@ A named, read-only inspection of a requirement shared by all backends or specifi
 _Avoid_: Probe
 
 **Repair**:
-A change that `setup` can apply with approval to meet a missing or outdated prerequisite. The backend interface and the `repair_failed` error code use "repair". The CLI calls it an "automatic fix" to distinguish it from a manual fix the user carries out.
+An **automatic fix** in the CLI. With approval, `setup` can apply it to meet a missing or outdated prerequisite. The backend interface and the `repair_failed` error code use "repair". A manual fix is a step the user carries out.
 _Avoid_: Auto-fix
 
 **Capability**:

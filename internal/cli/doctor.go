@@ -6,6 +6,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
+const doctorReference = `
+Exit codes:
+    0  each check determined a status, including missing or outdated
+    1  a check reported ERROR or no checks are available for the
+       workstation and selected backends
+` + usageAndSignalExits + "\n"
+
 func newDoctorCommand(options *globalOptions, registry prerequisiteRegistry) *cobra.Command {
 	var name string
 	explanation, installation := noChecksHelp(registry)
@@ -22,10 +29,6 @@ checks available for each backend. Use --backend to select one backend.
 Each check reports OK, MISSING or OUTDATED, with a reason and guidance on
 what to fix. ERROR means a check could not determine the status. Use
 "prompt-jail setup --backend podman --dry-run" to preview fixes for Podman.
-
-Doctor exits 0 when it can determine each prerequisite's status, including
-missing or outdated. It exits 1 when a check reports ERROR or no checks are
-available for the workstation and selected backends.
 
 With --output json, an inspection report has "shared" for workstation
 checks and "backends", with a "backend" name and "checks" list in each entry.
@@ -56,17 +59,20 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 			return options.print(cmd.OutOrStdout(), report)
 		},
 	})
-	setPrerequisiteHelp(cmd, installation, "")
+	setPrerequisiteHelp(cmd, installation, doctorReference)
 	cmd.Flags().StringVar(&name, "backend", "", "Check this `backend` (default: all)")
 	return cmd
 }
 
 type doctorResult struct {
-	inspectionGuidance
 	prerequisiteReport
 }
 
 var _ reportWithGuidance = doctorResult{}
+
+func (doctorResult) failureGuidance(code errorCode) reportGuidance {
+	return checkFailureGuidance(code)
+}
 
 func (r doctorResult) text() string {
 	text := r.prerequisiteReport.text()

@@ -10,6 +10,10 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
+// Only a dry run presents the plan as its final inspection. Keep its
+// guidance off the plan embedded in an interrupted report.
+type setupPreview struct{ setupPlan }
+
 type setupResult struct {
 	setupPlan
 	setupInspection
@@ -74,12 +78,16 @@ func (r *setupRun) complete(observed setupInspection) (setupResult, error) {
 }
 
 var (
-	_ reportWithGuidance = setupPlan{}
+	_ reportWithGuidance = setupPreview{}
 	_ reportWithGuidance = setupResult{}
 )
 
+func (setupPreview) failureGuidance(code errorCode) reportGuidance {
+	return checkFailureGuidance(code)
+}
+
 func (r setupResult) failureGuidance(code errorCode) reportGuidance {
-	guidance := r.setupPlan.failureGuidance(code)
+	guidance := checkFailureGuidance(code)
 	if code == codePrerequisitesUnmet {
 		guidance.textReference = "See the report above for fixes"
 	}

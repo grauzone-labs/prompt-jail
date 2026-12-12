@@ -2,6 +2,10 @@ package cli
 
 import "github.com/spf13/cobra"
 
+const usageAndSignalExits = `    2  the command line was not understood
+  130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
+  143  interrupted by SIGTERM`
+
 const forcedExitHelp = `A second signal, such as another Ctrl-C, forces immediate exit. Output may
 be empty or incomplete. The first signal determines the exit code in both
 modes. In text mode, a forced exit prints one final line on stderr.`
