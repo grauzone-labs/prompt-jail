@@ -466,6 +466,24 @@ func TestAccessRetargetDiagnosticNamesTheHostButHidesTheToken(t *testing.T) {
 	}
 }
 
+func TestAccessRejectedRotationHidesBothTokens(t *testing.T) {
+	config := testConfig()
+	const replacement = "ReplacementTokenLongEnoughForAccess"
+	name := config.Token + "." + replacement + ".localhost"
+	config.Routes = map[string]uint16{name: 8080}
+	server := listenAccess(t, config)
+	config.Token = replacement
+	for _, port := range []uint16{9090, 0} {
+		config.Routes[name] = port
+		err := server.Update(config)
+		if err == nil || !strings.Contains(err.Error(), `"<access token>.<access token>.localhost"`) ||
+			strings.Contains(strings.ToLower(err.Error()), testToken) ||
+			strings.Contains(strings.ToLower(err.Error()), strings.ToLower(replacement)) {
+			t.Errorf("rejected rotation to port %d should hide both tokens in the route diagnostic", port)
+		}
+	}
+}
+
 func TestAccessRefusesToRetargetToolNames(t *testing.T) {
 	first := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, "first")

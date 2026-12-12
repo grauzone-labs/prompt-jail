@@ -132,7 +132,7 @@ func Start(config Config, reserved Reservations, history *RouteHistory) (*Server
 		return nil, fmt.Errorf("cannot listen for inbound access: %w", err)
 	}
 	// Only claim names once the listener has successfully bound.
-	if err := history.bind(s.endpoints.AgentContainer, s.policy.routes, config.Token); err != nil {
+	if err := history.bind(s.endpoints.AgentContainer, s.policy.routes); err != nil {
 		listener.Close()
 		return nil, err
 	}
@@ -247,9 +247,17 @@ func (s *Server) Close() {
 }
 
 var (
-	tokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{32,256}$`)
-	quietHTTPLog = log.New(io.Discard, "", 0)
+	tokenPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{32,256}$`)
+	possibleToken = regexp.MustCompile(`[A-Za-z0-9_-]{32,}`)
+	quietHTTPLog  = log.New(io.Discard, "", 0)
 )
+
+// diagnosticHost masks any run that could contain an access token, even
+// inside a longer label. This covers both tokens during a rejected rotation
+// without keeping the active token in plaintext or relying on letter case.
+func diagnosticHost(host string) string {
+	return possibleToken.ReplaceAllString(host, "<access token>")
+}
 
 // Update applies a complete access policy, leaving the previous policy in
 // place if validation fails. A tool name cannot move to another destination.
@@ -278,7 +286,7 @@ func (s *Server) Update(config Config) error {
 	if s.closed {
 		return net.ErrClosed
 	}
-	if err := s.history.bind(s.endpoints.AgentContainer, next.routes, config.Token); err != nil {
+	if err := s.history.bind(s.endpoints.AgentContainer, next.routes); err != nil {
 		return err
 	}
 	for _, request := range s.active {
@@ -318,9 +326,7 @@ func (s *Server) compilePolicy(settings Policy) (compiledPolicy, error) {
 	routeNames := make(map[string]string, len(settings.Routes))
 	for _, host := range slices.Sorted(maps.Keys(settings.Routes)) {
 		port := settings.Routes[host]
-		// Quote the key as written to help find it in the file. Omit the
-		// current configuration's token if it was pasted into a route key.
-		routeName := strings.ReplaceAll(host, settings.Token, "<access token>")
+		routeName := diagnosticHost(host)
 		name, err := toolHostName(host)
 		if err != nil {
 			return compiledPolicy{}, fmt.Errorf("access route %q %w", routeName, err)

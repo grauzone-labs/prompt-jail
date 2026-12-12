@@ -3,7 +3,6 @@ package access
 import (
 	"fmt"
 	"net/netip"
-	"strings"
 	"sync"
 )
 
@@ -19,7 +18,7 @@ type RouteHistory struct {
 // introduce arbitrarily many names. Never evict a binding to make room.
 const maxToolNames = 4096
 
-func (h *RouteHistory) bind(agentContainer netip.Addr, routes map[string]route, token string) error {
+func (h *RouteHistory) bind(agentContainer netip.Addr, routes map[string]route) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -37,8 +36,7 @@ func (h *RouteHistory) bind(agentContainer netip.Addr, routes map[string]route, 
 		}
 	}
 	if conflict != "" {
-		// The host name was lowercased before the lookup.
-		name := strings.ReplaceAll(conflict, strings.ToLower(token), "<access token>")
+		name := diagnosticHost(conflict)
 		return fmt.Errorf("access route %q was already used for a different agent container address or port. Use a new host name for the new destination", name)
 	}
 	if count > maxToolNames {
