@@ -38,7 +38,7 @@ The helper queues output without waiting for a reader. If the queue fills, the h
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The helper was told to end, stopped its services and ended. Or it showed the help or the version. |
-| `1` | The helper failed. For example, if the services file is missing or the management address is already in use, no service starts. An internal error can also end the helper after it has started services. |
+| `1` | The helper failed to start, for example because the services file was missing or the management address was in use. An internal error can also end the helper after services have started. |
 | `2` | The command line was not understood. Nothing ran. |
 
 ## The services file
@@ -106,7 +106,9 @@ Some problems appear only when the program runs as the service's user. For examp
 
 To stop a service, the helper sends its process the signal SIGTERM, which asks a program to end. If the process still runs after the time set by `--stop-timeout`, the helper sends SIGKILL to the service's process group. A program cannot ignore SIGKILL, but a process waiting for a disk operation can take time to disappear.
 
-When the process of a service has ended, whether on request or by itself, the service has ended. The helper then sends SIGKILL to whatever is left of the service's process group. At this point `service stop` answers and `service list` shows `stopped` or `exited` with the original exit code or signal. During shutdown the helper waits for each service's own process to end. It can then exit even if other members of the group remain.
+Linux keeps an ended process's exit code or signal until its parent collects it. Collecting that result is called **reaping**. When a service's process ends, the helper sends SIGKILL to any remaining members of its process group, then collects the result.
+
+At that point `service stop` answers and `service list` shows `stopped` or `exited` with the original exit code or signal. During shutdown the helper waits for each service's own process to end. It can then exit even if other members of the group remain.
 
 A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only when that group is empty. If the [restart wait](#when-a-start-waits) times out, the start fails.
 
@@ -198,7 +200,7 @@ What `service stop` does depends on how far the start has progressed.
 | --- | --- |
 | While the previous service process is still stopping | The stop waits for that process to end and reports its result. The pending start can still go ahead. |
 | During the restart wait | The stop reports the same state as `service list` and does not cancel the start. The state is `stopped` or `exited` with the previous exit code or signal, or `failed` with the error from the previous failed start. |
-| During the account and program checks | The stop waits for the start to finish and stops the new run if it started. If shutdown interrupts the checks, the stop returns exit status `0` and the unchanged state shown by `service list`. No new run starts. |
+| During the account and program checks | The stop waits for the start to finish and stops the new run if it started. If shutdown interrupts the checks, no new run starts. The helper answers the stop with exit status `0` and the unchanged state shown by `service list`. If it exits before replying, OpenSSH returns `255`. |
 
 A slow check does not delay `service list` or stops for other services. To make sure you stop the new run, wait for `service start` to succeed and then send `service stop`.
 
@@ -235,7 +237,7 @@ OpenSSH returns the exit status from the helper when it receives one. It returns
 
 ## Investigate a restart timeout
 
-For example, suppose the previous run of `database` left a process in group 60. If the group still has members after the default [restart wait](#when-a-start-waits), `service start database` returns exit status `1`. The client receives this message on stderr and the helper logs the same line.
+For example, suppose the previous run of `database` left a process in group 60. If the group still has members after the default five-second [restart wait](#when-a-start-waits), `service start database` returns exit status `1`. The client receives this message on stderr and the helper logs the same line.
 
 ```text
 prompt-jail-helper: service "database" could not be started: processes of the previous run remain in process group 60 after waiting 5s
@@ -385,7 +387,7 @@ Some tests run helper code inside an isolated test process. They hold the progra
 go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup
 ```
 
-Under each of `beside_other_processes` and `as_process_1`, the verbose output shows the results for `empty`, `empty_at_deadline`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. The [troubleshooting example](#investigate-a-restart-timeout) shows the error message and service state after a timeout.
+Look for `beside_other_processes` and `as_process_1` in the verbose output. Under each, a line beginning with `main_test.go:` introduces the nested results for `empty`, `empty_at_deadline`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. The [troubleshooting example](#investigate-a-restart-timeout) shows the error message and service state after a timeout.
 
 The main reaping and signal tests, including the tests for restarts, slow program checks and stop signals during startup, run twice. The first run uses the helper as an ordinary process. The second runs the helper as process 1 of its own process namespace, as it would run in an agent container.
 
