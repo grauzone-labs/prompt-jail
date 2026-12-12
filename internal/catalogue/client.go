@@ -12,8 +12,8 @@ import (
 //go:embed baseline.json
 var baseline []byte
 
-// serverSettings holds null in source builds. A release supplies the URL
-// and trust root together with the signed baseline in one Go overlay.
+// serverSettings holds null in source builds. A configured build supplies
+// the URL, trust root and signed baseline in one Go overlay.
 // Server settings are never read from a downloaded document.
 //
 //go:embed server.json

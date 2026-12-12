@@ -67,7 +67,8 @@ Error replies, protocol errors, incomplete or invalid data and failed
 security checks stop the command with exit code 1.
 
 A source build uses the repository defaults and has no catalogue server.
-A configured build downloads the whole catalogue each time unless you use --offline.
+A configured build downloads the whole catalogue on each call unless
+you use --offline.
 With --output json, only automatic fallback sets "fallback" to true.`, kind),
 		Example: example + "\n" + example + " --output json\n" + example + " --offline",
 		RunE: func(cmd *cobra.Command, args []string) error {

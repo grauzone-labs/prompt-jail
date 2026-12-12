@@ -99,7 +99,7 @@ prompt-jail agent list --available
 prompt-jail module list
 ```
 
-Both commands show the catalogue version and source. Add `--offline` to list the signed copy in the binary. The [catalogue guide](docs/catalogue.md) explains how to identify your build, read the JSON output and [troubleshoot downloads](docs/catalogue.md#troubleshooting-downloads).
+Both commands show the catalogue version and source. Add `--offline` to read the embedded baseline, the signed copy in the binary. The [catalogue guide](docs/catalogue.md) explains how to identify your build, read the JSON output and [troubleshoot downloads](docs/catalogue.md#troubleshooting-downloads).
 
 Every command follows the same rules:
 

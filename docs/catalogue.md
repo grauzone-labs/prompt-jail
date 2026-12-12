@@ -1,8 +1,8 @@
 # Catalogue
 
-Run `prompt-jail agent list --available` or `prompt-jail module list` before
-or after creating a sandbox. Each command shows the catalogue version and
-source, then the matching agents or modules. Neither lists tools.
+Run `prompt-jail agent list --available` or `prompt-jail module list` on
+your workstation. The commands need no sandbox. They show the catalogue
+version and source, then the matching agents or modules. Neither lists tools.
 
 ## Choosing the catalogue source
 
@@ -10,7 +10,8 @@ The **embedded baseline** is the signed catalogue in the CLI binary.
 To read it without a download, run `prompt-jail module list --offline`
 or `prompt-jail agent list --available --offline`.
 
-- A **source build** has no server and always reads the initially empty baseline.
+- A **source build** has no catalogue server and always reads the baseline.
+  The repository ships an empty baseline.
 - A **configured build** includes a server URL, a trusted public key and a
   baseline signed with the matching private key. It downloads the whole
   catalogue on each list command unless you use `--offline`.
@@ -49,6 +50,7 @@ the baseline. If that fails too, [check your build](#build-errors).
 | `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. Report persistent errors to the administrator. |
 | `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask your network administrator to check the certificate. |
 | `catalogue server returned HTTP 302` | The CLI refuses redirects. Ask the catalogue maintainer to serve the file at the configured URL. |
+| `proxy returned HTTP 502` or `proxy returned HTTP 504` | The proxy received an invalid response or timed out. Retry later or use `--offline` to see the baseline. |
 | `catalogue server returned HTTP 503` or `proxy returned HTTP 503` | The service is temporarily unavailable. Retry later or add `--offline` to see the baseline now. |
 | `proxy returned HTTP 407` | Check your proxy sign-in details and retry. |
 | `proxy returned HTTP 403` or `catalogue server returned HTTP 403` | Access was denied. Check that you have permission to use the service. |
