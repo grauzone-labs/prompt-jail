@@ -69,14 +69,12 @@ This version has no prerequisite checks, so readiness is unknown.
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-For help on "prompt-jail setup --backend podman", run "prompt-jail help setup".
+See "prompt-jail setup --help" for "prompt-jail setup --backend podman" options.
 ```
-
-For instructions on checking prerequisites manually, see [Podman installation](https://podman.io/docs/installation), [WSL Containers](https://learn.microsoft.com/en-us/windows/wsl/wsl-container) or [Proxmox VE system requirements](https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements).
 
 In general, readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if all shared checks pass. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results.
 
-When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. If no prerequisite checks apply to that selection, the line also names the help command for manual checks.
+When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. If no prerequisite checks apply to that selection, the line also shows how to look up the command options.
 
 Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 
@@ -126,7 +124,7 @@ $ pjail version --output json
 {"version":"v0.0.0-20261209231424-22efe6b25fdc"}
 
 $ prompt-jail doctor --backend podman --output json
-{"error":{"code":"no_checks","message":"this version has no prerequisite checks for podman","details":["See \"prompt-jail doctor --backend podman --help\"."]}}
+{"error":{"code":"no_checks","message":"this version has no prerequisite checks for podman","details":["See \"prompt-jail doctor --help\"."]}}
 
 $ prompt-jail versio
 prompt-jail: unknown command "versio" (did you mean "version"?)

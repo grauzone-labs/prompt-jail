@@ -57,7 +57,7 @@ func newNoChecksError(command, name string) error {
 	}
 	return &detailedError{
 		summary: message, cause: errNoPrerequisiteChecks,
-		helpCommand: helpCommand(backendCommand(command, name)),
+		helpCommand: helpCommand("prompt-jail " + command),
 	}
 }
 
@@ -75,33 +75,28 @@ func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) 
 	return false
 }
 
-// noChecksHelp gives manual guidance if any selection lacks both shared
-// and backend checks. Rendering help never runs checks.
+// noChecksHelp identifies selections with neither shared nor backend checks.
+// Help describes the registry without running checks.
 func noChecksHelp(registry prerequisiteRegistry) string {
-	const manual = `
-
-To check the basics manually, choose your backend:
-  podman   On Linux, run "podman --version" to see the installed version.
-  wslc     For WSL Containers on Windows 11, run "wsl --status" in
-           PowerShell to check the local WSL configuration.
-  proxmox  Check that you can open the web interface of your remote
-           Proxmox VE server.
-
-These checks alone cannot confirm readiness.`
 	if !registry.hasChecks(registry.backends...) {
 		return `
 
 The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.
 
-` + noChecksReadiness + manual
+` + noChecksReadiness + `
+The examples below exit 1 without running checks or making changes.`
 	}
+	var unavailable []string
 	for _, registered := range registry.backends {
 		if !registry.hasChecks(registered) {
-			return manual
+			unavailable = append(unavailable, terminal.Line(registered.Name))
 		}
 	}
-	return ""
+	if len(unavailable) == 0 {
+		return ""
+	}
+	return "\n\nNo prerequisite checks are available for " + strings.Join(unavailable, ", ") + "."
 }
 
 // inspect returns one backend report per selection, in the same order,

@@ -136,7 +136,7 @@ func TestJSONFailures(t *testing.T) {
 	slices.Sort(listed)
 	slices.Sort(codes)
 	var defined []string
-	for _, c := range errorCodes {
+	for _, c := range errorCodes[codeUsage:] {
 		if c.name == "" || c.meaning == "" {
 			t.Fatal("missing error code or meaning in the catalogue")
 		}
@@ -308,7 +308,7 @@ func TestJSONSetupExplainsWhenNoPlanCanBePreviewed(t *testing.T) {
 	if problem.Message != "setup cannot ask for confirmation in JSON mode" ||
 		len(problem.Details) != 2 || !strings.Contains(problem.Details[0], "no prerequisite checks for podman") ||
 		!strings.Contains(problem.Details[0], "--dry-run and --yes would both return no_checks") ||
-		!strings.Contains(problem.Details[1], "prompt-jail setup --backend podman --help") {
+		!strings.Contains(problem.Details[1], "prompt-jail setup --help") {
 		t.Errorf("want the approval rule, why retrying would fail and the help command: %s", got.stdout)
 	}
 }
@@ -319,7 +319,7 @@ func TestNoChecksGuidanceOnlyInJSON(t *testing.T) {
 		help, message string
 	}{
 		{[]string{"doctor"}, "prompt-jail doctor --help", "this version has no prerequisite checks"},
-		{[]string{"setup", "--backend", "wslc", "--yes"}, "prompt-jail setup --backend wslc --help", "this version has no prerequisite checks for wslc"},
+		{[]string{"setup", "--backend", "wslc", "--yes"}, "prompt-jail setup --help", "this version has no prerequisite checks for wslc"},
 	} {
 		got := executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), tc.args)
 		if got.exitCode != 1 || got.stderr != "prompt-jail: "+tc.message+"\n" || got.stdout != "" {
@@ -543,7 +543,7 @@ func TestNoChecksCanBeRenderedInBothFormats(t *testing.T) {
 	err := newNoChecksError("doctor", "podman")
 	text, _ := describeFailure(formatText, err)
 	doc, _ := describeFailure(formatJSON, err)
-	if len(text.Details) != 0 || !slices.Equal(doc.Details, []string{`See "prompt-jail doctor --backend podman --help".`}) || text.Message != doc.Message {
+	if len(text.Details) != 0 || !slices.Equal(doc.Details, []string{`See "prompt-jail doctor --help".`}) || text.Message != doc.Message {
 		t.Errorf("want only JSON to add the help command: text %+v, JSON %+v", text, doc)
 	}
 }

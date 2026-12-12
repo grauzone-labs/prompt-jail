@@ -92,8 +92,8 @@ func TestPanicOfACommandIsAFailureNotAWrongCommandLine(t *testing.T) {
 	}
 }
 
-func TestTextDiagnosticsKeepEveryDetailRegardlessOfCode(t *testing.T) {
-	for code := errorCode(0); code < errorCodeCount; code++ {
+func TestClassifyingAnErrorPreservesItsDetails(t *testing.T) {
+	for code := codeUsage; code < errorCodeCount; code++ {
 		var stderr bytes.Buffer
 		err := withCode(code, &detailedError{summary: "failed", details: []string{"first", "second"}})
 		printError(&stderr, err)
@@ -104,5 +104,12 @@ func TestTextDiagnosticsKeepEveryDetailRegardlessOfCode(t *testing.T) {
 		if stderr.String() != want+"\n  first\n  second\n" {
 			t.Errorf("%s changed the diagnostic: %q", errorCodes[code].name, stderr.String())
 		}
+	}
+}
+
+func TestExplicitInternalCodeOverridesWrappedFailure(t *testing.T) {
+	err := withCode(codeInternal, errNoPrerequisiteChecks)
+	if code, status := classifyFailure(err); code != codeInternal || status != 1 {
+		t.Errorf("explicit internal code lost, got %s, status %d", errorCodes[code].name, status)
 	}
 }

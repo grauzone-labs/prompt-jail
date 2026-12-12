@@ -8,7 +8,7 @@ import (
 func TestDoctorReportsWhenBackendHasNoChecks(t *testing.T) {
 	got := promptJail(t, "doctor", "--backend", "podman", "--output", "json")
 	want := invocation{
-		stdout:   `{"error":{"code":"no_checks","message":"this version has no prerequisite checks for podman","details":["See \"prompt-jail doctor --backend podman --help\"."]}}` + "\n",
+		stdout:   `{"error":{"code":"no_checks","message":"this version has no prerequisite checks for podman","details":["See \"prompt-jail doctor --help\"."]}}` + "\n",
 		exitCode: 1,
 	}
 	if got != want {
@@ -19,7 +19,7 @@ func TestDoctorReportsWhenBackendHasNoChecks(t *testing.T) {
 func TestSetupDryRunReportsWhenBackendHasNoChecks(t *testing.T) {
 	got := promptJail(t, "setup", "--backend", "podman", "--dry-run", "--yes", "--output", "json")
 	want := invocation{
-		stdout:   `{"error":{"code":"no_checks","message":"this version has no prerequisite checks for podman","details":["See \"prompt-jail setup --backend podman --help\"."]}}` + "\n",
+		stdout:   `{"error":{"code":"no_checks","message":"this version has no prerequisite checks for podman","details":["See \"prompt-jail setup --help\"."]}}` + "\n",
 		exitCode: 1,
 	}
 	if got != want {

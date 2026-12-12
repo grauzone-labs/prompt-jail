@@ -132,7 +132,7 @@ func printError(stderr io.Writer, err error) int {
 type errorCode uint8
 
 const (
-	codeInternal errorCode = iota
+	codeUnset errorCode = iota
 	codeUsage
 	codeCheckFailed
 	codeNoChecks
@@ -144,31 +144,38 @@ const (
 	codeDefinitionInvalid
 	codeFileUnreadable
 	codeDryRunUnsupported
+	codeInternal
 	errorCodeCount
 )
 
-var errorCodes = [errorCodeCount]struct{ name, meaning string }{
-	codeUsage:                {"usage", "The command line was not understood."},
-	codeCheckFailed:          {"check_failed", "A check could not determine a prerequisite's status."},
-	codeNoChecks:             {"no_checks", "No checks are available for this selection."},
-	codeRepairFailed:         {"repair_failed", "An automatic fix failed."},
-	codePrerequisitesUnmet:   {"prerequisites_unmet", "A prerequisite still needs attention after setup."},
-	codeConfirmationRequired: {"confirmation_required", "Setup cannot ask for confirmation."},
-	codeCancelled:            {"cancelled", "Setup was declined or the answer was unusable."},
-	codeInterrupted:          {"interrupted", "A signal stopped the command."},
-	codeDefinitionInvalid:    {"definition_invalid", "The definition has errors."},
-	codeFileUnreadable:       {"file_unreadable", "The definition could not be read."},
-	codeDryRunUnsupported:    {"dry_run_unsupported", "The command could not honor or verify --dry-run."},
-	codeInternal:             {"internal", "An unexpected error occurred or output failed."},
+// The public codes run from codeUsage through codeInternal. Index zero
+// is reserved for an error that inherits its classification from its cause.
+var errorCodes = [errorCodeCount]struct {
+	name, meaning string
+	// Text mode introduces a definition's list of problems with a colon.
+	detailSuffix string
+}{
+	codeUsage:                {name: "usage", meaning: "The command line was not understood."},
+	codeCheckFailed:          {name: "check_failed", meaning: "A check could not determine a prerequisite's status."},
+	codeNoChecks:             {name: "no_checks", meaning: "No checks are available for this selection."},
+	codeRepairFailed:         {name: "repair_failed", meaning: "An automatic fix failed."},
+	codePrerequisitesUnmet:   {name: "prerequisites_unmet", meaning: "A prerequisite still needs attention after setup."},
+	codeConfirmationRequired: {name: "confirmation_required", meaning: "Setup cannot ask for confirmation."},
+	codeCancelled:            {name: "cancelled", meaning: "Setup was declined or the answer was unusable."},
+	codeInterrupted:          {name: "interrupted", meaning: "A signal stopped the command."},
+	codeDefinitionInvalid:    {name: "definition_invalid", meaning: "The definition has errors.", detailSuffix: ":"},
+	codeFileUnreadable:       {name: "file_unreadable", meaning: "The definition could not be read."},
+	codeDryRunUnsupported:    {name: "dry_run_unsupported", meaning: "The command could not honor or verify --dry-run."},
+	codeInternal:             {name: "internal", meaning: "An unexpected error occurred or output failed."},
 }
 
 func errorCodesHelp() string {
 	width := 0
-	for _, code := range errorCodes {
+	for _, code := range errorCodes[codeUsage:] {
 		width = max(width, len(code.name))
 	}
 	var b strings.Builder
-	for _, code := range errorCodes {
+	for _, code := range errorCodes[codeUsage:] {
 		fmt.Fprintf(&b, "\n  %-*s  %s", width, code.name, code.meaning)
 	}
 	return b.String()
@@ -207,7 +214,7 @@ func classifyFailure(err error) (errorCode, int) {
 	}
 	var failure *detailedError
 	for errors.As(err, &failure) {
-		if failure.code != codeInternal {
+		if failure.code != codeUnset {
 			return failure.code, commandline.ExitFailure
 		}
 		err = failure.cause
@@ -235,8 +242,8 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 		problem.Details = append(problem.Details, fmt.Sprintf("See %q.", detail.helpCommand))
 	}
 	if format == formatText {
-		if code == codeDefinitionInvalid && len(problem.Details) != 0 {
-			problem.Message += ":"
+		if len(problem.Details) != 0 {
+			problem.Message += errorCodes[code].detailSuffix
 		}
 		if guidance.textReference != "" {
 			problem.Message += ". " + guidance.textReference

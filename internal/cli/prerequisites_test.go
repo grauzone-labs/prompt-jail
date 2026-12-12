@@ -644,6 +644,12 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 		t.Error("introduce preview and approval before usage")
 	}
 	_, afterExamples, _ := strings.Cut(reference, "Examples:")
+	examples, _, _ := strings.Cut(afterExamples, "Options:")
+	for _, line := range strings.Split(examples, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "prompt-jail setup") && !strings.Contains(line, "--backend ") {
+			t.Errorf("setup example relies on an operating system default: %s", line)
+		}
+	}
 	for _, want := range []string{"input typed before the question", "cannot discard", "Ctrl-C", "skips later automatic fixes", "without rechecking"} {
 		if !strings.Contains(afterExamples, want) {
 			t.Errorf("missing setup guidance after examples: %q", want)
@@ -683,10 +689,8 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		if !strings.HasSuffix(empty.stdout, "\n") {
 			t.Errorf("%s help must end on a complete line", command)
 		}
-		for _, step := range []string{"Podman", "podman --version", "WSL Containers", "wsl --status", "Proxmox VE", "web interface"} {
-			if !strings.Contains(empty.stdout, step) {
-				t.Errorf("%s help must explain how to check prerequisites manually, missing %q", command, step)
-			}
+		if !strings.Contains(empty.stdout, "exit 1") || !strings.Contains(empty.stdout, "without running checks") {
+			t.Errorf("%s help must explain what to expect from the examples", command)
 		}
 		if command == "doctor" && strings.Contains(empty.stdout, "setup --backend podman --dry-run") {
 			t.Error("doctor should not recommend a preview with no checks")
@@ -831,5 +835,18 @@ func TestHelpExplainsSharedChecksBeforeUsingThem(t *testing.T) {
 	setup := execute([]string{"setup", "--help"}).stdout
 	if !strings.Contains(strings.Join(strings.Fields(setup), " "), "only shared workstation checks ran") {
 		t.Error("explain shared workstation checks in the setup field reference")
+	}
+}
+
+func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
+	b := knownBackends()[:2]
+	b[0].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteOK, "Installed.", "")}
+	registry := prerequisiteRegistry{backends: b}
+	if help := noChecksHelp(registry); !strings.Contains(help, "wslc") || strings.Contains(help, "podman") || strings.Contains(help, "proxmox") {
+		t.Errorf("want only the unchecked registered backend, got %q", help)
+	}
+	registry.shared = b[0].Prerequisites
+	if help := noChecksHelp(registry); help != "" {
+		t.Errorf("shared checks run for every selection, got %q", help)
 	}
 }

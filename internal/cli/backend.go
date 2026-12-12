@@ -140,7 +140,7 @@ An ERROR result takes precedence over missing or outdated prerequisites.
 The command exits 0 for all three results. When no backend is ready,
 the last line in text mode points to setup for the default backend, or
 to doctor on systems without a default. If no prerequisite checks apply
-to that selection, the line also names the help command for manual checks.
+to that selection, the line also shows how to look up the command options.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -240,7 +240,7 @@ func readinessHint(registry prerequisiteRegistry, operatingSystem string) string
 	}
 	command := backendCommand(name, backendName)
 	if !registry.hasChecks(backends...) {
-		return fmt.Sprintf("For help on %q, run %q.", command, "prompt-jail help "+name)
+		return fmt.Sprintf("See %q for %q options.", helpCommand("prompt-jail "+name), command)
 	}
 	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }

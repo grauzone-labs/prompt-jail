@@ -78,11 +78,11 @@ JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(re
   prompt-jail setup --backend podman --dry-run
 
   # Review the plan and answer y at [y/N] to apply the fixes
-  prompt-jail setup
+  prompt-jail setup --backend podman
 
   # Preview and then apply fixes from a script
-  prompt-jail setup --dry-run --output json
-  prompt-jail setup --yes --output json`,
+  prompt-jail setup --backend podman --dry-run --output json
+  prompt-jail setup --backend podman --yes --output json`,
 		Args: noArguments,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var selected backendRegistration
@@ -136,7 +136,10 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 func (setup setupCommand) checkRequest(command string, selected backendRegistration) error {
 	available := setup.registry.hasChecks(selected)
 	if setup.options.output == formatJSON && !setup.options.dryRun && !setup.yes {
-		return missingSetupApproval(selected.Name, available)
+		if !available {
+			return noPlanToApprove(selected.Name)
+		}
+		return missingSetupApproval()
 	}
 	if !available {
 		return newNoChecksError(command, selected.Name)
@@ -144,17 +147,18 @@ func (setup setupCommand) checkRequest(command string, selected backendRegistrat
 	return nil
 }
 
+func missingSetupApproval() error {
+	return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
+}
+
 // Avoid recommending --yes or --dry-run when neither can produce a plan.
-func missingSetupApproval(name string, available bool) error {
-	if available {
-		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
-	}
+func noPlanToApprove(name string) error {
 	return &detailedError{
 		code:    codeConfirmationRequired,
 		summary: "setup cannot ask for confirmation in JSON mode",
-		details: []string{fmt.Sprintf("%s for %s, so --dry-run and --yes would both return no_checks.",
-			capitalised(noChecksMessage), name)},
-		helpCommand: helpCommand(backendCommand("setup", name)),
+		details: []string{fmt.Sprintf("%s for %s, so --dry-run and --yes would both return %s.",
+			capitalised(noChecksMessage), name, errorCodes[codeNoChecks].name)},
+		helpCommand: helpCommand("prompt-jail setup"),
 	}
 }
 
@@ -163,7 +167,7 @@ func missingSetupApproval(name string, available bool) error {
 func (setup setupCommand) approve(cmd *cobra.Command, plan setupPlan) error {
 	if setup.options.output == formatJSON {
 		if !setup.yes {
-			return missingSetupApproval(plan.Backend, true)
+			return missingSetupApproval()
 		}
 		return nil
 	}
