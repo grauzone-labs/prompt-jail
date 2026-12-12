@@ -476,6 +476,32 @@ func TestAccessRefusesServiceWorkerScriptsBeforeProxying(t *testing.T) {
 	}
 }
 
+func TestAccessLimitsWorkersToBlobURLs(t *testing.T) {
+	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Security-Policy", "worker-src 'self' blob:")
+		io.WriteString(w, "editor")
+	}))
+	server := proxyAccessTo(t, upstream)
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	req := newToolRequest(t, server, "/")
+	req.Host = "editor.sandbox.localhost:7000"
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	policies := resp.Header.Values("Content-Security-Policy")
+	if len(policies) != 2 || policies[0] != "worker-src 'self' blob:" {
+		t.Fatalf("expected the tool and gateway policies, got %v", policies)
+	}
+	for _, directive := range []string{"worker-src blob:", "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:", "connect-src 'self' ws://editor.sandbox.localhost:7000"} {
+		if !strings.Contains(policies[1], "; "+directive+";") {
+			t.Errorf("missing directive %q in %q", directive, policies[1])
+		}
+	}
+}
+
 func TestAccessKeepsBrowserRestrictionsOnToolResponses(t *testing.T) {
 	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Proxy-Authorization") != "" {

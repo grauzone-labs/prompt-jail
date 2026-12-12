@@ -39,7 +39,9 @@ func (s *Server) proxy(port uint16) http.Handler {
 			removeBrowserReporting(response.Header)
 			// Keep the tool's own policy. Bound the workstation browser's
 			// requests while allowing tool scripts and same-origin WebSockets.
-			response.Header.Add("Content-Security-Policy", "default-src 'self'; "+
+			// Service worker registration requires an HTTP(S) script URL.
+			// Dedicated and shared workers can still start from blob URLs.
+			response.Header.Add("Content-Security-Policy", "default-src 'self'; worker-src blob:; "+
 				"script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "+
 				"img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; "+
 				"connect-src 'self' ws://"+response.Request.Host+"; "+
