@@ -23,6 +23,7 @@ const (
 	headerTimeout  = 10 * time.Second
 	dialTimeout    = 10 * time.Second
 	authUser       = "prompt-jail"
+	toolHostSuffix = ".localhost"
 )
 
 // Config is the complete access configuration supplied at startup or reload.
@@ -234,7 +235,7 @@ func (s *Server) applyPolicy(settings Policy) error {
 		}
 		// Browsers send fetch metadata on potentially trustworthy origins.
 		// On this plain-HTTP listener, require a name under .localhost.
-		if !strings.HasSuffix(name, ".localhost") {
+		if !strings.HasSuffix(name, toolHostSuffix) {
 			return fmt.Errorf("access route %q needs a host name under .localhost", routeName)
 		}
 		if port == 0 {

@@ -35,6 +35,9 @@ func FuzzAccessRequestTarget(f *testing.F) {
 		if r.URL.IsAbs() || name == userFacingSSHAuthority {
 			t.Fatal("a tool request escaped origin-form routing")
 		}
+		if !strings.HasSuffix(name, ".localhost") {
+			t.Fatal("a tool request outside .localhost was accepted")
+		}
 		if strings.ContainsAny(r.Host, "; \t\r\n") {
 			t.Fatal("an accepted host can introduce tokens into the browser policy")
 		}

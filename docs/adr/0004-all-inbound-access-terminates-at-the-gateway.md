@@ -15,4 +15,5 @@ The concept placed the token-gated reverse proxy, the user-facing SSH server's p
 
 - The gateway is the whole trusted core: DNS, egress forwarding, credential broker, reverse proxy, SSH relay, Tailscale and audit. A flaw there affects everything.
 - Adding a tool with a web interface later is a route change in the gateway, not a new published port.
+- User-facing SSH shares the published port through HTTP CONNECT to the fixed authority `prompt-jail-ssh:22`. Clients use Basic credentials in `Proxy-Authorization` and receive a `407` challenge when credentials are missing or invalid. OpenSSH needs a `ProxyCommand` client for this tunnel. [User-facing SSH commands (#32)](https://github.com/grauzone-labs/prompt-jail/issues/32)
 - The gateway constrains tool pages' resource loads and form submissions with Content Security Policy. Browser navigation still uses the workstation's network, outside the sandbox's allow-list. WebRTC and DNS prefetch can also use that network in browsers that ignore the gateway's controls for those features.

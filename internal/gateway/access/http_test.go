@@ -75,6 +75,8 @@ func TestAccessRefusesMalformedRequests(t *testing.T) {
 		{"absolute-form target", "GET http://elsewhere.localhost/ HTTP/1.1\r\nHost: elsewhere.localhost", 400},
 		{"IPv4 host", "GET / HTTP/1.1\r\nHost: 127.0.0.3:8000", 400},
 		{"IPv6 host", "GET / HTTP/1.1\r\nHost: [::1]:8000", 400},
+		{"bare localhost host", "GET / HTTP/1.1\r\nHost: localhost:7000", 400},
+		{"host outside localhost", "GET / HTTP/1.1\r\nHost: editor.sandbox.example:7000", 400},
 		{"other CONNECT authority", "CONNECT elsewhere.localhost:22 HTTP/1.1\r\nHost: elsewhere.localhost:22", 400},
 		{"CONNECT with body", "CONNECT prompt-jail-ssh:22 HTTP/1.1\r\nHost: prompt-jail-ssh:22\r\nContent-Length: 1", 400},
 		{"chunked CONNECT", "CONNECT prompt-jail-ssh:22 HTTP/1.1\r\nHost: prompt-jail-ssh:22\r\nTransfer-Encoding: chunked", 400},
@@ -99,6 +101,9 @@ func TestAccessRefusesMalformedRequests(t *testing.T) {
 			}
 			if tc.want == 401 && !response.Close {
 				t.Error("the gateway kept an unauthenticated connection open")
+			}
+			if tc.want != http.StatusUnauthorized && (response.Header.Get("WWW-Authenticate") != "" || response.Header.Get("Proxy-Authenticate") != "") {
+				t.Error("the gateway offered a login challenge for a refused request")
 			}
 		})
 	}

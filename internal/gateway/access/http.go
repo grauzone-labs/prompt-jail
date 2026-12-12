@@ -181,7 +181,8 @@ func routeHost(r *http.Request) (string, error) {
 		}
 	}
 	name, err := hostname.Normalize(host)
-	if err != nil {
+	// Restrict the login challenge to the same loopback names as the policy.
+	if err != nil || !strings.HasSuffix(name, toolHostSuffix) {
 		return "", errors.New("Open the tool using its configured .localhost host name and the published access port.")
 	}
 	return name, nil
