@@ -40,13 +40,23 @@ jobs:
           persist-credentials: false
 
       - name: Install the Go version named in go.mod
+        id: setup-go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # Build everything fresh. A cache restored from an earlier run would
-          # be trusted input, and it holds test results that Go could reuse
-          # instead of running the tests.
+          # Keep compiled packages and test results local to this job.
           cache: false
+
+      - name: Cache Go modules
+        id: go-mod-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.setup-go.outputs.GOMODCACHE }}
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+
+      - name: Verify restored Go modules
+        if: steps.go-mod-cache.outputs.cache-hit == 'true'
+        run: go mod verify
 
       - name: Check the code with go vet
         run: go vet ./...
