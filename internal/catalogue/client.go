@@ -3,6 +3,7 @@ package catalogue
 import (
 	"context"
 	_ "embed"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,18 @@ import (
 
 //go:embed baseline.json
 var baseline []byte
+
+// The source build has no catalogue server. A release supplies the URL
+// and trust root together with the signed baseline in one Go overlay.
+// Server settings are never read from a downloaded document.
+//
+//go:embed server.json
+var serverSettings []byte
+
+type server struct {
+	URL       string `json:"url"`
+	PublicKey string `json:"public_key"`
+}
 
 // The initial empty catalogue ships with a one-use key. Only source builds
 // without a server use this public key. The private key was discarded.
@@ -28,26 +41,35 @@ type Options struct {
 // Load verifies the embedded baseline and, in a configured build, tries to
 // fetch the catalogue over HTTPS. Both use the same pinned public key.
 // Offline mode skips the request and still verifies the baseline.
+//
+// An unavailable server returns the verified baseline with a nil error
+// and Source() == Fallback. Callers must check Source() before relying
+// on a download, particularly when selecting a definition to install.
 func Load(ctx context.Context, options Options) (Revision, error) {
-	c := client{serverURL: releaseServerURL, publicKey: releasePublicKey, baseline: baseline, offline: options.Offline}
+	var settings *server
+	if err := json.Unmarshal(serverSettings, &settings, json.RejectUnknownMembers(true)); err != nil {
+		return Revision{}, errors.New("invalid embedded catalogue server settings")
+	}
+	c := client{server: settings, baseline: baseline, offline: options.Offline}
 	return c.load(ctx)
 }
 
 type client struct {
-	serverURL string
-	publicKey string
+	server    *server
 	baseline  []byte
 	offline   bool
 	transport http.RoundTripper
 }
 
 func (c client) load(ctx context.Context) (Revision, error) {
-	if c.serverURL == "" && c.publicKey == "" {
-		c.publicKey = sourcePublicKey
-	} else if err := checkServerURL(c.serverURL); err != nil {
-		return Revision{}, err
+	publicKey := sourcePublicKey
+	if c.server != nil {
+		if err := checkServerURL(c.server.URL); err != nil {
+			return Revision{}, err
+		}
+		publicKey = c.server.PublicKey
 	}
-	key, err := parsePublicKey(c.publicKey)
+	key, err := parsePublicKey(publicKey)
 	if err != nil {
 		return Revision{}, err
 	}
@@ -55,7 +77,7 @@ func (c client) load(ctx context.Context) (Revision, error) {
 	if err != nil {
 		return Revision{}, fmt.Errorf("invalid embedded baseline: %w", err)
 	}
-	if c.serverURL == "" {
+	if c.server == nil {
 		embedded.source = Unconfigured
 		return embedded, nil
 	}
@@ -85,7 +107,7 @@ func checkVersion(remote, embedded Revision) error {
 	if remote.version < embedded.version {
 		return fmt.Errorf("downloaded catalogue version %d is older than embedded version %d", remote.version, embedded.version)
 	}
-	if remote.version == embedded.version && remote.digest != embedded.digest {
+	if remote.version == embedded.version && remote.documentDigest != embedded.documentDigest {
 		return fmt.Errorf("downloaded catalogue differs from the embedded baseline at version %d", embedded.version)
 	}
 	return nil

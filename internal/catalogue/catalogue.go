@@ -28,10 +28,10 @@ const (
 
 // Revision holds one verified catalogue revision.
 type Revision struct {
-	version uint64
-	source  Source
-	entries []Entry
-	digest  [sha256.Size]byte
+	version        uint64
+	source         Source
+	entries        []Entry
+	documentDigest [sha256.Size]byte
 }
 
 // Source reports how Load obtained this revision.

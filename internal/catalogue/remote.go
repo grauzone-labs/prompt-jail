@@ -10,14 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"syscall"
 	"time"
-)
-
-// Release builds stamp these with the catalogue server URL and the
-// base64-encoded DER public key. An unstamped build has only the baseline.
-var (
-	releaseServerURL string
-	releasePublicKey string
 )
 
 const (
@@ -34,14 +28,14 @@ var errUnavailable = errors.New("catalogue server is unavailable")
 func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, error) {
 	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, c.serverURL, nil)
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, c.server.URL, nil)
 	if err != nil {
 		return Revision{}, errors.New("catalogue server URL is invalid")
 	}
 	request.Header.Set("Accept", "application/json")
 	transport := c.transport
 	if transport == nil {
-		transport = newTransport()
+		transport = newTransport(nil)
 	}
 	httpClient := http.Client{
 		Transport: transport,
@@ -55,23 +49,11 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 	// workstation need not wait for the full download deadline.
 	waitForHeaders := time.AfterFunc(headerTimeout, cancel)
 	response, err := httpClient.Do(request)
-	if !waitForHeaders.Stop() {
-		// If headers arrived as the timer fired, we still own the body.
-		if response != nil {
-			response.Body.Close()
-		}
-		return Revision{}, errUnavailable
-	}
+	// A rejection can arrive just as the timer fires. Only classify the
+	// timer's cancellation as an outage. Always handle an actual response.
+	timedOut := !waitForHeaders.Stop()
 	if err != nil {
-		if errors.Is(err, errUnavailable) || unreachable(err) {
-			return Revision{}, errUnavailable
-		}
-		// Network errors can include the endpoint and proxy credentials.
-		var certificate *tls.CertificateVerificationError
-		if errors.As(err, &certificate) {
-			return Revision{}, errors.New("could not verify the TLS certificate for the catalogue connection")
-		}
-		return Revision{}, ErrConnection
+		return Revision{}, connectionError(err, timedOut)
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 500 && response.StatusCode < 600 {
@@ -87,9 +69,34 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 	return verifyAndParse(body, key)
 }
 
-func newTransport() *http.Transport {
+// Only used before receiving headers. Never include a server URL or
+// proxy credentials from a network error in the diagnostic.
+func connectionError(err error, timedOut bool) error {
+	var certificate *tls.CertificateVerificationError
+	if errors.As(err, &certificate) {
+		return errors.New("could not verify the TLS certificate for the catalogue connection")
+	}
+	if errors.Is(err, errUnavailable) || (timedOut && errors.Is(err, context.Canceled)) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
+		return errUnavailable
+	}
+	return ErrConnection
+}
+
+func newTransport(resolver *net.Resolver) *http.Transport {
+	// net/http may let a pending dial outlive the request.
+	dialer := net.Dialer{Timeout: headerTimeout, Resolver: resolver}
 	return &http.Transport{
-		Proxy:                  http.ProxyFromEnvironment,
+		Proxy: http.ProxyFromEnvironment,
+		// Mark failed DNS lookups and TCP connections to either the server
+		// or its proxy here, before TLS or any HTTP exchange takes place.
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := dialer.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, errUnavailable
+			}
+			return conn, nil
+		},
 		ForceAttemptHTTP2:      true,
 		OnProxyConnectResponse: checkProxyConnection,
 	}
@@ -103,29 +110,6 @@ func checkProxyConnection(_ context.Context, _ *url.URL, _ *http.Request, respon
 		return errUnavailable
 	}
 	return nil // Let net/http reject any other unsuccessful CONNECT response.
-}
-
-// unreachable is used only before receiving a response. An invalid TLS
-// certificate, a refused redirect or a failed response is a catalogue error.
-func unreachable(err error) bool {
-	var network net.Error
-	if errors.As(err, &network) && network.Timeout() {
-		return true
-	}
-	// A refused proxy connection wraps the dial error in another OpError
-	// ("proxyconnect"). Look through the wrapper for the dial error.
-	for err != nil {
-		switch cause := err.(type) {
-		case *net.DNSError:
-			return true
-		case *net.OpError:
-			if cause.Op == "dial" {
-				return true
-			}
-		}
-		err = errors.Unwrap(err)
-	}
-	return false
 }
 
 func checkServerURL(serverURL string) error {

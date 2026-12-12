@@ -52,27 +52,33 @@ func newModuleCommand(options *globalOptions) *cobra.Command {
 	return cmd
 }
 
-func newCatalogueListCommand(options *globalOptions, kind definition.Kind, usage string) *cobra.Command {
-	example := fmt.Sprintf("  prompt-jail %s %s", kind, usage)
+func newCatalogueListCommand(options *globalOptions, kind definition.Kind, syntax string) *cobra.Command {
+	example := fmt.Sprintf("  prompt-jail %s %s", kind, syntax)
 	var loadOptions catalogue.Options
 	list := readOnly(&cobra.Command{
-		Use:   usage + " [options]",
+		Use:   syntax + " [options]",
 		Short: fmt.Sprintf("List %ss available in the catalogue", kind),
 		Long: fmt.Sprintf(`List %ss from the verified catalogue of component definitions.
 
 The result shows the catalogue version and source, then the name, version
-and description of each %s. If the catalogue server is unreachable or
-returns an HTTP 5xx error, the command warns on stderr and uses the
-signed copy in the program (the embedded baseline). Builds without a
-server use the baseline directly.
+and description of each %s. Use --offline to list the signed copy in the
+program (the embedded baseline). Builds without a catalogue server always
+use this copy.
 
-Certificate errors, redirects, HTTP 4xx responses and failed verification
-stop the command with exit code 1. Use --offline to skip the download
-and list the verified embedded baseline. See docs/catalogue.md for the
-full list of download and proxy outcomes.
+The command warns on stderr and uses the baseline if the server or proxy
+is unreachable, the connection closes or resets before a reply, or the
+response headers take over five seconds. The same applies to HTTP 5xx
+from the server or 502, 503 or 504 from a proxy opening the connection.
+
+A certificate error, proxy denial, redirect, HTTP 4xx or incomplete
+response body stops the command with exit code 1. The entire
+request has a one-minute limit. Verification failures also stop the command,
+including a version older than the baseline or different content at the
+same version. See docs/catalogue.md for details.
 
 With --output json, the result has "source", "catalogue_version",
-"fallback" and "%ss". Only an automatic fallback sets "fallback" to true.`, kind, kind, kind),
+"server_configured", "fallback" and "%ss". Only an automatic fallback
+sets "fallback" to true.`, kind, kind, kind),
 		Example: example + "\n" + example + " --output json\n" + example + " --offline",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			revision, err := catalogue.Load(cmd.Context(), loadOptions)
@@ -138,11 +144,13 @@ func (r catalogueListResult) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Source           string                       `json:"source"`
 		CatalogueVersion uint64                       `json:"catalogue_version"`
+		ServerConfigured bool                         `json:"server_configured"`
 		Fallback         bool                         `json:"fallback"`
 		List             map[string][]listedComponent `json:",embed"`
 	}{
 		Source:           source,
 		CatalogueVersion: r.version,
+		ServerConfigured: r.source != catalogue.Unconfigured,
 		Fallback:         r.source == catalogue.Fallback,
 		List:             map[string][]listedComponent{string(r.kind) + "s": r.components},
 	})

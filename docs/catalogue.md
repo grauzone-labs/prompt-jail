@@ -10,13 +10,14 @@ the program, called the **embedded baseline**. The initial baseline is empty.
 For example, `pjail module list --output json` prints this in a source build.
 
 ```json
-{"source":"embedded","catalogue_version":1,"fallback":false,"modules":[]}
+{"source":"embedded","catalogue_version":1,"server_configured":false,"fallback":false,"modules":[]}
 ```
 
 | JSON field | Meaning |
 | --- | --- |
 | `source` | `remote` for a verified download or `embedded` for the baseline. |
 | `catalogue_version` | The number that identifies the signed catalogue revision, independent of the prompt-jail version. |
+| `server_configured` | `true` if this build has a catalogue server, even when you use `--offline`. |
 | `fallback` | `true` only when the CLI attempted a download and automatically used the baseline. |
 | `agents` or `modules` | A list sorted by name. Each entry has `name`, `version` and `description`. |
 
@@ -38,9 +39,12 @@ including the time to download the body, has a one-minute deadline.
 | The download passes all checks. | The command shows the verified download from the catalogue server. |
 | The server or proxy is unreachable, or the headers take more than five seconds to arrive. | The command shows the embedded baseline. |
 | The catalogue server returns HTTP 5xx, or the proxy returns HTTP 502, 503 or 504 while opening the HTTPS connection. | The command shows the embedded baseline. |
-| The connection opens but closes unexpectedly before the response headers arrive, for example during the TLS handshake. | The command fails with exit code 1. |
+| The connection closes or resets before a reply, for example during the TLS handshake. | The command shows the embedded baseline. |
 | The certificate is invalid, the proxy denies access, or the catalogue server returns a redirect or an HTTP 4xx error. | The command fails with exit code 1. |
-| The body is incomplete, the one-minute deadline passes while reading it, or verification fails. | The command fails with exit code 1. |
+| The server sends a malformed response, the body is incomplete, the one-minute deadline passes while reading it, or verification fails. | The command fails with exit code 1. |
+
+A certificate error or a reply from the server takes precedence over a
+simultaneous timeout. The CLI checks any response it receives.
 
 If a download attempt falls back to the baseline, the command also warns
 on standard error that the list may be out of date. The result on standard
@@ -116,17 +120,17 @@ Serve only `catalogue.json` at a direct HTTPS URL with HTTP 200. Its
 holds the signature bundle. The response limit is 16 MiB after
 decompression. Keep the signing key private.
 
-Set `catalogue_url` to that HTTPS URL. The build below uses a Go overlay
-to embed the signed response as the baseline. It obtains the public key
-from the local key pair independently of the server and stamps the URL
-and base64-encoded DER public key into the CLI. The same key must verify
-the baseline and every downloaded catalogue.
+Set `catalogue_url` to that HTTPS URL. A release needs the URL, the public
+key and a signed baseline. The example uses one Go build overlay to
+supply all three. It takes the key from the local key pair independently
+of the catalogue server. Both the embedded baseline and every download
+must verify with that key. A mismatch with the baseline makes both list
+commands fail, even with `--offline`.
 
-A release needs the catalogue server URL, the public key and a signed
-baseline together. Stamping a new key without replacing the source
-baseline makes both list commands fail, even with `--offline`. The last
-step checks the baseline signature and version without contacting the
-catalogue server.
+The overlay replaces two build inputs. The first, `server.json`, contains
+the URL and the base64-encoded DER public key. The second, `baseline.json`,
+is a copy of the signed response. The final command checks the server
+configuration, baseline signature and version without using the network.
 
 ```sh
 (
@@ -135,22 +139,25 @@ catalogue server.
   : "${catalogue_url:?Set catalogue_url to the direct HTTPS URL}"
   catalogue_public_key=$(openssl pkey -pubin -in "$catalogue_dir/cosign.pub" \
     -outform DER | openssl base64 -A)
-  jq -n --arg file "$catalogue_dir/catalogue.json" \
-    '{Replace: {"internal/catalogue/baseline.json": $file}}' > "$catalogue_dir/overlay.json"
-  pkg=github.com/grauzone-labs/prompt-jail/internal/catalogue
-  go build -overlay "$catalogue_dir/overlay.json" -o bin/ \
-    -ldflags "-X $pkg.releaseServerURL=$catalogue_url -X $pkg.releasePublicKey=$catalogue_public_key" \
-    ./cmd/prompt-jail
+  jq -n --arg url "$catalogue_url" --arg key "$catalogue_public_key" \
+    '{url: $url, public_key: $key}' > "$catalogue_dir/server.json"
+  jq -n --arg dir "$catalogue_dir" \
+    '{Replace: {
+      "internal/catalogue/server.json": ($dir + "/server.json"),
+      "internal/catalogue/baseline.json": ($dir + "/catalogue.json")
+    }}' > "$catalogue_dir/overlay.json"
+  go build -overlay "$catalogue_dir/overlay.json" -o bin/ ./cmd/prompt-jail
   bin/prompt-jail module list --offline --output json |
     jq -e --slurpfile doc "$catalogue_dir/document.json" \
-      '.source == "embedded" and .catalogue_version == $doc[0].version'
+      '.server_configured and .source == "embedded" and .catalogue_version == $doc[0].version'
 )
 ```
 
 Run `bin/prompt-jail module list --output json` and check that `source` is
 `remote` with the server running and `embedded` with it unreachable.
 
-The overlay leaves the regular source build unchanged. The private key
+The overlay leaves the regular source build unchanged. Its `server.json`
+contains `null`, so it never contacts a catalogue server. The private key
 for the initial source baseline was discarded after signing. To replace
 that baseline, sign the new document with a fresh key and update both
 `internal/catalogue/baseline.json` and `sourcePublicKey` in
