@@ -215,15 +215,8 @@ func (s *services) shuttingDown() bool {
 // account and program. Neither the waits nor the checks hold mu.
 func (s *services) startService(service *service) (status, error) {
 	s.mu.Lock()
-	for service.run != nil && service.run.stopRequested && !s.shuttingDown() {
-		ended := service.run.ended
-		s.mu.Unlock()
-		select {
-		case <-ended:
-		case <-s.closing:
-		}
-		s.mu.Lock()
-	}
+	// Both wait methods drop mu while blocked and return with it held.
+	s.waitForStoppingRun(service)
 	if s.shuttingDown() {
 		s.mu.Unlock()
 		return status{}, errShuttingDown
@@ -240,19 +233,7 @@ func (s *services) startService(service *service) (status, error) {
 
 	attempt := &startAttempt{done: make(chan struct{})}
 	service.pendingStart = attempt
-	s.draining.releaseIfGone(service)
-	if group := service.previous; group != nil {
-		s.mu.Unlock()
-		select {
-		case <-group.empty:
-		case <-s.closing:
-		case <-time.After(s.stopTimeout):
-		}
-		s.mu.Lock()
-		// At the deadline another parent may have collected the last
-		// member without the helper receiving a child exit.
-		s.draining.releaseIfGone(service)
-	}
+	s.waitForPreviousGroup(service)
 
 	var prepared preparedProcess
 	var err error
@@ -277,6 +258,40 @@ func (s *services) startService(service *service) (status, error) {
 	service.pendingStart = nil
 	close(attempt.done)
 	return attempt.result, attempt.err
+}
+
+// waitForStoppingRun enters and returns with mu held. It releases mu
+// while waiting for the service's process to end or for shutdown. Other
+// starts may have won the lock first, so inspect the current run again.
+func (s *services) waitForStoppingRun(service *service) {
+	for service.run != nil && service.run.stopRequested && !s.shuttingDown() {
+		ended := service.run.ended
+		s.mu.Unlock()
+		select {
+		case <-ended:
+		case <-s.closing:
+		}
+		s.mu.Lock()
+	}
+}
+
+// waitForPreviousGroup enters and returns with mu held. The caller has
+// reserved the start. Only this wait is bounded by the stop timeout.
+// Release mu while waiting so the helper can collect the last member.
+func (s *services) waitForPreviousGroup(service *service) {
+	s.draining.releaseIfGone(service)
+	if group := service.previous; group != nil {
+		s.mu.Unlock()
+		select {
+		case <-group.empty:
+		case <-s.closing:
+		case <-time.After(s.stopTimeout):
+		}
+		s.mu.Lock()
+		// At the deadline another parent may have collected the last
+		// member without the helper receiving a child exit.
+		s.draining.releaseIfGone(service)
+	}
 }
 
 // failedStartLocked reports the same cause to the caller, list and log.

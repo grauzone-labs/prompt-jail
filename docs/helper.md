@@ -229,7 +229,7 @@ The exit status tells a program what happened, without reading the message:
 | `1` | The service could not be started. One line on stderr says why; the service is in the state `failed`. |
 | `2` | The request was not understood. Nothing changed. |
 | `3` | No service has the name in the request. |
-| `4` | Shutdown interrupted a start during a [wait or the account and program checks](#when-a-start-waits). The helper also refuses new starts during shutdown, even if the service already runs. |
+| `4` | Shutdown interrupted a start while it waited for the previous run or ran the account and program checks. The helper also refuses new starts during shutdown, even if the service already runs. See [When a start waits](#when-a-start-waits). |
 
 OpenSSH returns the exit status from the helper when it receives one. The client itself returns `255` for SSH errors, including a failed login or the refused shell request when you give it no request to send.
 

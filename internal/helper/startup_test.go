@@ -67,6 +67,7 @@ func TestHelpNamesEveryOptionAndShowsExamples(t *testing.T) {
 			"      --management-listen address ",
 			"      --management-key file ",
 			"      --stop-timeout time ",
+			"Set the time before SIGKILL and the maximum restart wait",
 			"If a service is stopping, a start request waits for its process to end.",
 			"This wait has no fixed deadline.",
 			"After a stop or exit, the restart wait gives the previous process group",
