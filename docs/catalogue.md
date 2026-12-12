@@ -21,8 +21,7 @@ failed security check stops the command with exit code 1. You can
 still use `--offline` to see the verified copy.
 
 With Wi-Fi off and no other connection, a configured build shows the
-baseline. If the server replies that it is temporarily unavailable,
-choose the baseline with `prompt-jail module list --offline` or
+baseline. To choose it yourself, run `prompt-jail module list --offline` or
 `prompt-jail agent list --available --offline`.
 
 ## Reading JSON output
@@ -81,7 +80,7 @@ catalogue maintainer.
 | `signed catalogue is missing or malformed` or `signed catalogue exceeds the 16 MiB limit` | The full message about the missing, damaged or oversized download. |
 | `catalogue document has an unknown field at byte offset` or `catalogue must use schema 1 and contain a positive version and a definitions array` | The document error, including any number that locates the problem. |
 | `catalogue defines module "example" more than once` | The component kind and name. |
-| `the file "requirements.txt" is missing` or `no step references the file` | The definition number and any file name shown. |
+| `the file "requirements.txt" is missing`, `no step references the file` or `the catalogue contains a file that no step references` | The definition number and any file name shown. |
 | `catalogue definition 1 is invalid` | The definition number and the listed problems. |
 
 </details>
