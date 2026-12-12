@@ -313,7 +313,7 @@ func TestWorkstationListenerLossReportsTailnetRestart(t *testing.T) {
 	close(tailnet.done)
 	inbound := inboundAccess{server: workstation, tailnet: tailnet}
 	var stderr bytes.Buffer
-	inbound.retireStopped(&stderr, retryInbound)
+	inbound.retireStopped(&stderr, inbound.retryHint())
 	if ctx.Err() == nil || !strings.Contains(stderr.String(), "Restart with a fresh Tailscale auth key") {
 		t.Error("listener failure must stop Tailscale and explain how to restore access")
 	}
@@ -497,4 +497,22 @@ func TestTailscaleFailureGuidanceIsPrivate(t *testing.T) {
 			t.Errorf("expected safe advice about %q", tc.want)
 		}
 	}
+}
+
+func TestWorkstationListenerFailureDoesNotWaitForTailscaleCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		workstation := &stoppedListener{done: make(chan struct{})}
+		close(workstation.done)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		stalled := &tailscaleAccess{cancel: cancel, done: make(chan struct{})}
+		inbound := inboundAccess{server: workstation, tailnet: stalled}
+		start := time.Now()
+		inbound.retireStopped(io.Discard, inbound.retryHint())
+		if time.Since(start) != 0 || !workstation.closed || ctx.Err() == nil {
+			t.Error("listener loss must close access without waiting for library cleanup")
+		}
+		close(stalled.done)
+		inbound.close()
+	})
 }

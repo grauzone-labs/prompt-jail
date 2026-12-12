@@ -107,7 +107,7 @@ func (a *tailscaleAccess) recovery() string {
 	if a.key != "" {
 		return " Tailscale enrollment waits for inbound access. If the key expires, restart with a fresh Tailscale auth key."
 	}
-	return " Tailscale access is closed. " + restartTailscale
+	return " " + restartTailscale
 }
 
 func (a *tailscaleAccess) start(server accessListener, stderr io.Writer) <-chan string {
@@ -145,20 +145,22 @@ func (a *tailscaleAccess) start(server accessListener, stderr io.Writer) <-chan 
 	return ready
 }
 
-// stop cancels the sole attempt and reports whether cleanup is pending.
+// stop cancels the sole attempt without waiting for node cleanup.
 // Remember the attempt for reload diagnostics after the workstation listener stops.
-func (a *tailscaleAccess) stop() bool {
+func (a *tailscaleAccess) stop() {
 	if a == nil || a.cancel == nil {
-		return false
+		return
 	}
 	a.cancel()
 	a.cancel = nil
-	return true
 }
 
 // Give tsnet its five-second shutdown window plus a margin. An unresponsive
 // library must not hold up the gateway after the access server has closed.
 func (a *tailscaleAccess) waitForCleanup() {
+	if a == nil || a.done == nil {
+		return
+	}
 	select {
 	case <-a.done:
 	case <-time.After(6 * time.Second):

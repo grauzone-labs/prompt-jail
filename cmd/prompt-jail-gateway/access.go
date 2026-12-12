@@ -42,12 +42,17 @@ func (a *inboundAccess) done() <-chan struct{} {
 }
 
 func (a *inboundAccess) close() {
+	a.stopServing()
+	a.tailnet.waitForCleanup()
+}
+
+// On listener loss the event loop must remain available for reloads,
+// termination and audit failures. Only process shutdown waits for cleanup.
+func (a *inboundAccess) stopServing() {
 	if a.server == nil {
 		return
 	}
-	if a.tailnet.stop() {
-		defer a.tailnet.waitForCleanup()
-	}
+	a.tailnet.stop()
 	a.announcement = nil
 	a.server.Close()
 	a.server = nil
@@ -55,6 +60,11 @@ func (a *inboundAccess) close() {
 
 const retryInbound = "Egress is running. Resolve the error and send SIGHUP to retry inbound access."
 const retryingInbound = "Retrying inbound access on this SIGHUP."
+
+// A reload already in progress reports Tailscale recovery with its outcome.
+func (a *inboundAccess) retryHint() string {
+	return retryInbound + a.tailnet.recovery()
+}
 
 func reportInboundClosed(stderr io.Writer, cause error, recovery string) {
 	fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s. %s\n", terminal.Line(fmt.Sprint(cause)), recovery)
@@ -66,8 +76,7 @@ func (a *inboundAccess) retireStopped(stderr io.Writer, recovery string) {
 	select {
 	case <-a.done():
 		cause := a.server.Err()
-		recovery += a.tailnet.recovery()
-		a.close()
+		a.stopServing()
 		reportInboundClosed(stderr, cause, recovery)
 	default:
 	}

@@ -378,7 +378,7 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join ta
 			return
 		}
 		if inbound.server == nil {
-			reportInboundClosed(stderr, problem, retryInbound+inbound.tailnet.recovery())
+			reportInboundClosed(stderr, problem, inbound.retryHint())
 		} else {
 			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s. The previous access policy remains in effect.\n", terminal.Line(problem.Error()))
 		}
@@ -416,9 +416,9 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join ta
 		case line := <-inbound.announcement:
 			announceAccess(stdout, stderr, "Tailscale access", line)
 		case <-inbound.done():
-			inbound.retireStopped(stderr, retryInbound)
+			inbound.retireStopped(stderr, inbound.retryHint())
 		case <-g.Failed():
-			inbound.close()
+			inbound.stopServing()
 			return reportGatewayFailure(stderr, g.Err())
 		}
 	}

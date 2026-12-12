@@ -5,9 +5,12 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"net"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -53,6 +56,42 @@ func TestTailnetOnlyServesRegisteredPorts(t *testing.T) {
 	if err != nil || prefs == nil || len(prefs.AdvertiseRoutes) != 0 || prefs.ExitNodeID != "" || prefs.ExitNodeIP.IsValid() {
 		t.Fatal("expected a node without advertised routes or an exit node")
 	}
+	checkTailnetHandlers(t, gateway)
+
+	// Give the peer a route to a stand-in for the agent container. The
+	// gateway itself still advertises nothing and must reject this traffic.
+	status, err := client.Status(ctx)
+	if err != nil || status.Self == nil {
+		t.Fatal("cannot read the gateway node status")
+	}
+	internal := netip.MustParseAddr("127.0.0.2")
+	route := netip.PrefixFrom(internal, 32)
+	control.SetSubnetRoutes(status.Self.PublicKey, []netip.Prefix{route})
+	peer := newTailscaleNode(t.TempDir(), "peer", rand.Text())
+	peer.ControlURL = control.HTTPTestServer.URL
+	defer peer.Close()
+	peerStatus, err := peer.Up(ctx)
+	if err != nil {
+		t.Fatal("failed to start fake peer")
+	}
+	target := peerStatus.Peer[status.Self.PublicKey]
+	if target == nil || target.AllowedIPs == nil || !slices.Contains(target.AllowedIPs.AsSlice(), route) {
+		t.Fatal("fake peer did not receive the internal test route")
+	}
+	v4, _ := gateway.TailscaleIPs()
+	// Use only the peer's userspace stack, never the system dialer.
+	fromPeer := peer.Sys().Netstack.Get().(*netstack.Impl)
+	access, err := fromPeer.DialContextTCP(ctx, netip.AddrPortFrom(v4, 7000))
+	if err != nil {
+		t.Fatal("fake peer could not reach the registered port")
+	}
+	access.Close()
+	checkNoForwarding(t, ctx, fromPeer, v4, netip.MustParseAddr("127.0.0.1"))
+	checkNoForwarding(t, ctx, fromPeer, internal, internal)
+}
+
+func checkTailnetHandlers(t *testing.T, gateway *tsnet.Server) {
+	t.Helper()
 	stack, ok := gateway.Sys().Netstack.Get().(*netstack.Impl)
 	if !ok || stack.GetTCPHandlerForFlow == nil || stack.GetUDPHandlerForFlow == nil {
 		t.Fatal("expected tsnet to intercept TCP and UDP")
@@ -87,6 +126,55 @@ func TestTailnetOnlyServesRegisteredPorts(t *testing.T) {
 		if handle, intercept := stack.GetUDPHandlerForFlow(src, unused); !intercept || handle != nil {
 			t.Error("unmatched UDP flow was not rejected")
 		}
+	}
+}
+
+// Keep actual TCP and UDP sockets open so that a fallback to forwarding
+// cannot look like the successful refusal of an unused port.
+func checkNoForwarding(t *testing.T, ctx context.Context, peer *netstack.Impl, destination, local netip.Addr) {
+	t.Helper()
+	tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: local.AsSlice()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: local.AsSlice()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	datagrams, err := peer.DialContextUDP(ctx, netip.AddrPortFrom(destination, udp.LocalAddr().(*net.UDPAddr).AddrPort().Port()))
+	if err != nil {
+		t.Fatal("cannot open peer UDP socket")
+	}
+	defer datagrams.Close()
+	if _, err := datagrams.Write([]byte("test")); err != nil {
+		t.Fatal("cannot send peer datagram")
+	}
+	probe, stop := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer stop()
+	conn, err := peer.DialContextTCP(probe, netip.AddrPortFrom(destination, tcp.Addr().(*net.TCPAddr).AddrPort().Port()))
+	if err == nil {
+		conn.Close()
+		t.Errorf("peer reached unregistered TCP port on %v", destination)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("test deadline expired before finishing probes")
+	}
+	if err := udp.SetReadDeadline(time.Now().Add(150 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := udp.ReadFromUDP(make([]byte, 16)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("unexpected UDP forwarding to %v or read failure", local)
+	}
+	if err := tcp.SetDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if conn, err := tcp.Accept(); err == nil {
+		conn.Close()
+		t.Errorf("unexpected TCP forwarding to %v", local)
+	} else if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal(err)
 	}
 }
 
