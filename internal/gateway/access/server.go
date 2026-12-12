@@ -51,6 +51,7 @@ type Policy struct {
 // Server serves the reverse proxy and user-facing SSH on one listener.
 type Server struct {
 	endpoints   EndpointConfig
+	history     *RouteHistory
 	agentDialer net.Dialer
 	listener    net.Listener
 	http        *http.Server
@@ -111,11 +112,12 @@ type Reservations interface {
 // interface. The backend must keep that interface unreachable from the agent
 // container. Start requires the gateway's reservations and refuses to open
 // either service when the network mode disables inbound access.
-func Start(config Config, reserved Reservations) (*Server, error) {
+// Pass the same non-nil history for every listener in this gateway process.
+func Start(config Config, reserved Reservations, history *RouteHistory) (*Server, error) {
 	if reserved == nil || !reserved.PermitsInbound() {
 		return nil, errors.New("inbound access requires gateway reservations in allowlist or full mode")
 	}
-	s, err := newServer(config)
+	s, err := newServer(config, history)
 	if err != nil {
 		return nil, err
 	}
@@ -128,6 +130,11 @@ func Start(config Config, reserved Reservations) (*Server, error) {
 	listener, err := listenForAccess(s.endpoints.Listen, reserved)
 	if err != nil {
 		return nil, fmt.Errorf("cannot listen for inbound access: %w", err)
+	}
+	// Only claim names once the listener has successfully bound.
+	if err := history.bind(s.endpoints.AgentContainer, s.policy.routes, config.Token); err != nil {
+		listener.Close()
+		return nil, err
 	}
 	s.listener = limitConnections(listener, s.endpoints.AgentContainer)
 	go func() {
@@ -158,19 +165,23 @@ func listenForAccess(address netip.AddrPort, reserved Reservations) (*net.TCPLis
 }
 
 // newServer validates the complete file before Start opens a listener.
-func newServer(config Config) (*Server, error) {
-	fixed := config.EndpointConfig.normalized()
-	if !validAddress(fixed.Listen.Addr()) {
+func newServer(config Config, history *RouteHistory) (*Server, error) {
+	if history == nil {
+		return nil, errors.New("inbound access requires the gateway's route history")
+	}
+	endpoints := config.EndpointConfig.normalized()
+	if !validAddress(endpoints.Listen.Addr()) {
 		return nil, errors.New("listen needs a loopback or unicast IP address, without a zone or link-local address")
 	}
-	if !validAddress(fixed.AgentContainer) {
+	if !validAddress(endpoints.AgentContainer) {
 		return nil, errors.New("agent_container needs a loopback or unicast IP address, without a zone or link-local address")
 	}
-	if fixed.Listen.Addr() == fixed.AgentContainer {
+	if endpoints.Listen.Addr() == endpoints.AgentContainer {
 		return nil, errors.New("listen and agent_container need different IP addresses")
 	}
 	s := &Server{
-		endpoints:   fixed,
+		endpoints:   endpoints,
+		history:     history,
 		agentDialer: net.Dialer{Timeout: dialTimeout},
 		active:      make(map[*http.Request]activeRequest),
 		done:        make(chan struct{}),
@@ -182,9 +193,11 @@ func newServer(config Config) (*Server, error) {
 		ResponseHeaderTimeout:  headerTimeout,
 		MaxResponseHeaderBytes: 64 << 10,
 	}
-	if err := s.applyPolicy(config.Policy); err != nil {
+	policy, err := s.compilePolicy(config.Policy)
+	if err != nil {
 		return nil, err
 	}
+	s.policy = policy
 	s.http = &http.Server{
 		Handler:                      http.HandlerFunc(s.serveHTTP),
 		ReadHeaderTimeout:            headerTimeout,
@@ -239,24 +252,43 @@ var (
 )
 
 // Update applies a complete access policy, leaving the previous policy in
-// place if validation fails. A change to a token or route that authorized
-// an active request closes that connection.
+// place if validation fails. A tool name cannot move to another destination.
+// Removing a route or rotating the token closes affected connections.
 func (s *Server) Update(config Config) error {
-	next := config.EndpointConfig.normalized()
+	endpoints := config.EndpointConfig.normalized()
 	var changed []string
-	if next.Listen != s.endpoints.Listen {
+	if endpoints.Listen != s.endpoints.Listen {
 		changed = append(changed, "listen")
 	}
-	if next.AgentContainer != s.endpoints.AgentContainer {
+	if endpoints.AgentContainer != s.endpoints.AgentContainer {
 		changed = append(changed, "agent_container")
 	}
-	if next.UserFacingSSHPort != s.endpoints.UserFacingSSHPort {
+	if endpoints.UserFacingSSHPort != s.endpoints.UserFacingSSHPort {
 		changed = append(changed, "user_facing_ssh_port")
 	}
 	if len(changed) != 0 {
 		return fmt.Errorf("cannot change %s while the access listener is open. Restart the gateway to apply the change", strings.Join(changed, ", "))
 	}
-	return s.applyPolicy(config.Policy)
+	next, err := s.compilePolicy(config.Policy)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return net.ErrClosed
+	}
+	if err := s.history.bind(s.endpoints.AgentContainer, next.routes, config.Token); err != nil {
+		return err
+	}
+	for _, request := range s.active {
+		if next.token != s.policy.token || next.routeFor(request.host).port != s.policy.routeFor(request.host).port {
+			request.cancel()
+			request.conn.Close()
+		}
+	}
+	s.policy = next
+	return nil
 }
 
 // toolHostName restricts routes and sign-in challenges to the same loopback
@@ -272,15 +304,12 @@ func toolHostName(host string) (string, error) {
 	return name, nil
 }
 
-// applyPolicy compiles the replacement before taking the lock. The old
-// policy and its active connections stay intact if validation fails. A
-// successful replacement revokes connections whose access has changed.
-func (s *Server) applyPolicy(settings Policy) error {
+func (s *Server) compilePolicy(settings Policy) (compiledPolicy, error) {
 	if settings.Token == "" {
-		return errors.New("the token field is required in the access configuration")
+		return compiledPolicy{}, errors.New("the token field is required in the access configuration")
 	}
 	if !tokenPattern.MatchString(settings.Token) {
-		return errors.New("the token field must have 32 to 256 URL-safe letters, digits, hyphens or underscores")
+		return compiledPolicy{}, errors.New("the token field must have 32 to 256 URL-safe letters, digits, hyphens or underscores")
 	}
 	next := compiledPolicy{
 		token:  sha256.Sum256([]byte(settings.Token)),
@@ -294,38 +323,25 @@ func (s *Server) applyPolicy(settings Policy) error {
 		routeName := strings.ReplaceAll(host, settings.Token, "<access token>")
 		name, err := toolHostName(host)
 		if err != nil {
-			return fmt.Errorf("access route %q %w", routeName, err)
+			return compiledPolicy{}, fmt.Errorf("access route %q %w", routeName, err)
 		}
 		if port == 0 {
-			return fmt.Errorf("access route %q needs a nonzero port", routeName)
+			return compiledPolicy{}, fmt.Errorf("access route %q needs a nonzero port", routeName)
 		}
 		if port == s.endpoints.UserFacingSSHPort {
-			return fmt.Errorf("access route %q needs a different port from user_facing_ssh_port", routeName)
+			return compiledPolicy{}, fmt.Errorf("access route %q needs a different port from user_facing_ssh_port", routeName)
 		}
 		if previous, present := routeNames[name]; present {
-			return fmt.Errorf("access routes %q and %q name the same host after ignoring case and a trailing dot", previous, routeName)
+			return compiledPolicy{}, fmt.Errorf("access routes %q and %q name the same host after ignoring case and a trailing dot", previous, routeName)
 		}
 		routeNames[name] = routeName
 		next.routes[name] = route{port, s.proxy(port)}
 	}
 	if settings.UserFacingSSH {
 		if s.endpoints.UserFacingSSHPort == 0 {
-			return errors.New("set user_facing_ssh_port to enable user-facing SSH. If the access listener is already open, restart the gateway to apply the port setting")
+			return compiledPolicy{}, errors.New("set user_facing_ssh_port to enable user-facing SSH. If the access listener is already open, restart the gateway to apply the port setting")
 		}
 		next.userFacingSSH = route{s.endpoints.UserFacingSSHPort, http.HandlerFunc(s.serveUserFacingSSH)}
 	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed {
-		return net.ErrClosed
-	}
-	for _, request := range s.active {
-		if next.token != s.policy.token || next.routeFor(request.host).port != s.policy.routeFor(request.host).port {
-			request.cancel()
-			request.conn.Close()
-		}
-	}
-	s.policy = next
-	return nil
+	return next, nil
 }

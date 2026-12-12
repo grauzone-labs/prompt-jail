@@ -56,7 +56,7 @@ func TestAccessChecksReservationsBeforeServing(t *testing.T) {
 		{testReservations{address: config.AgentContainer}, "agent_container cannot use"},
 		{testReservations{port: config.Listen.Port()}, "listen port is reserved"},
 	} {
-		server, err := Start(config, tc.reserved)
+		server, err := Start(config, tc.reserved, new(RouteHistory))
 		if server != nil {
 			server.Close()
 		}
@@ -68,7 +68,7 @@ func TestAccessChecksReservationsBeforeServing(t *testing.T) {
 
 func listenAccess(t *testing.T, config Config) *Server {
 	t.Helper()
-	server, err := Start(config, testReservations{})
+	server, err := Start(config, testReservations{}, new(RouteHistory))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestAccessTokenLengthBoundaries(t *testing.T) {
 		t.Run(fmt.Sprint(tc.length), func(t *testing.T) {
 			config := testConfig()
 			config.Token = strings.Repeat("a", tc.length)
-			server, err := Start(config, testReservations{})
+			server, err := Start(config, testReservations{}, new(RouteHistory))
 			if server != nil {
 				t.Cleanup(server.Close)
 			}
@@ -297,7 +297,7 @@ func newToolRequest(t *testing.T, server *Server, path string) *http.Request {
 }
 
 func TestAccessBoundsDialTime(t *testing.T) {
-	server, err := newServer(testConfig())
+	server, err := newServer(testConfig(), new(RouteHistory))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,7 @@ func TestAccessBoundsDialTime(t *testing.T) {
 }
 
 func TestAccessBoundsIdleConnections(t *testing.T) {
-	server, err := newServer(testConfig())
+	server, err := newServer(testConfig(), new(RouteHistory))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestToolRoutesCannotUseTheUserFacingSSHPort(t *testing.T) {
 func TestAccessReloadNamesChangedEndpointFields(t *testing.T) {
 	config := testConfig()
 	config.UserFacingSSHPort = 2222
-	server, err := newServer(config)
+	server, err := newServer(config, new(RouteHistory))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,6 +364,142 @@ func TestAccessReloadNamesChangedEndpointFields(t *testing.T) {
 	next.Listen = netip.MustParseAddrPort("127.0.0.4:7000")
 	next.AgentContainer = netip.MustParseAddr("127.0.0.5")
 	check(next, "listen, agent_container, user_facing_ssh_port")
+	if err := server.Update(config); err != nil {
+		t.Fatalf("unchanged endpoints: %v", err)
+	}
+}
+
+func TestAccessRejectsMissingRouteHistory(t *testing.T) {
+	server, err := Start(testConfig(), testReservations{}, nil)
+	if server != nil {
+		server.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "route history") {
+		t.Fatalf("missing route history error = %v", err)
+	}
+}
+
+func TestAccessKeepsToolNamesAcrossListenerRestarts(t *testing.T) {
+	var history RouteHistory
+	cfg := testConfig()
+	cfg.Routes = map[string]uint16{requestHostName: 8080}
+	server, err := Start(cfg, testReservations{}, &history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+	cfg.AgentContainer = netip.MustParseAddr("127.0.0.4")
+	server, err = Start(cfg, testReservations{}, &history)
+	if server != nil {
+		server.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "agent container address or port") || !strings.Contains(err.Error(), "new host name") {
+		t.Fatalf("reopened on a different agent container address: %v", err)
+	}
+	cfg.Routes = map[string]uint16{"fresh.localhost": 8080}
+	server, err = Start(cfg, testReservations{}, &history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Close()
+}
+
+func TestAccessBoundsToolNameHistoryWithoutEviction(t *testing.T) {
+	config := testConfig()
+	server := listenAccess(t, config)
+	for batch := range 4 {
+		config.Routes = make(map[string]uint16)
+		for i := range 1024 {
+			config.Routes[fmt.Sprintf("tool%d.localhost", batch*1024+i)] = 8080
+		}
+		if err := server.Update(config); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config.Routes = map[string]uint16{"new.localhost": 8080}
+	if err := server.Update(config); err == nil || !strings.Contains(err.Error(), "4096") {
+		t.Fatalf("extra name error = %v, want the history limit", err)
+	}
+	config.Routes = map[string]uint16{"tool0.localhost": 9090}
+	if err := server.Update(config); err == nil || !strings.Contains(err.Error(), "new host name") {
+		t.Fatalf("first name lost its binding: %v", err)
+	}
+	config.Routes["tool0.localhost"] = 8080
+	if err := server.Update(config); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAccessRetargetDiagnosticNamesTheHostButHidesTheToken(t *testing.T) {
+	config := testConfig()
+	config.Token = "MixedCaseSecretForTheToolWithAtLeast32Chars"
+	name := config.Token + ".sandbox.localhost"
+	config.Routes = map[string]uint16{name: 8080, "other.localhost": 8081}
+	server := listenAccess(t, config)
+	config.Routes[name] = 9000
+	err := server.Update(config)
+	if err == nil || !strings.Contains(err.Error(), `"<access token>.sandbox.localhost"`) ||
+		strings.Contains(strings.ToLower(err.Error()), strings.ToLower(config.Token)) {
+		t.Error("retarget error should identify the rejected host and redact the token")
+	}
+}
+
+func TestAccessRefusesToRetargetToolNames(t *testing.T) {
+	first := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "first")
+	}))
+	second := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "second")
+	}))
+	firstPort := first.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
+	secondPort := second.Listener.Addr().(*net.TCPAddr).AddrPort().Port()
+	server := proxyAccessTo(t, first)
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	check := func(host, token string, status int, want string) {
+		t.Helper()
+		req := newToolRequest(t, server, "/")
+		req.Host = host
+		req.SetBasicAuth("prompt-jail", token)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != status || !strings.Contains(string(body), want) {
+			t.Errorf("%s returned %d %q, %v, want %d containing %q", host, resp.StatusCode, body, err, status, want)
+		}
+	}
+	const fresh = "fresh.sandbox.localhost"
+	next := testConfig()
+	next.Token = "replacement-token-with-at-least-32-characters"
+	next.Routes = map[string]uint16{"EDITOR.Sandbox.Localhost.": secondPort, fresh: firstPort}
+	reject := func() {
+		t.Helper()
+		if err := server.Update(next); err == nil || !strings.Contains(err.Error(), "new host name") ||
+			!strings.Contains(err.Error(), `"editor.sandbox.localhost"`) {
+			t.Fatalf("retarget error = %v, want a request for a new host name", err)
+		}
+	}
+	reject()
+	check(requestHostName, testToken, 200, "first")
+	check(fresh, testToken, 404, "")
+	check(requestHostName, next.Token, 401, "")
+
+	removed := next
+	removed.Routes = nil
+	if err := server.Update(removed); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+	check(requestHostName, next.Token, 404, "")
+	next.Routes = map[string]uint16{requestHostName: firstPort, fresh: secondPort}
+	if err := server.Update(next); err != nil {
+		t.Fatal(err)
+	}
+	check(requestHostName, next.Token, 200, "first")
+	check(fresh, next.Token, 200, "second")
 }
 
 func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {

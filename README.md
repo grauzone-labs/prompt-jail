@@ -299,7 +299,7 @@ The configuration is a JSON object in a regular file accessible only by its owne
 | `agent_container` | When the access listener opens | The agent container's IP address on its internal network. |
 | `user_facing_ssh_port` | When the access listener opens | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable user-facing SSH. |
 | `token` | Reload | The per-sandbox token for inbound requests. |
-| `routes` | Reload | A map from each tool's `.localhost` host name to the port its service listens on in the agent container. |
+| `routes` | Reload | Map each tool's `.localhost` host name to its service port in the agent container. Use a new name to change the destination. |
 | `user_facing_ssh` | Reload | Whether the user-facing SSH relay is enabled. Defaults to `false`. |
 
 Each complete access configuration requires `listen`, `agent_container` and `token`. Keep the following addresses and ports separate.
@@ -389,7 +389,13 @@ The gateway returns `200 Connection Established` when the relay is enabled and i
 
 #### Changing the access configuration
 
-To add or remove a route, rotate the token, or switch user-facing SSH on or off, write a new mode-0600 file in the same directory and move it over the old file. Send the gateway `SIGHUP` after startup prints the egress listeners. A successful reload is silent when the access listener is already open. Rejected updates leave the last access policy in effect and print a diagnostic. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests, including user-facing SSH tunnels. Disabling user-facing SSH closes its tunnels.
+To add or remove a route, rotate the token, or switch user-facing SSH on or off, write a new mode-0600 file in the same directory and move it over the old file. Send the gateway `SIGHUP` after startup prints the egress listeners. A successful reload is silent when the access listener is already open. Rejected updates leave the last access policy in effect and print a diagnostic. Removing a route closes its active requests, including upgrades. Rotating the token closes all active requests, including user-facing SSH tunnels. Disabling user-facing SSH closes its tunnels.
+
+To move a tool to a different port, remove its old route and add a fresh host name for the new port in the same file. Each gateway process remembers the first agent container IP address and port for each host name, ignoring case and a trailing dot. It rejects the whole update if a name changes destination, even after route removal or token rotation. You can restore the same name at its original destination. The process remembers up to 4096 distinct names and refuses additional names without forgetting earlier ones.
+
+If the access listener fails and you reopen it with a different `agent_container` IP address in the same process, use fresh names for all routes. Any name bound to the old address keeps the listener from reopening.
+
+After restarting the gateway process, you can keep a name for the same service in the same sandbox. Give a different service a fresh name, even if it takes over the same address and port. The gateway cannot detect that replacement or remember bindings across processes. Reloading or restarting does not clear browser data. Tool authors should use host-only cookies because cookies scoped to a parent domain can reach sibling tool names.
 
 In `allowlist` and `full` modes, a missing or invalid access file leaves egress running, including any dedicated ports. A failure of the access listener while running also leaves egress available. Supply a valid file and send `SIGHUP` to open inbound access. The gateway prints `Listening for access on …` when it opens that listener. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
 

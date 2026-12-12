@@ -18,7 +18,7 @@ import (
 
 // startOrReloadAccess opens the listener on first load, or applies the
 // file to the running listener. A rejected file keeps the previous server.
-func startOrReloadAccess(path string, egress *gateway.Gateway, inbound *access.Server) (*access.Server, error) {
+func startOrReloadAccess(path string, egress *gateway.Gateway, inbound *access.Server, history *access.RouteHistory) (*access.Server, error) {
 	config, err := readAccessFile(path)
 	if err != nil {
 		return inbound, err
@@ -27,7 +27,7 @@ func startOrReloadAccess(path string, egress *gateway.Gateway, inbound *access.S
 		// Update rejects any change to the already checked endpoints.
 		return inbound, inbound.Update(config)
 	}
-	return access.Start(config, egress)
+	return access.Start(config, egress, history)
 }
 
 // readAccessFile reads the private JSON file without echoing its values.

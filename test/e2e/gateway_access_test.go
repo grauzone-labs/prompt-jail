@@ -282,6 +282,12 @@ func TestGatewayAccessRoutesChangeWhileRunning(t *testing.T) {
 	if status, body := requestGatewayAccess(t, client, g, "first.sandbox.localhost", testAccessToken); status != http.StatusOK || body != "first service" {
 		t.Fatalf("previous route after rejected reload = (%d, %q), want (200, first service)", status, body)
 	}
+	config.Routes = map[string]uint16{"First.Sandbox.Localhost.": second.Port()}
+	reloadGatewayAccess(t, g, path, config)
+	g.waitDiagnostic(t, "Use a new host name for the new destination. The previous access policy remains in effect.", 1)
+	if status, body := requestGatewayAccess(t, client, g, "first.sandbox.localhost", testAccessToken); status != http.StatusOK || body != "first service" {
+		t.Fatalf("route after rejected port change = (%d, %q), want (200, first service)", status, body)
+	}
 	config.Routes = map[string]uint16{"Second.Sandbox.Localhost": second.Port()}
 	reloadGatewayAccess(t, g, path, config)
 	deadline = time.Now().Add(patience)

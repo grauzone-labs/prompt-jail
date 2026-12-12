@@ -5,7 +5,9 @@
 // One listener serves token-gated requests to configured host names and
 // carries user-facing SSH through authenticated CONNECT requests. CONNECT
 // relays the SSH bytes without interpreting them. Disabling user-facing
-// SSH, changing a route or rotating the token revokes affected connections.
+// SSH, removing a route or rotating the token revokes affected connections.
+// A gateway process binds up to 4096 distinct tool host names to their
+// original destinations, including names removed from the current policy.
 //
 // The listener serves up to 512 connections across both protocols. It
 // allows 10 seconds for request headers, 10 seconds to dial an upstream,

@@ -172,6 +172,8 @@ Use a different IP address from every --listen address.
 Choose a port separate from all egress ports. Keep both inbound addresses
 distinct from workstation service destinations. Inbound requests and
 user-facing SSH connections do not produce outbound audit events.
+Use a fresh tool host name for a different destination. Removing a route
+or rotating the token does not release its name for another destination.
 
 The standard egress ports are 53 for DNS, 443 for TLS and 80 for plain HTTP.
 With a port of 0 the system chooses a free one for each address.
@@ -335,6 +337,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	reportInboundClosed := func(err error) {
 		fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s. %s\n", terminal.Line(fmt.Sprint(err)), retryInbound)
 	}
+	var history access.RouteHistory
 	var inbound *access.Server
 	var inboundDone <-chan struct{}
 	announceInbound := func() {
@@ -349,7 +352,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			return
 		}
 		var problem error
-		inbound, problem = startOrReloadAccess(o.accessConfig, g, inbound)
+		inbound, problem = startOrReloadAccess(o.accessConfig, g, inbound, &history)
 		switch {
 		case problem == nil:
 			if inboundDone == nil {
