@@ -100,7 +100,7 @@ Some problems appear only when the program runs as the service's user. For examp
 | `running` | The service's process runs. |
 | `stopped` | The helper stopped the service on request. |
 | `exited` | The service's process ended although nobody asked for it. The helper does not start it again by itself. |
-| `failed` | The service could not start. The user or program may be missing, the program may have failed to run, or processes from the previous run may remain after the [restart wait](#requests) reaches `--stop-timeout`. |
+| `failed` | The service could not start. The user or program may be missing, the program may have failed to run, or processes from the previous run may remain after the [restart wait](#requests) reaches `--stop-timeout`. See [Investigate a restart timeout](#investigate-a-restart-timeout). |
 
 ### How a service ends
 
@@ -224,18 +224,30 @@ The exit status tells a program what happened, without reading the message:
 | `1` | The service could not be started. One line on stderr says why; the service is in the state `failed`. |
 | `2` | The request was not understood. Nothing changed. |
 | `3` | No service has the name in the request. |
-| `4` | The helper is shutting down. It ends waiting starts and refuses new `service start` requests, even if the service already runs. |
+| `4` | The helper is shutting down. It ends any `service start` still waiting for the previous run or its process group and refuses new starts, even if the service already runs. |
 
 OpenSSH returns the exit status from the helper when it receives one. The client itself returns `255` for SSH errors, including a failed login or the refused shell request when you give it no request to send.
 
-### Investigate a restart timeout
+## Investigate a restart timeout
+
+For example, suppose the previous run of `database` left a process in group 60. If the group still has members after the default [restart wait](#requests), `service start database` returns exit status `1`. The client receives this message on stderr and the helper logs the same line.
+
+```text
+prompt-jail-helper: service "database" could not be started: processes of the previous run remain in process group 60 after waiting 5s
+```
+
+If `database` is the only service, `service list` then returns this result.
+
+```json
+{"services":[{"name":"database","state":"failed","error":"processes of the previous run remain in process group 60 after waiting 5s"}]}
+```
 
 Use the `ps` command from procps to look for remaining processes. It must be installed where the helper runs. The management endpoint cannot run `ps`.
 
 - If you started the helper [by hand](#try-it-by-hand), run `ps -e -o pid,pgid,stat,comm` in another terminal on the same machine.
 - If you run the helper in a container, use the container's view of process IDs. For example, for a Podman container named `demo` with procps installed, run [`podman exec demo ps -e -o pid,pgid,stat,comm`](https://docs.podman.io/en/latest/markdown/podman-exec.1.html).
 
-Look for the process group ID from the error in the `PGID` column. A [`D` in `STAT`](https://man7.org/linux/man-pages/man1/ps.1.html#PROCESS_STATE_CODES) means an uninterruptible wait, often for disk I/O. The processes may have ended by the time you look.
+Look for the process group ID from the error in the `PGID` column. A [`D` in `STAT`](https://man7.org/linux/man-pages/man1/ps.1.html#PROCESS_STATE_CODES) means an uninterruptible wait, often for disk I/O. The processes may have ended by the time you look. Once the group is empty, try `service start` again.
 
 ## Try it by hand
 
@@ -362,7 +374,13 @@ go test ./internal/helper
 
 Most tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
 
-To simulate a delay during the account and program checks, the tests pause the helper while it checks the program. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To see the restart wait end when the group empties, the timeout expires or shutdown begins, run `go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup`.
+To simulate a delay during the account and program checks, the tests pause the helper while it checks the program. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To check the four restart cases, run the focused test.
+
+```sh
+go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup
+```
+
+The verbose output lists pass or fail for `empty`, `empty_at_deadline`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. See [Investigate a restart timeout](#investigate-a-restart-timeout) for the actual error and service state.
 
 The main reaping and signal tests, including the tests for restarts, slow program checks and stop signals during startup, run twice. The first run uses the helper as an ordinary process. The second runs the helper as process 1 of its own process namespace, as it would run in an agent container.
 
