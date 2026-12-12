@@ -1001,6 +1001,8 @@ func TestRuleBreachesAreFound(t *testing.T) {
 	replacing.Flags().String("output", "", "")
 	detached := named("detached", showsDryRun(recordingCommand(&ran, &dryRun)))
 	detached.SetContext(context.Background())
+	hooked := named("hooked", showsDryRun(recordingCommand(&ran, &dryRun)))
+	hooked.PostRun = func(_ *cobra.Command, _ []string) {}
 	for _, tc := range []struct {
 		command *cobra.Command
 		want    string
@@ -1029,6 +1031,10 @@ func TestRuleBreachesAreFound(t *testing.T) {
 			detached,
 			`"prompt-jail detached" changes something and its constructor called SetContext, so it lost the command line as typed and never runs`,
 		},
+		{
+			hooked,
+			`"prompt-jail hooked" changes something and "prompt-jail hooked" has a hook that would also run in a dry run`,
+		},
 	} {
 		t.Run(tc.command.Name(), func(t *testing.T) {
 			newRootCommand().AddCommand(tc.command)
@@ -1039,6 +1045,18 @@ func TestRuleBreachesAreFound(t *testing.T) {
 				t.Errorf("ruleBreaches =\n%s\nwant\n%s", strings.Join(got, "\n"), tc.want)
 			}
 		})
+	}
+}
+
+func TestRuleBreachesFindARootPostRunHook(t *testing.T) {
+	root := newRootCommand()
+	root.PersistentPostRun = func(_ *cobra.Command, _ []string) {}
+	cmd := showsDryRun(&cobra.Command{Use: "change"})
+	root.AddCommand(cmd)
+
+	want := `"prompt-jail change" changes something and "prompt-jail" has a hook that would also run in a dry run`
+	if got := ruleBreaches(cmd); !slices.Equal(got, []string{want}) {
+		t.Errorf("ruleBreaches = %q, want %q", got, want)
 	}
 }
 
@@ -1062,6 +1080,16 @@ func ruleBreaches(cmd *cobra.Command) []string {
 	if !readsOnly && cmd.Context() != nil {
 		// Before a run, only a constructor can have given cmd a context.
 		breach("changes something and its constructor called SetContext, so it lost the command line as typed and never runs")
+	}
+	if !readsOnly {
+		for parent := cmd; parent != nil; parent = parent.Parent() {
+			// The root's PersistentPreRunE only checks the command line.
+			if parent.PreRun != nil || parent.PreRunE != nil || parent.PersistentPreRun != nil ||
+				(parent.HasParent() && parent.PersistentPreRunE != nil) ||
+				parent.PostRun != nil || parent.PostRunE != nil || parent.PersistentPostRun != nil || parent.PersistentPostRunE != nil {
+				breaches = append(breaches, fmt.Sprintf("%q changes something and %q has a hook that would also run in a dry run", cmd.CommandPath(), parent.CommandPath()))
+			}
+		}
 	}
 	if cmd.HasParent() {
 		if cmd.HasPersistentFlags() {

@@ -81,6 +81,9 @@ the same fields as a doctor check and a "shared" flag.` + backendNamesHelp(regis
 					return newUsageError(cmd, "setup requires --backend on this operating system. %s", backendNamesHint)
 				}
 			}
+			if err := registry.validateRegistrations([]backendRegistration{selected}); err != nil {
+				return err
+			}
 			return registry.runSetup(cmd, options, selected, yes, canPrompt)
 		},
 	})

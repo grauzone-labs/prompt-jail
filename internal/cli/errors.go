@@ -36,11 +36,13 @@ func newUsageError(cmd *cobra.Command, format string, args ...any) error {
 // as a file with several problems: printError writes the summary and, below
 // it, every detail on a line of its own.
 type detailedError struct {
+	cause   error
 	summary string
 	details []string
 }
 
 func (e *detailedError) Error() string { return e.summary }
+func (e *detailedError) Unwrap() error { return e.cause }
 
 // optionError words an option the command line got wrong. cobra passes the
 // error of pflag, its option parser, whose messages speak of "flags" and

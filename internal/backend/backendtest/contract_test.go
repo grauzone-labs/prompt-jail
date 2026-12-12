@@ -49,12 +49,83 @@ var errRefused = errors.New("refused")
 
 var deviations = []deviation{
 	{
+		does:   "starts a sandbox by identifier alone",
+		breaks: "Start and Stop refuse a different sandbox name without changing the sandbox",
+		deviate: func(b *fake.Backend) backend.Backend {
+			return deviant{Backend: b, start: func(ctx context.Context, id backend.ID) error {
+				return b.Start(ctx, id, scenarioName(id))
+			}}
+		},
+	},
+	{
+		does:   "reports the same name for every sandbox",
+		breaks: "Status reports each sandbox's name and identifier",
+		deviate: func(b *fake.Backend) backend.Backend {
+			return deviant{Backend: b, status: func(ctx context.Context, id backend.ID) (backend.Status, error) {
+				status, err := b.Status(ctx, id)
+				status.Name = "contract-sandbox"
+				return status, err
+			}}
+		},
+	},
+	{
+		does:   "reports the wrong identifier for every sandbox",
+		breaks: "Status reports each sandbox's name and identifier",
+		deviate: func(b *fake.Backend) backend.Backend {
+			return deviant{Backend: b, status: func(ctx context.Context, id backend.ID) (backend.Status, error) {
+				status, err := b.Status(ctx, id)
+				status.ID = "wrong-id"
+				return status, err
+			}}
+		},
+	},
+	{
+		does:   "reports ErrNotFound on a matching delete retry while volumes remain",
+		breaks: "Delete keeps volumes by default, and removing them frees the identifier",
+		deviate: func(b *fake.Backend) backend.Backend {
+			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
+				if !options.RemoveVolumes {
+					if name, retained := b.VolumeName(id); retained && name == expected {
+						if _, err := b.Status(ctx, id); errors.Is(err, backend.ErrNotFound) {
+							return backend.ErrNotFound
+						}
+					}
+				}
+				return b.Delete(ctx, id, expected, options)
+			}}
+		},
+	},
+	{
+		does:   "ignores the name only when deleting retained volumes",
+		breaks: "Delete keeps volumes by default, and removing them frees the identifier",
+		deviate: func(b *fake.Backend) backend.Backend {
+			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
+				if _, err := b.Status(ctx, id); options.RemoveVolumes && errors.Is(err, backend.ErrNotFound) {
+					if name, retained := b.VolumeName(id); retained {
+						expected = name
+					}
+				}
+				return b.Delete(ctx, id, expected, options)
+			}}
+		},
+	},
+	{
+		does:   "removes volumes on every Delete regardless of the requested options",
+		breaks: "Delete keeps volumes by default, and removing them frees the identifier",
+		deviate: func(b *fake.Backend) backend.Backend {
+			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
+				options.RemoveVolumes = true
+				return b.Delete(ctx, id, expected, options)
+			}}
+		},
+	},
+	{
 		does:   "stops a sandbox during Status with a cancelled context",
 		breaks: "an operation whose context is done, cancelled or past its deadline fails with the error of the context and changes nothing",
 		deviate: func(b *fake.Backend) backend.Backend {
 			return deviant{Backend: b, status: func(ctx context.Context, id backend.ID) (backend.Status, error) {
 				if err := ctx.Err(); errors.Is(err, context.Canceled) {
-					_ = b.Stop(context.WithoutCancel(ctx), id)
+					_ = b.Stop(context.WithoutCancel(ctx), id, scenarioName(id))
 					return backend.Status{}, err
 				}
 				return b.Status(ctx, id)
@@ -77,10 +148,10 @@ var deviations = []deviation{
 				stop: func(ctx context.Context, id backend.ID) error {
 					if len(sharing) == 2 && slices.Contains(sharing, id) {
 						for _, other := range sharing {
-							_ = b.Stop(ctx, other)
+							_ = b.Stop(ctx, other, scenarioName(other))
 						}
 					}
-					return b.Stop(ctx, id)
+					return b.Stop(ctx, id, scenarioName(id))
 				},
 			}
 		},
@@ -106,7 +177,7 @@ var deviations = []deviation{
 				if err := b.Create(ctx, request); err != nil {
 					return err
 				}
-				return b.Start(ctx, request.ID)
+				return b.Start(ctx, request.ID, scenarioName(request.ID))
 			}}
 		},
 	},
@@ -139,13 +210,13 @@ var deviations = []deviation{
 				Backend: b,
 				stop: func(ctx context.Context, id backend.ID) error {
 					stopped.Store(id, true)
-					return b.Stop(ctx, id)
+					return b.Stop(ctx, id, scenarioName(id))
 				},
 				start: func(ctx context.Context, id backend.ID) error {
 					if _, was := stopped.Load(id); was {
 						return errRefused
 					}
-					return b.Start(ctx, id)
+					return b.Start(ctx, id, scenarioName(id))
 				},
 			}
 		},
@@ -158,7 +229,7 @@ var deviations = []deviation{
 				if status, err := b.Status(ctx, id); err == nil && status.Running {
 					return errRefused
 				}
-				return b.Start(ctx, id)
+				return b.Start(ctx, id, scenarioName(id))
 			}}
 		},
 	},
@@ -170,7 +241,7 @@ var deviations = []deviation{
 				if status, err := b.Status(ctx, id); err == nil && !status.Running {
 					return errRefused
 				}
-				return b.Stop(ctx, id)
+				return b.Stop(ctx, id, scenarioName(id))
 			}}
 		},
 	},
@@ -180,17 +251,17 @@ var deviations = []deviation{
 		deviate: func(b *fake.Backend) backend.Backend {
 			return deviant{Backend: b, start: func(ctx context.Context, id backend.ID) error {
 				if status, err := b.Status(ctx, id); err == nil && status.Running {
-					return b.Stop(ctx, id)
+					return b.Stop(ctx, id, scenarioName(id))
 				}
-				return b.Start(ctx, id)
+				return b.Start(ctx, id, scenarioName(id))
 			}}
 		},
 	},
 	{
 		does:   "reports that it deleted a sandbox and deletes nothing",
-		breaks: "Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one",
+		breaks: deleteEverythingRule,
 		deviate: func(b *fake.Backend) backend.Backend {
-			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID) error {
+			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID, _ backend.SandboxName, _ backend.DeleteOptions) error {
 				_, err := b.Status(ctx, id)
 				return err
 			}}
@@ -198,26 +269,26 @@ var deviations = []deviation{
 	},
 	{
 		does:   "refuses to delete a sandbox that runs",
-		breaks: "Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one",
+		breaks: deleteEverythingRule,
 		deviate: func(b *fake.Backend) backend.Backend {
-			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID) error {
+			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 				if status, err := b.Status(ctx, id); err == nil && status.Running {
 					return errRefused
 				}
-				return b.Delete(ctx, id)
+				return b.Delete(ctx, id, expected, options)
 			}}
 		},
 	},
 	{
 		does:   "keeps the identifier of a deleted sandbox taken",
-		breaks: "Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one",
+		breaks: deleteEverythingRule,
 		deviate: func(b *fake.Backend) backend.Backend {
 			var deleted sync.Map
 			return deviant{
 				Backend: b,
-				delete: func(ctx context.Context, id backend.ID) error {
+				delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 					deleted.Store(id, true)
-					return b.Delete(ctx, id)
+					return b.Delete(ctx, id, expected, options)
 				},
 				create: func(ctx context.Context, request backend.SandboxRequest) error {
 					if _, was := deleted.Load(request.ID); was {
@@ -233,7 +304,7 @@ var deviations = []deviation{
 		breaks: "Start, Stop, Delete and Status fail with ErrNotFound for a sandbox the backend does not have",
 		deviate: func(b *fake.Backend) backend.Backend {
 			return deviant{Backend: b, start: func(ctx context.Context, id backend.ID) error {
-				return ignore(b.Start(ctx, id), backend.ErrNotFound)
+				return ignore(b.Start(ctx, id, scenarioName(id)), backend.ErrNotFound)
 			}}
 		},
 	},
@@ -241,8 +312,8 @@ var deviations = []deviation{
 		does:   "reports that it deleted a sandbox it does not have",
 		breaks: "Start, Stop, Delete and Status fail with ErrNotFound for a sandbox the backend does not have",
 		deviate: func(b *fake.Backend) backend.Backend {
-			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID) error {
-				return ignore(b.Delete(ctx, id), backend.ErrNotFound)
+			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
+				return ignore(b.Delete(ctx, id, expected, options), backend.ErrNotFound)
 			}}
 		},
 	},
@@ -261,7 +332,7 @@ var deviations = []deviation{
 		breaks: "Start, Stop, Delete and Status fail with ErrNotFound for a sandbox the backend does not have",
 		deviate: func(b *fake.Backend) backend.Backend {
 			return deviant{Backend: b, stop: func(ctx context.Context, id backend.ID) error {
-				err := b.Stop(ctx, id)
+				err := b.Stop(ctx, id, scenarioName(id))
 				if errors.Is(err, backend.ErrNotFound) {
 					return errRefused
 				}
@@ -274,7 +345,7 @@ var deviations = []deviation{
 		breaks: "Create fails with ErrExists for an identifier that is taken, and leaves the sandbox that has it as it is",
 		deviate: func(b *fake.Backend) backend.Backend {
 			return deviant{Backend: b, create: func(ctx context.Context, request backend.SandboxRequest) error {
-				if err := b.Delete(ctx, request.ID); err != nil && !errors.Is(err, backend.ErrNotFound) {
+				if err := b.Delete(ctx, request.ID, request.EffectiveName(), backend.DeleteOptions{RemoveVolumes: true}); err != nil && !errors.Is(err, backend.ErrNotFound) {
 					return err
 				}
 				return b.Create(ctx, request)
@@ -301,7 +372,7 @@ var deviations = []deviation{
 			return deviant{Backend: b, create: func(ctx context.Context, request backend.SandboxRequest) error {
 				err := b.Create(ctx, request)
 				if errors.Is(err, backend.ErrExists) {
-					_ = b.Stop(ctx, request.ID)
+					_ = b.Stop(ctx, request.ID, scenarioName(request.ID))
 				}
 				return err
 			}}
@@ -314,9 +385,9 @@ var deviations = []deviation{
 			all := &created{}
 			return deviant{Backend: b, create: all.record(b), start: func(ctx context.Context, id backend.ID) error {
 				for _, each := range all.ids() {
-					_ = b.Start(ctx, each)
+					_ = b.Start(ctx, each, scenarioName(each))
 				}
-				return b.Start(ctx, id)
+				return b.Start(ctx, id, scenarioName(id))
 			}}
 		},
 	},
@@ -325,10 +396,10 @@ var deviations = []deviation{
 		breaks: "an operation on one sandbox leaves every other sandbox as it is, also one whose identifier is much the same",
 		deviate: func(b *fake.Backend) backend.Backend {
 			all := &created{}
-			return deviant{Backend: b, create: all.record(b), delete: func(ctx context.Context, id backend.ID) error {
-				err := b.Delete(ctx, id)
+			return deviant{Backend: b, create: all.record(b), delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
+				err := b.Delete(ctx, id, expected, options)
 				for _, each := range all.ids() {
-					_ = b.Delete(ctx, each)
+					_ = b.Delete(ctx, each, scenarioName(each), backend.DeleteOptions{RemoveVolumes: true})
 				}
 				return err
 			}}
@@ -383,9 +454,9 @@ var deviations = []deviation{
 		deviate: func(b *fake.Backend) backend.Backend {
 			return deviant{Backend: b, stop: func(ctx context.Context, id backend.ID) error {
 				if ctx.Err() == nil {
-					return b.Stop(ctx, id)
+					return b.Stop(ctx, id, scenarioName(id))
 				}
-				_ = b.Stop(context.WithoutCancel(ctx), id)
+				_ = b.Stop(context.WithoutCancel(ctx), id, scenarioName(id))
 				return ctx.Err()
 			}}
 		},
@@ -398,9 +469,9 @@ var deviations = []deviation{
 			// context past its deadline for a live one.
 			return deviant{Backend: b, stop: func(ctx context.Context, id backend.ID) error {
 				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					return b.Stop(context.WithoutCancel(ctx), id)
+					return b.Stop(context.WithoutCancel(ctx), id, scenarioName(id))
 				}
-				return b.Stop(ctx, id)
+				return b.Stop(ctx, id, scenarioName(id))
 			}}
 		},
 	},
@@ -572,7 +643,7 @@ var deviations = []deviation{
 			return deviant{
 				Backend: b,
 				start: func(ctx context.Context, id backend.ID) error {
-					err := b.Start(ctx, id)
+					err := b.Start(ctx, id, scenarioName(id))
 					if err == nil {
 						count, _ := starts.LoadOrStore(id, new(atomic.Int64))
 						count.(*atomic.Int64).Add(1)
@@ -631,11 +702,11 @@ var deviations = []deviation{
 		breaks: "an operation on one sandbox leaves every other sandbox as it is, also one whose identifier is much the same",
 		deviate: func(b *fake.Backend) backend.Backend {
 			all := &created{}
-			return deviant{Backend: b, create: all.record(b), delete: func(ctx context.Context, id backend.ID) error {
-				err := b.Delete(ctx, id)
+			return deviant{Backend: b, create: all.record(b), delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
+				err := b.Delete(ctx, id, expected, options)
 				for _, each := range all.ids() {
 					if each != id && strings.HasPrefix(string(each), string(id)) {
-						_ = b.Delete(ctx, each)
+						_ = b.Delete(ctx, each, scenarioName(each), backend.DeleteOptions{RemoveVolumes: true})
 					}
 				}
 				return err
@@ -648,10 +719,10 @@ var deviations = []deviation{
 		deviate: func(b *fake.Backend) backend.Backend {
 			all := &created{}
 			return deviant{Backend: b, create: all.record(b), stop: func(ctx context.Context, id backend.ID) error {
-				err := b.Stop(ctx, id)
+				err := b.Stop(ctx, id, scenarioName(id))
 				for _, each := range all.ids() {
 					if each != id && len(each) == len(id) && each[:len(each)-1] == id[:len(id)-1] {
-						_ = b.Stop(ctx, each)
+						_ = b.Stop(ctx, each, scenarioName(each))
 					}
 				}
 				return err
@@ -673,10 +744,10 @@ var deviations = []deviation{
 				if statusErr != nil {
 					return statusErr
 				}
-				_ = b.Delete(ctx, request.ID)
+				_ = b.Delete(ctx, request.ID, request.EffectiveName(), backend.DeleteOptions{RemoveVolumes: true})
 				_ = b.Create(ctx, request)
 				if was.Running {
-					_ = b.Start(ctx, request.ID)
+					_ = b.Start(ctx, request.ID, scenarioName(request.ID))
 				}
 				return err
 			}}
@@ -684,23 +755,23 @@ var deviations = []deviation{
 	},
 	{
 		does:   "brings a sandbox back running under the identifier of a deleted one that ran",
-		breaks: "Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one",
+		breaks: deleteEverythingRule,
 		deviate: func(b *fake.Backend) backend.Backend {
 			var ran sync.Map // the identifiers of sandboxes that ran when they were deleted
 			return deviant{
 				Backend: b,
-				delete: func(ctx context.Context, id backend.ID) error {
+				delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 					if status, err := b.Status(ctx, id); err == nil && status.Running {
 						ran.Store(id, true)
 					}
-					return b.Delete(ctx, id)
+					return b.Delete(ctx, id, expected, options)
 				},
 				create: func(ctx context.Context, request backend.SandboxRequest) error {
 					if err := b.Create(ctx, request); err != nil {
 						return err
 					}
 					if _, did := ran.Load(request.ID); did {
-						return b.Start(ctx, request.ID)
+						return b.Start(ctx, request.ID, scenarioName(request.ID))
 					}
 					return nil
 				},
@@ -709,16 +780,16 @@ var deviations = []deviation{
 	},
 	{
 		does:   "gives a new sandbox the shared folders of the deleted one that had its identifier",
-		breaks: "Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one",
+		breaks: deleteEverythingRule,
 		deviate: func(b *fake.Backend) backend.Backend {
 			var kept sync.Map // the shared folders of deleted sandboxes, by identifier
 			return deviant{
 				Backend: b,
-				delete: func(ctx context.Context, id backend.ID) error {
+				delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 					if status, err := b.Status(ctx, id); err == nil {
 						kept.Store(id, status.SharedFolders)
 					}
-					return b.Delete(ctx, id)
+					return b.Delete(ctx, id, expected, options)
 				},
 				create: func(ctx context.Context, request backend.SandboxRequest) error {
 					if folders, had := kept.Load(request.ID); had && len(request.SharedFolders) == 0 {
@@ -747,8 +818,8 @@ var deviations = []deviation{
 					network[request.ID] = len(network)
 					return nil
 				},
-				delete: func(ctx context.Context, id backend.ID) error {
-					if err := b.Delete(ctx, id); err != nil {
+				delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
+					if err := b.Delete(ctx, id, expected, options); err != nil {
 						return err
 					}
 					mu.Lock()
@@ -781,7 +852,7 @@ var deviations = []deviation{
 			return deviant{
 				Backend: b,
 				start: func(ctx context.Context, id backend.ID) error {
-					err := b.Start(ctx, id)
+					err := b.Start(ctx, id, scenarioName(id))
 					if err == nil {
 						count, _ := starts.LoadOrStore(id, new(atomic.Int64))
 						count.(*atomic.Int64).Add(1)
@@ -807,7 +878,7 @@ var deviations = []deviation{
 				Backend: b,
 				stop: func(ctx context.Context, id backend.ID) error {
 					stopped.Store(id, true)
-					return b.Stop(ctx, id)
+					return b.Stop(ctx, id, scenarioName(id))
 				},
 				status: func(ctx context.Context, id backend.ID) (backend.Status, error) {
 					status, err := b.Status(ctx, id)
@@ -855,21 +926,21 @@ var deviations = []deviation{
 	},
 	{
 		does:   "gives a new sandbox the shared folders of the deleted one that had its identifier, at its first start",
-		breaks: "Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one",
+		breaks: deleteEverythingRule,
 		deviate: func(b *fake.Backend) backend.Backend {
 			var kept sync.Map    // the shared folders of deleted sandboxes, by identifier
 			var started sync.Map // the sandboxes that were started since they were created
 			return deviant{
 				Backend: b,
-				delete: func(ctx context.Context, id backend.ID) error {
+				delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 					if status, err := b.Status(ctx, id); err == nil && len(status.SharedFolders) > 0 {
 						kept.Store(id, status.SharedFolders)
 					}
 					started.Delete(id)
-					return b.Delete(ctx, id)
+					return b.Delete(ctx, id, expected, options)
 				},
 				start: func(ctx context.Context, id backend.ID) error {
-					err := b.Start(ctx, id)
+					err := b.Start(ctx, id, scenarioName(id))
 					if err == nil {
 						started.Store(id, true)
 					}
@@ -888,7 +959,7 @@ var deviations = []deviation{
 	},
 	{
 		does:   "gives a new sandbox the shared folders of a sandbox it already has",
-		breaks: "Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one",
+		breaks: deleteEverythingRule,
 		deviate: func(b *fake.Backend) backend.Backend {
 			var mu sync.Mutex
 			var has []backend.SharedFolder // the folders of the sandboxes it has
@@ -909,15 +980,15 @@ var deviations = []deviation{
 	},
 	{
 		does:   "removes the shared folders of a sandbox from the workstation when it deletes the sandbox",
-		breaks: "Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one",
+		breaks: deleteEverythingRule,
 		deviate: func(b *fake.Backend) backend.Backend {
-			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID) error {
+			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 				if status, err := b.Status(ctx, id); err == nil {
 					for _, folder := range status.SharedFolders {
 						_ = os.RemoveAll(folder.WorkstationPath)
 					}
 				}
-				return b.Delete(ctx, id)
+				return b.Delete(ctx, id, expected, options)
 			}}
 		},
 	},
@@ -950,11 +1021,11 @@ var deviations = []deviation{
 				Backend: b,
 				start: func(ctx context.Context, id backend.ID) error {
 					changeModes(ctx, id, 0o400)
-					return b.Start(ctx, id)
+					return b.Start(ctx, id, scenarioName(id))
 				},
-				delete: func(ctx context.Context, id backend.ID) error {
+				delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 					changeModes(ctx, id, 0o600)
-					return b.Delete(ctx, id)
+					return b.Delete(ctx, id, expected, options)
 				},
 			}
 		},
@@ -1179,7 +1250,7 @@ func TestContractSuiteRemovesAnIncompleteSharedFolderWithoutReportingABreach(t *
 // behind, perhaps running. The suite must not report success then.
 func TestContractSuiteReportsASandboxItCouldNotDelete(t *testing.T) {
 	cannotDelete := func() backend.Backend {
-		return deviant{Backend: conforming(), delete: func(context.Context, backend.ID) error { return errRefused }}
+		return deviant{Backend: conforming(), delete: func(context.Context, backend.ID, backend.SandboxName, backend.DeleteOptions) error { return errRefused }}
 	}
 
 	got := breaches(t.Context(), cannotDelete)
@@ -1188,7 +1259,7 @@ func TestContractSuiteReportsASandboxItCouldNotDelete(t *testing.T) {
 	// clean-up after it does.
 	for _, want := range []string{
 		"a created sandbox exists and does not run",
-		"Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one",
+		deleteEverythingRule,
 	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("for a backend that cannot delete a sandbox, the suite reports the broken rules %q, want %q among them", got, want)
@@ -1214,9 +1285,9 @@ func TestContractSuiteCallsNothingMoreWithAnIdentifierThatOneOperationDidNotRefu
 				}
 				return status, err
 			},
-			delete: func(ctx context.Context, id backend.ID) error {
+			delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 				deleted = append(deleted, id)
-				return ignore(b.Delete(ctx, id), backend.ErrInvalidID)
+				return ignore(b.Delete(ctx, id, expected, options), backend.ErrInvalidID)
 			},
 		}
 	}
@@ -1273,7 +1344,7 @@ func TestContractSuiteReportsASandboxThatIsStillThereAfterItsDelete(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			keeps := func() backend.Backend {
 				b := conforming()
-				return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID) error {
+				return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID, _ backend.SandboxName, _ backend.DeleteOptions) error {
 					if _, err := b.Status(ctx, id); err != nil {
 						return err
 					}
@@ -1311,11 +1382,11 @@ func TestContractSuiteGoesOnWithItsCleanUpWhenTheBackendPanicsInOneDelete(t *tes
 		}
 		return ""
 	}
-	panics := deviant{Backend: underneath, create: all.record(underneath), delete: func(ctx context.Context, id backend.ID) error {
+	panics := deviant{Backend: underneath, create: all.record(underneath), delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 		if id == second() {
 			panic("the adapter panics\x1b[2J")
 		}
-		return underneath.Delete(ctx, id)
+		return underneath.Delete(ctx, id, expected, options)
 	}}
 
 	_, left := checked(t.Context(), ruleThatSays(t, "the backend reports for each of two sandboxes that the agent container's only network peer is its gateway, and that the gateway is also on an outbound network"), panics)
@@ -1389,11 +1460,11 @@ func TestContractSuiteCleansUpAndReportsWhenTheBackendEndsTheTest(t *testing.T) 
 		Backend: underneath,
 		create:  all.record(underneath),
 		start:   func(context.Context, backend.ID) error { runtime.Goexit(); return nil },
-		delete: func(ctx context.Context, id backend.ID) error {
+		delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 			if refuse.Load() {
 				return errRefused
 			}
-			return underneath.Delete(ctx, id)
+			return underneath.Delete(ctx, id, expected, options)
 		},
 	}
 	startsASandbox := ruleThatSays(t, "Start makes a sandbox run, Stop stops it, and it can be started again")
@@ -1432,7 +1503,7 @@ func TestContractSuiteReportsASandboxWhenStatusEndsTheTestDuringCleanUp(t *testi
 	unconfirmed := deviant{
 		Backend: underneath,
 		create:  all.record(underneath),
-		delete: func(context.Context, backend.ID) error {
+		delete: func(context.Context, backend.ID, backend.SandboxName, backend.DeleteOptions) error {
 			deleteReturned.Store(true)
 			return nil
 		},
@@ -1463,7 +1534,7 @@ func TestContractSuiteReportsASandboxWhenStatusEndsTheTestDuringCleanUp(t *testi
 func TestContractSuiteStopsWaitingForADeleteThatHangs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		deletes := 0
-		hangs := deviant{Backend: conforming(), delete: func(ctx context.Context, id backend.ID) error {
+		hangs := deviant{Backend: conforming(), delete: func(ctx context.Context, id backend.ID, _ backend.SandboxName, _ backend.DeleteOptions) error {
 			deletes++
 			<-ctx.Done()
 			return ctx.Err()
@@ -1484,7 +1555,7 @@ func TestContractSuiteStopsWaitingForADeleteThatIgnoresItsContext(t *testing.T) 
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		deletes := 0
-		ignores := deviant{Backend: conforming(), delete: func(context.Context, backend.ID) error {
+		ignores := deviant{Backend: conforming(), delete: func(context.Context, backend.ID, backend.SandboxName, backend.DeleteOptions) error {
 			deletes++
 			<-release
 			return nil
@@ -1510,7 +1581,7 @@ func TestContractSuiteCallsABackendNoMoreInACleanUpOnceItDidNotAnswer(t *testing
 		var deletes, statusCalls int
 		b := deviant{
 			Backend: fake.New("fake"),
-			delete: func(context.Context, backend.ID) error {
+			delete: func(context.Context, backend.ID, backend.SandboxName, backend.DeleteOptions) error {
 				deletes++
 				<-release
 				return nil
@@ -1542,7 +1613,7 @@ func TestContractSuiteDoesNotDispatchDeleteWithAnExpiredDeadline(t *testing.T) {
 		ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 		defer cancel()
 		deletes := 0
-		b := deviant{Backend: fake.New("fake"), delete: func(context.Context, backend.ID) error {
+		b := deviant{Backend: fake.New("fake"), delete: func(context.Context, backend.ID, backend.SandboxName, backend.DeleteOptions) error {
 			deletes++
 			return nil
 		}}
@@ -1570,7 +1641,7 @@ func TestContractSuitePreservesTimeoutWhenDeleteRepliesAtTheDeadline(t *testing.
 		// With both channels ready, select may choose either one.
 		for range 32 {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			b := deviant{Backend: fake.New("fake"), delete: func(context.Context, backend.ID) error {
+			b := deviant{Backend: fake.New("fake"), delete: func(context.Context, backend.ID, backend.SandboxName, backend.DeleteOptions) error {
 				<-ctx.Done()
 				return ctx.Err()
 			}}
@@ -1614,7 +1685,7 @@ func TestContractSuiteReportsAnUnconfirmedRuleDelete(t *testing.T) {
 	b := conforming()
 	all := &created{}
 	deletes := 0
-	leavesSandbox := deviant{Backend: b, create: all.record(b), delete: func(context.Context, backend.ID) error {
+	leavesSandbox := deviant{Backend: b, create: all.record(b), delete: func(context.Context, backend.ID, backend.SandboxName, backend.DeleteOptions) error {
 		deletes++
 		return nil
 	}}
@@ -1659,13 +1730,13 @@ func TestContractSuiteReportsACollisionAfterConfirmedDeletion(t *testing.T) {
 	deletes := 0
 	leavesRemnant := deviant{
 		Backend: b,
-		delete: func(ctx context.Context, id backend.ID) error {
+		delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 			if strings.HasSuffix(string(id), "-running") {
 				remnant = id
 				deletes++
 				return nil
 			}
-			return b.Delete(ctx, id)
+			return b.Delete(ctx, id, expected, options)
 		},
 		status: func(ctx context.Context, id backend.ID) (backend.Status, error) {
 			if id == remnant {
@@ -1674,7 +1745,7 @@ func TestContractSuiteReportsACollisionAfterConfirmedDeletion(t *testing.T) {
 			return b.Status(ctx, id)
 		},
 	}
-	r := ruleThatSays(t, "Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one")
+	r := ruleThatSays(t, deleteEverythingRule)
 	err, left := checked(t.Context(), r, leavesRemnant)
 	if remnant == "" || err == nil || !strings.Contains(err.Error(), backend.ErrExists.Error()) {
 		t.Fatalf("the rule reports %v, want a Create collision after Delete", err)
@@ -1699,7 +1770,7 @@ func TestContractSuiteLeavesAReplacementSandboxAfterDeletion(t *testing.T) {
 		}
 		return status, err
 	}}
-	r := ruleThatSays(t, "Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one")
+	r := ruleThatSays(t, deleteEverythingRule)
 	if err, left := checked(t.Context(), r, reuses); err != nil || left != nil {
 		t.Fatalf("the rule reports %v and clean-up reports %v, want neither", err, left)
 	}
@@ -1732,7 +1803,7 @@ func TestContractSuiteLeavesAnOccupiedMissingSandboxCandidateAlone(t *testing.T)
 		},
 		start: func(ctx context.Context, id backend.ID) error {
 			occupy(ctx, id)
-			return b.Start(ctx, id)
+			return b.Start(ctx, id, scenarioName(id))
 		},
 	}
 	r := ruleThatSays(t, "Start, Stop, Delete and Status fail with ErrNotFound for a sandbox the backend does not have")
@@ -1904,19 +1975,19 @@ func TestRunAgainstTheBackendThatTheParentChose(t *testing.T) {
 				if err := b.Create(ctx, request); err != nil {
 					return err
 				}
-				return b.Start(ctx, request.ID)
+				return b.Start(ctx, request.ID, scenarioName(request.ID))
 			}}
 		},
 		"cannot delete a sandbox": func(*testing.T) backend.Backend {
-			return deviant{Backend: conforming(), delete: func(context.Context, backend.ID) error { return errRefused }}
+			return deviant{Backend: conforming(), delete: func(context.Context, backend.ID, backend.SandboxName, backend.DeleteOptions) error { return errRefused }}
 		},
 		"does not answer when the clean-up deletes": func(t *testing.T) backend.Backend {
 			cleanUpTimeout = 10 * time.Millisecond
 			b := conforming()
-			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID) error {
+			return deviant{Backend: b, delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 				// Only the clean-up gives a call a deadline.
 				if _, ofTheCleanUp := ctx.Deadline(); !ofTheCleanUp {
-					return b.Delete(ctx, id)
+					return b.Delete(ctx, id, expected, options)
 				}
 				<-t.Context().Done()
 				return nil
@@ -2036,10 +2107,11 @@ func conforming() *fake.Backend {
 // not replaced is the one of the embedded backend.
 type deviant struct {
 	backend.Backend
-	declaration         func() backend.Declaration
-	create              func(ctx context.Context, request backend.SandboxRequest) error
-	start, stop, delete func(ctx context.Context, id backend.ID) error
-	status              func(ctx context.Context, id backend.ID) (backend.Status, error)
+	declaration func() backend.Declaration
+	create      func(ctx context.Context, request backend.SandboxRequest) error
+	start, stop func(ctx context.Context, id backend.ID) error
+	delete      func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error
+	status      func(ctx context.Context, id backend.ID) (backend.Status, error)
 }
 
 func (d deviant) Declaration() backend.Declaration {
@@ -2056,25 +2128,25 @@ func (d deviant) Create(ctx context.Context, request backend.SandboxRequest) err
 	return d.Backend.Create(ctx, request)
 }
 
-func (d deviant) Start(ctx context.Context, id backend.ID) error {
+func (d deviant) Start(ctx context.Context, id backend.ID, expected backend.SandboxName) error {
 	if d.start != nil {
 		return d.start(ctx, id)
 	}
-	return d.Backend.Start(ctx, id)
+	return d.Backend.Start(ctx, id, expected)
 }
 
-func (d deviant) Stop(ctx context.Context, id backend.ID) error {
+func (d deviant) Stop(ctx context.Context, id backend.ID, expected backend.SandboxName) error {
 	if d.stop != nil {
 		return d.stop(ctx, id)
 	}
-	return d.Backend.Stop(ctx, id)
+	return d.Backend.Stop(ctx, id, expected)
 }
 
-func (d deviant) Delete(ctx context.Context, id backend.ID) error {
+func (d deviant) Delete(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
 	if d.delete != nil {
-		return d.delete(ctx, id)
+		return d.delete(ctx, id, expected, options)
 	}
-	return d.Backend.Delete(ctx, id)
+	return d.Backend.Delete(ctx, id, expected, options)
 }
 
 func (d deviant) Status(ctx context.Context, id backend.ID) (backend.Status, error) {
@@ -2110,9 +2182,13 @@ func renaming(rename func(backend.ID) backend.ID) func(*fake.Backend) backend.Ba
 				request.ID = known(request.ID)
 				return b.Create(ctx, request)
 			},
-			start:  func(ctx context.Context, id backend.ID) error { return b.Start(ctx, known(id)) },
-			stop:   func(ctx context.Context, id backend.ID) error { return b.Stop(ctx, known(id)) },
-			delete: func(ctx context.Context, id backend.ID) error { return b.Delete(ctx, known(id)) },
+			start: func(ctx context.Context, id backend.ID) error {
+				return b.Start(ctx, known(id), scenarioName(known(id)))
+			},
+			stop: func(ctx context.Context, id backend.ID) error { return b.Stop(ctx, known(id), scenarioName(known(id))) },
+			delete: func(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
+				return b.Delete(ctx, known(id), expected, options)
+			},
 			status: func(ctx context.Context, id backend.ID) (backend.Status, error) { return b.Status(ctx, known(id)) },
 		}
 	}

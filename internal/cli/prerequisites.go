@@ -7,12 +7,23 @@ import (
 	"strings"
 
 	"github.com/grauzone-labs/prompt-jail/internal/backend"
+	"github.com/grauzone-labs/prompt-jail/internal/sandbox"
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
 type prerequisiteRegistry struct {
+	adapters sandbox.Adapters
 	backends []backendRegistration
 	shared   []backend.PrerequisiteCheck
+}
+
+func (registry prerequisiteRegistry) validateRegistrations(selected []backendRegistration) error {
+	for _, registered := range selected {
+		if err := registry.adapters.RegistrationError(registered.Name); err != nil {
+			return punctuateError(err)
+		}
+	}
+	return nil
 }
 
 // statusError is a report status for a check that could not determine the

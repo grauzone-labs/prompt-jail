@@ -37,8 +37,8 @@
 //
 // The interface holds what these operations and the two subjects below
 // need, and nothing more yet. The issues that add to a sandbox extend it:
-// what the two containers run, volumes, and running a command in the agent
-// container.
+// what the two containers run, which additional volumes they use, and
+// running a command in the agent container.
 //
 // # Capabilities
 //
@@ -74,8 +74,7 @@
 // The contract suite of package backendtest, which holds the rules of this
 // interface as tests, makes that check for every adapter. The check is also
 // for the code that starts a sandbox: a sandbox whose reported network
-// fails it must not be left running. No command starts a sandbox yet; the
-// lifecycle commands (issue #5) are the first.
+// fails it must not be left running.
 //
 // # Adding an adapter
 //
@@ -89,9 +88,14 @@
 //     refusals, the adapter chooses which one it returns. Wrap the error
 //     that CheckRequest or Validate returns, so that errors.Is and
 //     errors.As still find it. The doc comment of Backend names the other
-//     errors an operation returns, ErrNotFound and ErrExists.
+//     errors an operation returns, including ErrNotFound and ErrExists. Return
+//     ErrExists from Create only for an identifier already in use before
+//     the call, with all backend objects left as they were.
 //  3. Build the names of the things the adapter creates on its backend from
 //     the identifier of the sandbox, the way the doc comment of ID asks.
+//     Label those objects with the identifier and SandboxRequest.EffectiveName.
+//     Check the expected name even when only volumes remain.
+//     Keep sandbox volumes on Delete unless DeleteOptions.RemoveVolumes is set.
 //  4. Fill Status from what the backend lets the adapter see, not from what
 //     the adapter meant to build.
 //  5. Run the contract suite against the real backend, in a test of the
@@ -103,7 +107,10 @@
 //     on every operating system. An adapter that is built for one operating
 //     system only therefore keeps its declaration where the build for every
 //     operating system can read it: in a file of its package that is built
-//     for all of them.
+//     for all of them. Where the adapter is available, set the Adapter
+//     field on the same registration. The lifecycle commands refuse
+//     duplicate declarations, even without an adapter. An adapter must
+//     match the registered name, description and capabilities.
 //  7. Supply the adapter's []PrerequisiteCheck in the Prerequisites field
 //     of its registration in internal/cli's knownBackends function. Build
 //     the checks with the configuration they need. Keep the declaration
@@ -116,8 +123,8 @@
 //
 // Package fake holds a backend that lives in memory, for the tests of
 // everything that uses a backend. It shows steps 1 and 2 and passes the
-// suite of step 5. Steps 3 and 4 have nothing to show in it: it creates
-// nothing on a backend, and what it reports is what it keeps in memory.
+// suite of step 5. It models object identity and volume retention in memory.
+// Real adapters also name objects on their backends and observe their state.
 package backend
 
 import (
@@ -136,81 +143,112 @@ import (
 // its identifier. It refuses, and changes nothing, when the context is
 // already done, cancelled or past its deadline, with an error that wraps
 // the error of the context, and when the identifier is not valid, with an
-// error that wraps ErrInvalidID; see ID. Start, Stop, Delete and Status
-// return an error that wraps ErrNotFound when the backend has no sandbox
-// with the identifier.
+// error that wraps ErrInvalidID; see ID. Start, Stop and Status wrap
+// ErrNotFound when the backend has no sandbox with the identifier.
+// Start, Stop and Delete must match the name and identifier as part of
+// the change. They and Create must honor cancellation and deadlines while
+// waiting for the backend.
+// If the labels do not match, return ErrIdentityMismatch and change nothing.
+// Delete wraps ErrNotFound only if both the sandbox and its volumes are
+// absent. This distinguishes a retry with retained volumes from an unused ID.
 //
 // A sandbox has two containers, and an operation can fail after it has
 // dealt with only one of them. The operations therefore say what holds
 // when they return nil, whatever state the sandbox was in before.
 //
 // The interface does not ask an adapter to be safe for use by several
-// goroutines at once. A caller makes one call at a time on a backend.
+// goroutines at once. A caller makes one call at a time per adapter instance.
+// Separate processes may change different sandboxes concurrently. Adapters
+// must isolate changes by identifier and allow concurrent status reads.
 type Backend interface {
 	// Declaration returns what the backend declares about itself: its name,
 	// a description and its capabilities. It is valid, see
-	// Declaration.Validate, and the same on every call.
+	// Declaration.Validate, and the same on every call. Return this local
+	// information without contacting the backend, including during previews.
 	Declaration() Declaration
 
 	// Create creates the sandbox of the request and leaves it stopped. The
-	// sandbox has the network that the package comment describes.
+	// sandbox has the network that the package comment describes and its own
+	// home volume (ADR 0008). Retaining that volume reserves the identifier.
 	//
 	// Create refuses what CheckRequest refuses, with an error that wraps
 	// the one CheckRequest returns. It refuses an identifier that a sandbox
-	// of the backend already has, with an error that wraps ErrExists, and
-	// leaves that sandbox as it is. A Create that refuses has created
-	// nothing.
+	// of the backend already has or that still has retained volumes, with
+	// an error that wraps ErrExists. It leaves existing objects as they are.
+	// A Create that refuses has created nothing.
 	//
 	// A Create that fails later, when it has built a part of the sandbox,
 	// removes that part before it returns its error. When it cannot, the
 	// error says what is left. What is left counts as a sandbox that the
-	// backend has: Delete with the identifier removes it, and until then
-	// Create refuses the identifier with ErrExists.
+	// backend has. Delete with the identifier, expected name and
+	// RemoveVolumes removes it. Until then Create refuses the identifier
+	// with ErrExists.
 	Create(ctx context.Context, request SandboxRequest) error
 
 	// Start makes the sandbox run. When it returns nil, the agent container
 	// and the gateway both run. A sandbox that already runs keeps running.
-	Start(ctx context.Context, id ID) error
+	Start(ctx context.Context, id ID, expectedName SandboxName) error
 
 	// Stop stops the sandbox. When it returns nil, neither the agent
 	// container nor the gateway runs. A sandbox that is already stopped
 	// stays stopped.
-	Stop(ctx context.Context, id ID) error
+	Stop(ctx context.Context, id ID, expectedName SandboxName) error
 
-	// Delete removes the sandbox, whether it runs or not. When it returns
-	// nil, the backend has no sandbox with the identifier, nothing of the
-	// sandbox runs, and the identifier is free for a new sandbox.
+	// Delete removes the sandbox, whether it runs or not. It keeps the
+	// sandbox's volumes unless RemoveVolumes is set. When it returns nil,
+	// nothing runs and Status reports ErrNotFound. With RemoveVolumes set,
+	// the identifier is free for a new sandbox even if only volumes from
+	// an earlier Delete remained when the call began.
 	//
-	// A Delete that fails may have removed a part of the sandbox. What is
-	// left still counts as a sandbox that the backend has, so that Delete
-	// can be called again: the backend returns ErrNotFound for the
-	// identifier only when nothing of the sandbox is left.
+	// Before removing anything, verify the identifier and expected name
+	// on each object, including retained volumes. A missing or mismatched
+	// expected name returns ErrIdentityMismatch without removing anything.
 	//
-	// Delete removes what the backend made for the sandbox, and nothing
-	// that is the user's: a folder that was shared with the sandbox stays on
-	// the workstation as it is, with all that is in it.
-	Delete(ctx context.Context, id ID) error
+	// A failed Delete may leave parts of the sandbox. A retry removes the
+	// remaining parts. If only matching volumes remain, a retry without
+	// RemoveVolumes succeeds and leaves them in place. If neither sandbox
+	// nor volumes exist, return ErrNotFound. A folder shared from the
+	// workstation always stays as it is.
+	Delete(ctx context.Context, id ID, expectedName SandboxName, options DeleteOptions) error
 
 	// Status reports the state of the sandbox. It changes nothing.
+	// Honor cancellation and deadlines during the check, including while
+	// waiting for the backend. A public explanation can use PublicDiagnostic.
 	Status(ctx context.Context, id ID) (Status, error)
+}
+
+// PublicDiagnostic lets an adapter explain a failure to the user.
+// PublicMessage must exclude credentials, tokens and other private details.
+type PublicDiagnostic interface {
+	error
+	PublicMessage() string
+}
+
+// DeleteOptions controls which storage is removed with a sandbox.
+type DeleteOptions struct {
+	// RemoveVolumes removes storage that belongs to the sandbox, such as its
+	// home volume. Shared folders on the workstation are never removed.
+	RemoveVolumes bool
 }
 
 // The errors that the operations of a Backend wrap. Test for them with
 // errors.Is.
 var (
-	// ErrNotFound means that the backend has no sandbox with the identifier.
+	// ErrIdentityMismatch means the object's labels disagree with the request.
+	ErrIdentityMismatch = errors.New("identity mismatch")
+	// ErrNotFound means that the backend has no sandbox with the identifier,
+	// and, when deleting, no volumes with that identifier either.
 	ErrNotFound = errors.New("the backend has no sandbox with this identifier")
 	// ErrExists means that the backend already has a sandbox with the
-	// identifier.
-	ErrExists = errors.New("the backend already has a sandbox with this identifier")
+	// identifier or still has volumes with that identifier.
+	ErrExists = errors.New("the backend already has a sandbox or retained volumes with this identifier")
 	// ErrInvalidID means that an identifier is not valid; see ID.
 	ErrInvalidID = errors.New("the identifier of a sandbox is 1 to 40 characters long, consists of the lowercase letters a to z, the digits 0 to 9 and hyphens, and neither starts nor ends with a hyphen")
 )
 
 // ID is the identifier of a sandbox: what prompt-jail and a backend call the
-// sandbox when they speak to each other. It need not be the name that a
-// user gives the sandbox; the issue that adds the lifecycle commands (#5)
-// settles how the two relate.
+// sandbox when they speak to each other. prompt-jail generates a new identifier
+// for every sandbox, independently of the name the user gives it.
 //
 // An identifier is 1 to 40 characters long. It consists of the lowercase
 // letters a to z, the digits 0 to 9 and hyphens, and neither starts nor
@@ -259,6 +297,18 @@ func (id ID) Validate() error {
 	return nil
 }
 
+// SandboxName is the name the user gives a sandbox. The same spelling is
+// used on the command line, in the state store and in backend labels.
+type SandboxName string
+
+// Validate checks the spelling of a sandbox name.
+func (name SandboxName) Validate() error {
+	if !isName(string(name), maxIDLength) {
+		return fmt.Errorf("invalid sandbox name %q: use 1 to 40 lowercase letters, digits or hyphens, with no hyphen at either end", name)
+	}
+	return nil
+}
+
 // isName reports whether s is 1 to max characters long, consists of the
 // lowercase letters a to z, the digits 0 to 9 and hyphens, and neither
 // starts nor ends with a hyphen.
@@ -279,10 +329,23 @@ func isName(s string, max int) bool {
 type SandboxRequest struct {
 	// ID is the identifier of the sandbox.
 	ID ID
+	// Name is the name the user gave the sandbox. An empty name stands for
+	// the identifier. Objects the backend creates for the sandbox, including
+	// its volumes, carry the name and identifier labels. Use the identifier
+	// for object names and lookups, as described in ID.
+	Name SandboxName
 	// SharedFolders are the folders on the workstation that the agent
 	// container may see. A request with a shared folder needs the
 	// capability CanShareFolders.
 	SharedFolders []SharedFolder
+}
+
+// EffectiveName returns the label a backend uses for the sandbox name.
+func (r SandboxRequest) EffectiveName() SandboxName {
+	if r.Name == "" {
+		return SandboxName(r.ID)
+	}
+	return r.Name
 }
 
 // SharedFolder is a folder on the workstation that the agent container may
@@ -311,6 +374,9 @@ type SharedFolder struct {
 // meant to build or was asked for, so that a difference between the two
 // can be found.
 type Status struct {
+	// ID and Name are the identity labels of the sandbox on the backend.
+	ID   ID
+	Name SandboxName
 	// Running is false when neither the agent container nor the gateway
 	// runs, and true otherwise: also when only one of the two runs, because
 	// a sandbox of which a part still runs must not pass for a stopped one.

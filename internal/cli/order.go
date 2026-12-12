@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -16,10 +18,21 @@ import (
 //     for an option with a value: it skips one word and reads the next one
 //     as a command, so that "-- x delete box" would run delete.
 //   - an option that only the command above has, as in "--version help".
+//   - a word starting with "-test." before the end of the options, which
+//     pflag would skip.
 //
 // With --help, cobra shows the help of the command it found, and does so
 // before this check runs; showing help changes nothing.
 func checkOrder(cmd *cobra.Command) error {
+	// pflag silently ignores words starting with "-test.". Reject them
+	// before an action, except among arguments following the real --.
+	if words, ok := typedOptionWords(cmd.Root().Context(), cmd); ok {
+		for _, word := range words {
+			if strings.HasPrefix(word, "-test.") {
+				return newUsageError(cmd, "unknown option %q", word)
+			}
+		}
+	}
 	for below, above := cmd, cmd.Parent(); above != nil; below, above = above, above.Parent() {
 		// What above read of the words that stand before the name of below.
 		read := above.Flags()

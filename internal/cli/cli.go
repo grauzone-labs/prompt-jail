@@ -33,6 +33,8 @@
 //     The text method of a result escapes values it gets from elsewhere
 //     with terminal.Line before it puts them on a line.
 //     The fields of the result keep the value as it is, for the JSON form.
+//     Use snake_case for new JSON keys with more than one word. Keep the
+//     existing "freeForm" and "freeFormSteps" keys in definition previews.
 //
 // # Adding a command
 //
@@ -62,7 +64,12 @@
 //     the value they are given and change nothing else. cobra runs all of
 //     them before the dry-run check of step 4, so they also run in a dry
 //     run, and they have run when a command line is refused as one on which
-//     nothing ran.
+//     nothing ran. A command that changes something does all its work in
+//     RunE. Pre-run and post-run hooks are forbidden on it and its
+//     ancestors, except for the root hook that checks the command line.
+//     If an option's value cannot start with a dash, reject option-shaped
+//     values in Args before checking positional arguments, as create does
+//     for --backend.
 //  3. In RunE, return what options.print(cmd.OutOrStdout(), r) returns,
 //     where r is the command's result, a type like versionResult.
 //     cmd.OutOrStdout() is the stdout that Main was given, not os.Stdout, so
@@ -72,6 +79,11 @@
 //     without the option. showsDryRun: the command changes something, reads
 //     options.dryRun itself and, in a dry run, shows what it would do and
 //     changes nothing; it reports that as a result, like any other outcome.
+//     A sandbox lifecycle preview starts with "Dry run:" in text. Its
+//     JSON result includes "action" and "dry_run", true for a preview
+//     and false for a completed action. If the preview finds a blocker,
+//     explain it in text and in "block_reason" in JSON. Setup describes
+//     its prerequisite plan and exit codes in its own help.
 //     A command with neither declaration is refused under --dry-run, so that
 //     the action of a command which forgot about the option never runs in a
 //     dry run, and a test fails for it.
@@ -101,7 +113,7 @@
 //     argument (SetInterspersed): options behind that argument would become
 //     arguments, which the usage line cannot show. After the "--", --dry-run
 //     belongs to the command that is passed on.
-//  5. Add the command in newRootCommandWithPrerequisites. A command that
+//  5. Add the command in newRootCommandWithDependencies. A command that
 //     has commands of its own is made with commandGroup, as the root
 //     command is. Without commandGroup, cobra answers a mistyped command
 //     name with the help and exit code 0.
@@ -117,6 +129,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 
 	"github.com/spf13/cobra"
@@ -130,7 +143,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	return run(newRootCommand(), args, stdout, stderr)
 }
 
-// run executes the command line in args on the command tree below root.
+// run executes args from root. It requires an unused command tree because
+// cobra and pflag keep parsed options, the context and the position of -- on it.
 func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int) {
 	defer func() {
 		// A Go program that panics ends with exit code 2, which here means a
@@ -140,6 +154,15 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 			code = commandline.ExitFailure
 		}
 	}()
+	if ctx := root.Context(); ctx != nil && ctx.Value(typedWordsKey{}) != nil {
+		err := errors.New("the command tree was already used; create a fresh one")
+		printError(stderr, err)
+		return exitCode(err)
+	}
+	if args == nil {
+		// With nil, cobra would read the enclosing process's arguments.
+		args = []string{}
+	}
 	out := &writeFailures{to: stdout}
 	root.SetContext(withTypedWords(context.Background(), args))
 	root.SetArgs(args)

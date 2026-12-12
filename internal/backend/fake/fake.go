@@ -27,13 +27,15 @@ import (
 type Backend struct {
 	declaration backend.Declaration
 
-	// mu guards sandboxes.
+	// mu guards sandboxes and volumes.
 	mu        sync.Mutex
 	sandboxes map[backend.ID]*sandbox
+	volumes   map[backend.ID]backend.SandboxName
 }
 
 // sandbox is what the fake backend keeps of a sandbox.
 type sandbox struct {
+	name          backend.SandboxName
 	running       bool
 	sharedFolders []backend.SharedFolder
 }
@@ -50,6 +52,7 @@ func New(name string, capabilities ...backend.Capability) *Backend {
 			Capabilities: slices.Clone(capabilities),
 		},
 		sandboxes: map[backend.ID]*sandbox{},
+		volumes:   map[backend.ID]backend.SandboxName{},
 	}
 }
 
@@ -71,34 +74,60 @@ func (b *Backend) Create(ctx context.Context, request backend.SandboxRequest) er
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if _, taken := b.sandboxes[request.ID]; taken {
+	if _, taken := b.volumes[request.ID]; taken {
 		return fmt.Errorf("create sandbox %q: %w", request.ID, backend.ErrExists)
 	}
-	b.sandboxes[request.ID] = &sandbox{sharedFolders: slices.Clone(request.SharedFolders)}
+	name := request.EffectiveName()
+	b.sandboxes[request.ID] = &sandbox{name: name, sharedFolders: slices.Clone(request.SharedFolders)}
+	b.volumes[request.ID] = name
 	return nil
 }
 
 // Start marks the sandbox as running.
-func (b *Backend) Start(ctx context.Context, id backend.ID) error {
-	return b.with(ctx, id, "start", func(s *sandbox) { s.running = true })
+func (b *Backend) Start(ctx context.Context, id backend.ID, expected backend.SandboxName) error {
+	return b.with(ctx, id, &expected, "start", func(s *sandbox) { s.running = true })
 }
 
 // Stop marks the sandbox as stopped.
-func (b *Backend) Stop(ctx context.Context, id backend.ID) error {
-	return b.with(ctx, id, "stop", func(s *sandbox) { s.running = false })
+func (b *Backend) Stop(ctx context.Context, id backend.ID, expected backend.SandboxName) error {
+	return b.with(ctx, id, &expected, "stop", func(s *sandbox) { s.running = false })
 }
 
-// Delete forgets the sandbox.
-func (b *Backend) Delete(ctx context.Context, id backend.ID) error {
-	return b.with(ctx, id, "delete", func(*sandbox) { delete(b.sandboxes, id) })
+// Delete forgets the sandbox and, when requested, its volumes.
+func (b *Backend) Delete(ctx context.Context, id backend.ID, expected backend.SandboxName, options backend.DeleteOptions) error {
+	return b.withLock(ctx, id, "delete", func() error {
+		current, present := b.sandboxes[id]
+		volumeName, hasVolumes := b.volumes[id]
+		if !present && !hasVolumes {
+			return fmt.Errorf("delete sandbox %q: %w", id, backend.ErrNotFound)
+		}
+		if expected == "" || (present && current.name != expected) || (hasVolumes && volumeName != expected) {
+			return backend.ErrIdentityMismatch
+		}
+		delete(b.sandboxes, id)
+		if options.RemoveVolumes {
+			delete(b.volumes, id)
+		}
+		return nil
+	})
+}
+
+// VolumeName reports the sandbox name on the simulated volume of an ID.
+func (b *Backend) VolumeName(id backend.ID) (backend.SandboxName, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	name, found := b.volumes[id]
+	return name, found
 }
 
 // Status reports whether the sandbox runs, the shared folders it was
 // created with, and always the one network the interface asks for.
 func (b *Backend) Status(ctx context.Context, id backend.ID) (backend.Status, error) {
 	var status backend.Status
-	err := b.with(ctx, id, "read the status of", func(s *sandbox) {
+	err := b.with(ctx, id, nil, "read the status of", func(s *sandbox) {
 		status = backend.Status{
+			ID:      id,
+			Name:    s.name,
 			Running: s.running,
 			Network: backend.Network{
 				AgentContainerPeers: []backend.Peer{backend.PeerGateway},
@@ -110,10 +139,25 @@ func (b *Backend) Status(ctx context.Context, id backend.ID) (backend.Status, er
 	return status, err
 }
 
-// with runs do on the sandbox with the identifier, under the lock. It
-// refuses a context that is done, an invalid identifier and a sandbox
-// the backend does not have; operation names what do does, for the error.
-func (b *Backend) with(ctx context.Context, id backend.ID, operation string, do func(*sandbox)) error {
+// with runs the operation on an existing sandbox under the lock.
+// operation names the action in error messages.
+func (b *Backend) with(ctx context.Context, id backend.ID, expected *backend.SandboxName, operation string, do func(*sandbox)) error {
+	return b.withLock(ctx, id, operation, func() error {
+		found, ok := b.sandboxes[id]
+		if !ok {
+			return fmt.Errorf("%s sandbox %q: %w", operation, id, backend.ErrNotFound)
+		}
+		if expected != nil && found.name != *expected {
+			return backend.ErrIdentityMismatch
+		}
+		do(found)
+		return nil
+	})
+}
+
+// withLock validates the request and locks both maps. Each operation decides
+// whether it needs the sandbox itself or can act on its retained volumes.
+func (b *Backend) withLock(ctx context.Context, id backend.ID, operation string, do func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -122,10 +166,5 @@ func (b *Backend) with(ctx context.Context, id backend.ID, operation string, do 
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	found, ok := b.sandboxes[id]
-	if !ok {
-		return fmt.Errorf("%s sandbox %q: %w", operation, id, backend.ErrNotFound)
-	}
-	do(found)
-	return nil
+	return do()
 }

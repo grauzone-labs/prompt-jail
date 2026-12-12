@@ -5,16 +5,17 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/grauzone-labs/prompt-jail/internal/backend"
+	"github.com/grauzone-labs/prompt-jail/internal/sandbox"
 )
 
 func newRootCommand() *cobra.Command {
-	return newRootCommandWithPrerequisites(prerequisiteRegistry{backends: knownBackends(), shared: sharedPrerequisites()}, setupCanPrompt)
+	registry := prerequisiteRegistry{backends: knownBackends(), shared: sharedPrerequisites()}
+	return newRootCommandWithDependencies(registry, setupCanPrompt, sandbox.StateDir)
 }
 
-// newRootCommandWithPrerequisites wires backend and workstation checks into
-// the commands, with a way to tell whether setup can prompt on its streams.
-func newRootCommandWithPrerequisites(registry prerequisiteRegistry, canPrompt func(io.Reader, io.Writer) bool) *cobra.Command {
+// newRootCommandWithDependencies registers all commands with the prerequisite
+// checks, setup prompt policy and sandbox dependencies supplied by the caller.
+func newRootCommandWithDependencies(registry prerequisiteRegistry, canPrompt func(io.Reader, io.Writer) bool, stateDir func() (string, error)) *cobra.Command {
 	options := &globalOptions{output: formatText}
 	var showVersion bool
 	// Run without a command, prompt-jail shows the version or the help: it
@@ -26,16 +27,23 @@ func newRootCommandWithPrerequisites(registry prerequisiteRegistry, canPrompt fu
 isolates an agent: the agent sees only the files, network addresses and
 secrets you opened for it. Everything else is closed by default.
 
-This is an early version. It has only the commands listed below and cannot
-create a sandbox yet.
+This build can list recorded sandboxes and preview lifecycle commands.
+Creating, starting, stopping and deleting sandboxes requires an adapter,
+the code that connects prompt-jail to the software that runs sandboxes.
+Adapters are planned for future versions.
 
 pjail is a short alias for prompt-jail: every command works under both names.
 
 Every command accepts --dry-run and --output json. With --dry-run, a command
 shows what it would do and changes nothing; a command that only reads, such
-as version, prints the same with and without it. With --output json, a
-command prints its result as JSON, for scripts. Help and error messages are
-always plain text, and error messages go to stderr.
+as version, prints the same with and without it.
+
+For commands that change something, see the command's help for what its
+dry run reports.
+
+With --output json, a command prints its result as JSON for scripts.
+Help is always plain text. Errors and diagnostic reports on failure
+appear as plain text on stderr and leave stdout empty.
 
 Exit codes:
   0  the command succeeded
@@ -46,6 +54,9 @@ Exit codes:
 
   # The same through the short alias, as JSON for scripts
   pjail version --output json
+
+  # Preview creating a sandbox
+  prompt-jail create demo --backend podman --dry-run
 
   # Show the help of one command, with examples
   prompt-jail help version`,
@@ -89,14 +100,19 @@ Exit codes:
 	root.Flags().BoolVar(&showVersion, "version", false, "Show the version of prompt-jail")
 
 	root.AddCommand(newVersionCommand(options))
-	declarations := make([]backend.Declaration, 0, len(registry.backends))
 	for _, registered := range registry.backends {
-		declarations = append(declarations, registered.Declaration)
+		registry.adapters.Register(registered.Declaration, registered.Adapter)
 	}
-	root.AddCommand(newBackendCommand(options, declarations))
+	sandboxes := sandboxCommands{stateDir: stateDir, adapters: registry.adapters}
+	root.AddCommand(newBackendCommand(options, registry))
 	root.AddCommand(newDoctorCommand(options, registry))
 	root.AddCommand(newSetupCommand(options, registry, canPrompt))
 	root.AddCommand(newDefinitionCommand(options))
+	root.AddCommand(sandboxes.newCreateCommand(options, registry.backends))
+	root.AddCommand(sandboxes.newStartCommand(options))
+	root.AddCommand(sandboxes.newStopCommand(options))
+	root.AddCommand(sandboxes.newDeleteCommand(options))
+	root.AddCommand(sandboxes.newListCommand(options))
 	root.SetHelpCommand(newHelpCommand())
 	return root
 }

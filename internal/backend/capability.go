@@ -71,10 +71,10 @@ const (
 //     that can be printed, on one line, with no space at either end.
 //   - Capabilities holds known capabilities, each at most once.
 func (d Declaration) Validate() error {
-	switch {
-	case !isName(d.Name, maxNameLength):
-		return fmt.Errorf("the name %q of the backend is not 1 to %d lowercase letters a to z, digits 0 to 9 and hyphens, with no hyphen at either end", d.Name, maxNameLength)
-	case !isOneLine(d.Description, maxDescriptionLength):
+	if err := ValidateBackendName(d.Name); err != nil {
+		return err
+	}
+	if !isOneLine(d.Description, maxDescriptionLength) {
 		return fmt.Errorf("the description %q of the backend %q is not 1 to %d printable characters on one line, with no space at either end", d.Description, d.Name, maxDescriptionLength)
 	}
 	for i, capability := range d.Capabilities {
@@ -84,6 +84,15 @@ func (d Declaration) Validate() error {
 		if slices.Contains(d.Capabilities[:i], capability) {
 			return fmt.Errorf("the backend %q declares the capability %q twice", d.Name, string(capability))
 		}
+	}
+	return nil
+}
+
+// ValidateBackendName checks the spelling used for backend declarations and
+// the backend named in a sandbox record.
+func ValidateBackendName(name string) error {
+	if !isName(name, maxNameLength) {
+		return fmt.Errorf("the name %q of the backend is not 1 to %d lowercase letters a to z, digits 0 to 9 and hyphens, with no hyphen at either end", name, maxNameLength)
 	}
 	return nil
 }
@@ -135,13 +144,16 @@ func (r SandboxRequest) needs() []Capability {
 // CheckRequest returns nil when a backend with the declaration d may be
 // asked to create the sandbox of the request. Otherwise it returns the
 // reason: an error that wraps ErrInvalidID when the identifier is not
-// valid, or else a *MissingCapabilityError for the first capability that
-// the request needs and the backend has not declared.
+// valid, an error for an invalid sandbox name, or a *MissingCapabilityError
+// for the first required capability the backend has not declared.
 //
 // Every adapter calls CheckRequest in Create before it reaches its backend,
 // so that all backends refuse the same requests for the same reasons.
 func CheckRequest(d Declaration, request SandboxRequest) error {
 	if err := request.ID.Validate(); err != nil {
+		return err
+	}
+	if err := request.EffectiveName().Validate(); err != nil {
 		return err
 	}
 	for _, needed := range request.needs() {
