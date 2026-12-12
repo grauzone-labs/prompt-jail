@@ -1,24 +1,9 @@
 # Building a signed catalogue
 
-## Try a download with Go
-
-From the repository root, run the same end-to-end test as CI.
-
-```sh
-go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
-```
-
-The test builds a temporary CLI with the [example below](#catalogue-document)
-and serves a newer revision over local HTTPS. It generates its own keys.
-Look for these results in the test log.
-
-| Test | Result |
-| --- | --- |
-| `verified_definitions` | Downloaded version 3 lists `test-agent`. |
-| `explicit_offline` | Version 2 lists `offline-agent` and `offline-module` without a request. |
-| `fallback` | After the server stops, version 2 appears with a warning and `"fallback":true`. |
-
-For everyday use, see the [catalogue guide](catalogue.md).
+A configured CLI verifies its embedded baseline and each download with
+the same public key. To try it without preparing your own keys or server,
+[run the local example](#try-a-download-with-go). For everyday use, see
+the [catalogue guide](catalogue.md).
 
 ## Catalogue document
 
@@ -36,7 +21,7 @@ rejects unknown fields, duplicate keys and repeated pairs of kind and name.
       "yaml": "schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\nsteps:\n  - pip:\n      package: ruff\n      version: '0.6.9'\n      lockfile: requirements.txt\n",
       "files": {"requirements.txt": "cnVmZj09MC42LjkK"}
     },
-    {"yaml":"schema: 1\nkind: agent\nname: offline-agent\nversion: '1'\ndescription: Offline agent\n"}
+    {"yaml": "schema: 1\nkind: agent\nname: offline-agent\nversion: '1'\ndescription: Offline agent\n"}
   ]
 }
 ```
@@ -173,3 +158,22 @@ online, see [Troubleshooting downloads](catalogue.md#troubleshooting-downloads).
 | `catalogue server URL must use HTTPS without user information or a fragment` | Supply a direct HTTPS URL with a host and no credentials or fragment. |
 | `catalogue public key is not base64-encoded` or `catalogue public key must be a DER-encoded ECDSA P-256 public key` | Convert the public key to DER and encode it in standard base64. |
 | `invalid embedded baseline` | Check the rest of the message for a format or signature error. Verify that the baseline was signed with the matching private key. |
+
+## Try a download with Go
+
+This local trial needs only Go and the [project dependencies](../README.md#build).
+Run the end-to-end test from the repository root.
+
+```sh
+go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
+```
+
+The test builds a temporary CLI with the [example document](#catalogue-document)
+and serves a newer revision over local HTTPS. It generates its own keys.
+Look for these results in the test log.
+
+| Test | Result |
+| --- | --- |
+| `verified_definitions` | Downloaded version 3 lists `test-agent`. |
+| `explicit_offline` | Version 2 lists `offline-agent` and `offline-module` without a request. |
+| `fallback` | After the server stops, version 2 appears with a warning and `"fallback":true`. |
