@@ -29,6 +29,7 @@ const (
 const (
 	auditVersion            = 1
 	auditCredentialUse      = "git-credential-use"
+	auditCredentialResult   = "git-credential-result"
 	auditDestinationRefusal = "git-refused-destination"
 	auditInvalidRequest     = "git-refused-invalid"
 	auditMissingToken       = "git-refused-missing-token"
@@ -45,25 +46,26 @@ const (
 )
 
 var (
-	errAuditAllowanceFull     = errors.New("the credential broker audit allowance is full")
-	errAuditArchiveExists     = errors.New("move the previous credential broker audit file aside before rotating")
-	errAuditDirectoryReadOnly = errors.New("the credential broker audit directory must be writable by the gateway user to rotate the file")
-	errAuditUnreadable        = errors.New("the credential broker audit file cannot be read")
-	errAuditSyncFailed        = errors.New("the credential broker could not sync the audit file to disk")
-	errAuditDirectorySync     = errors.New("the credential broker could not sync the audit directory to disk")
-	errAuditRepairFailed      = errors.New("the credential broker could not roll back an incomplete audit write")
-	errAuditMoved             = errors.New("the credential broker audit file was moved or deleted. Restore the original file to resume Git, or run broker rotate-audit with the configured path vacant")
+	errAuditAllowanceFull = errors.New("the credential broker audit allowance is full")
+	errAuditUnreadable    = errors.New("the credential broker audit file cannot be read")
+	errAuditSyncFailed    = errors.New("the credential broker could not sync the audit file to disk")
+	errAuditDirectorySync = errors.New("the credential broker could not sync the audit directory to disk")
+	errAuditRepairFailed  = errors.New("the credential broker could not roll back an incomplete audit write")
+	errAuditMoved         = errors.New("the credential broker audit file was moved or deleted. Keep the gateway running. Restore the original file or run broker rotate-audit with the configured path vacant")
+	errRecoveryPending    = errors.New("an interrupted rotation left a .next or .recovery file. Preserve and move it aside before rotating")
 )
 
 type auditEvent struct {
-	Version     int       `json:"version"`
-	At          time.Time `json:"at"`
-	Event       string    `json:"event"`
-	Allowance   string    `json:"allowance,omitempty"`
-	Provider    string    `json:"provider,omitempty"`
-	Host        string    `json:"host,omitempty"`
-	Destination string    `json:"destination,omitempty"`
-	Operation   string    `json:"operation,omitempty"`
+	Version     int            `json:"version"`
+	At          time.Time      `json:"at"`
+	Event       string         `json:"event"`
+	Allowance   string         `json:"allowance,omitempty"`
+	Provider    string         `json:"provider,omitempty"`
+	Host        string         `json:"host,omitempty"`
+	Destination string         `json:"destination,omitempty"`
+	Operation   string         `json:"operation,omitempty"`
+	RequestID   string         `json:"requestId,omitempty"`
+	Result      ProviderResult `json:"result,omitempty"`
 	blockedAudit
 }
 
@@ -126,6 +128,7 @@ type AuditStatus struct {
 	DirectorySyncPending bool                 `json:"directorySyncPending,omitempty"`
 	Moved                bool                 `json:"moved"`
 	ArchivePending       bool                 `json:"archivePending"`
+	RecoveryPending      bool                 `json:"recoveryPending,omitempty"`
 	ArchiveCheckFailed   bool                 `json:"archiveCheckFailed,omitempty"`
 	Problem              string               `json:"problem,omitempty"`
 	CredentialUse        AuditAllowanceStatus `json:"credentialUse"`
@@ -184,28 +187,41 @@ func (s *AuditStatus) allowances() [3]auditAllowance {
 }
 
 func (s *AuditStatus) checkArchive(path string) {
-	_, err := os.Lstat(audit.ArchivePath(path))
-	s.ArchivePending = err == nil
-	s.ArchiveCheckFailed = err != nil && !errors.Is(err, os.ErrNotExist)
+	archive, recovery, err := audit.Pending(path)
+	s.ArchivePending = archive
+	s.RecoveryPending = recovery
+	s.ArchiveCheckFailed = err != nil
 }
 
 func (s AuditStatus) rotationHint() string {
 	if s.ArchiveCheckFailed {
 		return "Check access to the audit directory before rotating."
 	}
+	if s.RecoveryPending {
+		return "Preserve the unfinished rotation files before rotating."
+	}
 	if s.ArchivePending {
 		return "Collect and move the .previous archive aside, then run broker rotate-audit."
 	}
-	return "Run broker rotate-audit to resume."
+	return "Run broker rotate-audit."
+}
+
+func writeWarning(w io.Writer, message string) {
+	fmt.Fprintf(w, "prompt-jail-gateway: warning: %s\n", message)
+}
+
+func (a auditAllowance) displayName() string {
+	return strings.ReplaceAll(a.name, "-", " ")
 }
 
 // WriteWarnings gives the same recovery guidance at startup and on status.
 func (s AuditStatus) WriteWarnings(w io.Writer) {
-	warn := func(message string) {
-		fmt.Fprintf(w, "prompt-jail-gateway: warning: %s\n", message)
+	warn := func(message string) { writeWarning(w, message) }
+	if s.RecoveryPending {
+		warn(errRecoveryPending.Error())
 	}
 	if s.ArchiveCheckFailed {
-		warn("Cannot check for an audit archive. Check the audit directory permissions.")
+		warn("cannot check for an audit archive. Check the audit directory permissions.")
 	}
 	if s.Problem != "" {
 		warn(s.Problem + ". " + s.rotationHint())
@@ -227,10 +243,10 @@ func (s AuditStatus) WriteWarnings(w io.Writer) {
 }
 
 func (a auditAllowance) warning(s AuditStatus) string {
-	name := strings.ReplaceAll(a.name, "-", " ")
+	name := a.displayName()
 	switch a.capacity() {
 	case auditNearlyFull:
-		return fmt.Sprintf("the audit allowance for %s is at least 80%% used. Plan a rotation before it fills.", name)
+		return fmt.Sprintf("the audit allowance for %s is at least 80%% used. %d bytes remain before the reserve. %s", name, max(0, a.Limit-a.Bytes-auditMarkerReserve), s.rotationHint())
 	case auditFull:
 		return fmt.Sprintf("the audit allowance for %s is full. %s", name, s.rotationHint())
 	default:
@@ -241,7 +257,7 @@ func (a auditAllowance) warning(s AuditStatus) string {
 func (a *AuditFile) allowance(event auditEvent) (auditAllowance, bool) {
 	var name string
 	switch event.Event {
-	case auditCredentialUse:
+	case auditCredentialUse, auditCredentialResult:
 		name = credentialUse
 	case auditDestinationRefusal:
 		name = destinationRefusals
@@ -348,7 +364,7 @@ func (a *AuditFile) ready(moved bool) error {
 		return a.problem
 	}
 	if moved {
-		return errAuditMoved
+		return audit.ErrMoved
 	}
 	return a.retryDirectorySync(audit.SyncDirectory)
 }
@@ -369,7 +385,10 @@ func (a *AuditFile) record(event auditEvent) error {
 		return errors.New("unrecognised credential broker audit event")
 	}
 	if allowance.Exhausted {
-		return a.blocked(allowance, event)
+		if event.Event == auditCredentialResult {
+			return errAuditAllowanceFull
+		}
+		return a.checkpointBlockedRequest(allowance, event)
 	}
 	if a.warnings != nil {
 		capacity := allowance.capacity()
@@ -377,13 +396,15 @@ func (a *AuditFile) record(event auditEvent) error {
 			if allowance.capacity() != capacity {
 				var status AuditStatus
 				status.checkArchive(a.path)
-				fmt.Fprintf(a.warnings, "prompt-jail-gateway: warning: %s\n", allowance.warning(status))
+				writeWarning(a.warnings, allowance.warning(status))
 			}
 		}()
 	}
 
 	event.Version = auditVersion
-	event.At = time.Now().UTC()
+	if event.At.IsZero() {
+		event.At = time.Now().UTC()
+	}
 	line, err := auditLine(event)
 	if err != nil {
 		return err
@@ -392,6 +413,11 @@ func (a *AuditFile) record(event auditEvent) error {
 		return a.appendLine(a.file, line, allowance.AuditAllowanceStatus)
 	}
 
+	// An optional result must never mark a successful request as blocked
+	// or consume the space reserved for the next capacity marker.
+	if event.Event == auditCredentialResult {
+		return errAuditAllowanceFull
+	}
 	marker, err := auditLine(auditEvent{
 		Version: auditVersion, At: event.At, Event: auditAllowanceFull, Allowance: allowance.name,
 	})
@@ -402,7 +428,7 @@ func (a *AuditFile) record(event auditEvent) error {
 		return errors.Join(errAuditAllowanceFull, err)
 	}
 	allowance.Exhausted = true
-	return a.blocked(allowance, event)
+	return a.checkpointBlockedRequest(allowance, event)
 }
 
 func (a *AuditFile) rotate() (string, error) {
@@ -418,14 +444,6 @@ func (a *AuditFile) rotate() (string, error) {
 	next, archive, err := audit.Rotate(a.file, a.path, summary, AuditFileLimit)
 	if next == nil {
 		a.warnChanges(!audit.Matches(a.file, a.path))
-		switch {
-		case errors.Is(err, audit.ErrMoved):
-			err = errAuditMoved
-		case errors.Is(err, audit.ErrReadOnly):
-			err = errAuditDirectoryReadOnly
-		case errors.Is(err, audit.ErrArchiveExists):
-			err = errAuditArchiveExists
-		}
 		return "", err
 	}
 	a.file.Close()

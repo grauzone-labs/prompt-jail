@@ -17,5 +17,8 @@ func Rotate(*os.File, string, []byte, int64) (*os.File, string, error) {
 	return nil, "", errUnsupported
 }
 
-func SaveCount(*os.File, string, int64, uint64) error   { return errUnsupported }
+// SaveCount requires Linux user extended attributes.
+func SaveCount(*os.File, string, int64, uint64) error { return errUnsupported }
+
+// LoadCount requires Linux user extended attributes.
 func LoadCount(*os.File, string, int64) (uint64, error) { return 0, errUnsupported }

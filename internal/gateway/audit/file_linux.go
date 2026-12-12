@@ -63,6 +63,16 @@ func Rotate(current *os.File, path string, initial []byte, limit int64) (_ *os.F
 			rotationErr = ErrReadOnly
 		}
 	}()
+	pending, recovery, err := Pending(path)
+	if err != nil {
+		return nil, "", err
+	}
+	if recovery {
+		return nil, "", ErrRecoveryPending
+	}
+	if pending {
+		return nil, "", ErrArchiveExists
+	}
 	_, pathErr := os.Lstat(path)
 	missing := errors.Is(pathErr, os.ErrNotExist)
 	if !missing && !Matches(current, path) {
@@ -77,24 +87,19 @@ func Rotate(current *os.File, path string, initial []byte, limit int64) (_ *os.F
 		return nil, "", err
 	}
 	defer dir.Close()
-	next, err := os.CreateTemp(dir.Name(), ".gateway-audit-*")
+	next, err := os.OpenFile(nextPath(path), os.O_CREATE|os.O_EXCL|os.O_APPEND|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, "", err
 	}
 	installed := false
 	defer func() {
 		if !installed {
+			if Matches(next, next.Name()) {
+				os.Remove(next.Name())
+			}
 			next.Close()
-			os.Remove(next.Name())
 		}
 	}()
-	flags, err := unix.FcntlInt(next.Fd(), unix.F_GETFL, 0)
-	if err != nil {
-		return nil, "", err
-	}
-	if _, err := unix.FcntlInt(next.Fd(), unix.F_SETFL, flags|unix.O_APPEND); err != nil {
-		return nil, "", err
-	}
 	if err := unix.Flock(int(next.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, "", err
 	}
@@ -114,7 +119,7 @@ func Rotate(current *os.File, path string, initial []byte, limit int64) (_ *os.F
 	// active path. An existing archive must be collected or moved first.
 	archive := ArchivePath(path)
 	if missing {
-		err = recoverArchive(current, archive, limit)
+		err = recoverArchive(current, path, limit)
 	} else {
 		err = os.Link(path, archive)
 	}
@@ -124,8 +129,19 @@ func Rotate(current *os.File, path string, initial []byte, limit int64) (_ *os.F
 		}
 		return nil, "", err
 	}
+	// Only undo a redundant link. A recovered archive may be the last
+	// durable copy if installation of the replacement fails.
+	rollback := func(err error) error {
+		if !missing && Matches(current, path) && Matches(current, archive) {
+			return errors.Join(err, os.Remove(archive))
+		}
+		return err
+	}
 	if err := dir.Sync(); err != nil {
-		return nil, "", errors.Join(err, os.Remove(archive))
+		return nil, "", rollback(err)
+	}
+	if !Matches(next, next.Name()) {
+		return nil, "", rollback(ErrRecoveryPending)
 	}
 	if missing {
 		// Never replace a file that appeared during recovery.
@@ -139,7 +155,7 @@ func Rotate(current *os.File, path string, initial []byte, limit int64) (_ *os.F
 		err = os.Rename(next.Name(), path)
 	}
 	if err != nil {
-		return nil, "", errors.Join(err, os.Remove(archive))
+		return nil, "", rollback(err)
 	}
 	installed = true
 	// Adopt the new inode even when the rename could not be made durable.
@@ -148,7 +164,7 @@ func Rotate(current *os.File, path string, initial []byte, limit int64) (_ *os.F
 
 // recoverArchive copies the still-open file after an unlink or move. Publish
 // only a complete private copy, without overwriting an earlier archive.
-func recoverArchive(current *os.File, archive string, limit int64) error {
+func recoverArchive(current *os.File, path string, limit int64) error {
 	info, err := current.Stat()
 	if err != nil {
 		return err
@@ -156,17 +172,21 @@ func recoverArchive(current *os.File, archive string, limit int64) error {
 	if info.Size() > limit {
 		return ErrTooLarge
 	}
-	saved, err := os.CreateTemp(filepath.Dir(archive), ".gateway-recovery-*")
+	saved, err := os.OpenFile(recoveryPath(path), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(saved.Name())
-	defer saved.Close()
+	defer func() {
+		if Matches(saved, saved.Name()) {
+			os.Remove(saved.Name())
+		}
+		saved.Close()
+	}()
 	if _, err := io.CopyN(saved, io.NewSectionReader(current, 0, info.Size()), info.Size()); err != nil {
 		return err
 	}
 	if err := saved.Sync(); err != nil {
 		return err
 	}
-	return os.Link(saved.Name(), archive)
+	return unix.Renameat2(unix.AT_FDCWD, saved.Name(), unix.AT_FDCWD, ArchivePath(path), unix.RENAME_NOREPLACE)
 }

@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math/big"
@@ -107,7 +108,7 @@ func TestGitUsesTheCurrentTokenForEachConnectedProvider(t *testing.T) {
 			beforeWithdrawal := authenticated.Load()
 			b.manage(t, http.MethodDelete, tc.provider.ID, "")
 			body, got := b.request(t, http.MethodGet, repoURL+"/info/refs?service=git-upload-pack", nil)
-			if got != http.StatusServiceUnavailable || !strings.Contains(body, "holds no token") ||
+			if got != http.StatusServiceUnavailable || !strings.Contains(body, "holds no token") || !strings.Contains(body, "broker put") ||
 				authenticated.Load() != beforeWithdrawal {
 				t.Errorf("withdrawal reached the upstream or failed to report the missing token (status %d)", got)
 			}
@@ -446,6 +447,7 @@ func TestEveryProviderNeedsAnOrganisation(t *testing.T) {
 }
 
 type brokerFixture struct {
+	close      func()
 	gitURL     string
 	client     *http.Client
 	socket     *http.Client
@@ -534,6 +536,7 @@ func startBroker(t *testing.T, provider credentialbroker.Provider, certificateHo
 		DisableKeepAlives: true,
 	}
 	return brokerFixture{
+		close:  b.Close,
 		gitURL: "http://" + b.Endpoints()[0].String(),
 		client: &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -619,5 +622,43 @@ func gitRun(t *testing.T, git, dir string, args ...string) {
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "NO_PROXY=*")
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, output)
+	}
+}
+
+func TestBrokerRecordsProviderResultsWithoutErrorDetails(t *testing.T) {
+	provider := credentialbroker.Provider{ID: "cloud", Kind: "github", Host: "github.com", Organisation: "team"}
+	for _, tc := range []struct {
+		host, result string
+		code         int
+	}{
+		{provider.Host, "access-rejected", http.StatusUnauthorized},
+		{"wrong.example", "certificate-rejected", http.StatusOK},
+		{provider.Host, "git-response", http.StatusOK},
+	} {
+		t.Run(tc.result, func(t *testing.T) {
+			token := fakePAT()
+			path := filepath.Join(t.TempDir(), "events.jsonl")
+			b := startBroker(t, provider, tc.host, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.code != http.StatusOK {
+					http.Error(w, token, tc.code)
+					return
+				}
+				w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
+			}), path)
+			b.manage(t, http.MethodPut, provider.ID, token)
+			b.request(t, http.MethodGet, b.gitURL+"/git/github.com/team/project.git/info/refs?service=git-upload-pack", nil)
+			b.close() // Drain queued results before reading the file.
+			data, err := os.ReadFile(path)
+			if err != nil || strings.Contains(string(data), token) {
+				t.Fatal("could not read a token-free audit file")
+			}
+			var use, outcome struct{ Event, RequestID, Result string }
+			d := json.NewDecoder(strings.NewReader(string(data)))
+			if d.Decode(&use) != nil || d.Decode(&outcome) != nil || use.Event != "git-credential-use" ||
+				outcome.Event != "git-credential-result" || outcome.Result != tc.result ||
+				use.RequestID == "" || use.RequestID != outcome.RequestID {
+				t.Fatal("missing or mismatched credential-use and result records")
+			}
+		})
 	}
 }

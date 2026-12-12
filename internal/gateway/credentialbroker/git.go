@@ -2,6 +2,7 @@ package credentialbroker
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"io"
@@ -26,6 +27,7 @@ const (
 	resultRequestRefused        ProviderResult = "request-refused"
 	resultUnexpectedResponse    ProviderResult = "unexpected-response"
 	resultGitResponse           ProviderResult = "git-response"
+	resultInterrupted           ProviderResult = "stream-interrupted"
 )
 
 const gitRequestTimeout = 30 * time.Minute
@@ -83,7 +85,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	if !connected {
 		event.Event = auditDestinationRefusal
 		if b.recordAuditOrRefuse(w, event) {
-			http.Error(w, "the Git host or organisation is not connected", http.StatusForbidden)
+			http.Error(w, "the Git host or organisation is not connected. Check the remote URL or ask the gateway operator to connect the provider.", http.StatusForbidden)
 		}
 		return
 	}
@@ -100,12 +102,13 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	if credential == nil {
 		event.Event = auditMissingToken
 		if b.recordAuditOrRefuse(w, event) {
-			http.Error(w, "the gateway holds no token for this Git provider", http.StatusServiceUnavailable)
+			http.Error(w, "the gateway holds no token for this Git provider. Ask the gateway operator to hand over a token with broker put.", http.StatusServiceUnavailable)
 		}
 		return
 	}
 
 	event.Event = auditCredentialUse
+	event.RequestID = rand.Text()
 	if !b.recordAuditOrRefuse(w, event) {
 		return
 	}
@@ -114,7 +117,17 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	if b.tokens[provider] == credential {
 		credential.lastResult = result
 	}
+	// The response is already determined. Never wait for disk space or
+	// a slow writer to record the outcome. Close disables sends under mu.
+	select {
+	case b.results <- auditEvent{Event: auditCredentialResult, At: time.Now().UTC(), RequestID: event.RequestID, Result: result}:
+	default:
+	}
 	b.mu.Unlock()
+	if result == resultInterrupted {
+		// Mark a partial stream as incomplete even on a chunked response.
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.URL, dest destination, authorization string) ProviderResult {
@@ -176,8 +189,7 @@ func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.
 	}
 	w.Header().Set("Content-Type", mediaType)
 	if _, err := io.Copy(w, resp.Body); err != nil {
-		// Mark a partial stream as incomplete even on a chunked response.
-		panic(http.ErrAbortHandler)
+		return resultInterrupted
 	}
 	return resultGitResponse
 }

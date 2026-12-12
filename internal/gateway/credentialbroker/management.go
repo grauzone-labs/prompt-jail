@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/audit"
 )
 
 // MaxTokenBytes limits the PAT body of one handover or rotation request.
@@ -82,12 +84,19 @@ func (b *Broker) serveManagement(w http.ResponseWriter, r *http.Request) {
 }
 
 // The socket protocol only exposes these fixed rotation errors.
-var rotationErrors = map[int]error{
-	http.StatusConflict:           errAuditArchiveExists,
-	http.StatusForbidden:          errAuditDirectoryReadOnly,
-	http.StatusPreconditionFailed: errAuditMoved,
-	http.StatusServiceUnavailable: errors.New("cannot rotate the credential broker audit file"),
+var rotationErrors = []struct {
+	cause   error
+	status  int
+	message error
+}{
+	{audit.ErrMoved, http.StatusPreconditionFailed, errAuditMoved},
+	{audit.ErrRecoveryPending, http.StatusLocked, errRecoveryPending},
+	{audit.ErrArchiveExists, http.StatusConflict, errors.New("move the previous credential broker audit file aside before rotating")},
+	{audit.ErrReadOnly, http.StatusForbidden, errors.New("the credential broker audit directory must be writable by the gateway user to rotate the file")},
+	{audit.ErrTooLarge, http.StatusRequestEntityTooLarge, errors.New("the missing audit file is too large to copy. Restore the original file before rotating")},
 }
+
+var errRotationFailed = errors.New("cannot rotate the credential broker audit file")
 
 func (b *Broker) rotateAudit(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -101,13 +110,13 @@ func (b *Broker) rotateAudit(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(AuditRotation{Archive: archive, Durable: err == nil})
 		return
 	}
-	for status, cause := range rotationErrors {
-		if errors.Is(err, cause) {
-			http.Error(w, cause.Error(), status)
+	for _, failure := range rotationErrors {
+		if errors.Is(err, failure.cause) {
+			http.Error(w, failure.message.Error(), failure.status)
 			return
 		}
 	}
-	http.Error(w, rotationErrors[http.StatusServiceUnavailable].Error(), http.StatusServiceUnavailable)
+	http.Error(w, errRotationFailed.Error(), http.StatusServiceUnavailable)
 }
 
 func (b *Broker) writeStatus(w http.ResponseWriter) {

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	auditfile "github.com/grauzone-labs/prompt-jail/internal/gateway/audit"
 )
 
 func TestAuditFileWarnsOnceAtEachCapacityThreshold(t *testing.T) {
@@ -30,6 +32,9 @@ func TestAuditFileWarnsOnceAtEachCapacityThreshold(t *testing.T) {
 		if strings.Count(warnings.String(), warning) != 1 {
 			t.Errorf("expected exactly one %q warning", warning)
 		}
+	}
+	if !strings.Contains(warnings.String(), "bytes remain before the reserve") {
+		t.Error("capacity warning omitted remaining space")
 	}
 	if strings.Contains(warnings.String(), "project.git") {
 		t.Fatal("an audit warning contained request data")
@@ -236,7 +241,7 @@ func TestAuditFileExplainsWhyRotationNeedsDirectoryWriteAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-	if _, err := audit.rotate(); !errors.Is(err, errAuditDirectoryReadOnly) {
+	if _, err := audit.rotate(); !errors.Is(err, auditfile.ErrReadOnly) {
 		t.Fatalf("rotation error = %v, want the writable directory diagnostic", err)
 	}
 	if err := audit.record(auditEvent{Event: auditCredentialUse}); err != nil {
@@ -258,7 +263,7 @@ func TestAuditFileDetectsMovedActiveFile(t *testing.T) {
 	}
 	event := auditEvent{Event: auditCredentialUse}
 	for range 2 {
-		if err := audit.record(event); !errors.Is(err, errAuditMoved) || !audit.status().Moved {
+		if err := audit.record(event); !errors.Is(err, auditfile.ErrMoved) || !audit.status().Moved {
 			t.Fatalf("moved audit file went undetected: %v", err)
 		}
 	}
@@ -268,7 +273,7 @@ func TestAuditFileDetectsMovedActiveFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("unrelated"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := audit.rotate(); !errors.Is(err, errAuditMoved) {
+	if _, err := audit.rotate(); !errors.Is(err, auditfile.ErrMoved) {
 		t.Fatalf("rotation did not identify the replacement: %v", err)
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "unrelated" {
@@ -287,7 +292,7 @@ func TestAuditFileDetectsMovedActiveFile(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := audit.record(event); !errors.Is(err, errAuditMoved) || strings.Count(warnings.String(), "moved or deleted") != 2 {
+	if err := audit.record(event); !errors.Is(err, auditfile.ErrMoved) || strings.Count(warnings.String(), "moved or deleted") != 2 {
 		t.Fatal("a second incident did not trigger a new warning")
 	}
 	if _, err := audit.rotate(); err != nil {
@@ -363,7 +368,7 @@ func TestAuditRotationPreservesBoundedCapacitySummary(t *testing.T) {
 	if err := os.WriteFile(path+".previous", []byte("occupied"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := audit.rotate(); !errors.Is(err, errAuditArchiveExists) || audit.status().DestinationRefusals.BlockedRequests != 12 {
+	if _, err := audit.rotate(); !errors.Is(err, auditfile.ErrArchiveExists) || audit.status().DestinationRefusals.BlockedRequests != 12 {
 		t.Fatal("failed rotation lost the blocked requests")
 	}
 	if err := os.Remove(path + ".previous"); err != nil {
@@ -471,11 +476,61 @@ func TestAuditReportsUnavailableCountStorage(t *testing.T) {
 	// Inject a checkpoint failure without affecting the host filesystem.
 	allowance, _ := a.allowance(auditEvent{Event: auditInvalidRequest})
 	for range 2 {
-		if err := a.blocked(allowance, auditEvent{}); !errors.Is(err, errAuditAllowanceFull) {
+		if err := a.checkpointBlockedRequest(allowance, auditEvent{}); !errors.Is(err, errAuditAllowanceFull) {
 			t.Fatal("checkpoint failure must not admit a request")
 		}
 	}
 	if !a.status().OtherRefusals.CountSyncFailed || strings.Count(warnings.String(), "extended attribute") != 1 {
 		t.Fatalf("missing or repeated count warning: %q", warnings.String())
+	}
+}
+
+func TestAuditReportsInterruptedRotationFilesWithoutDeletingThem(t *testing.T) {
+	for _, suffix := range []string{".next", ".recovery"} {
+		t.Run(suffix, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "git.jsonl")
+			leftover := path + suffix
+			if err := os.WriteFile(leftover, []byte("only copy"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var startup bytes.Buffer
+			a, err := OpenAudit(path, &startup)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			if !a.status().RecoveryPending || !strings.Contains(startup.String(), suffix) {
+				t.Fatalf("interrupted rotation not reported: %s", startup.String())
+			}
+			if _, err := a.rotate(); !errors.Is(err, auditfile.ErrRecoveryPending) {
+				t.Fatalf("rotation did not protect interrupted copy: %v", err)
+			}
+			if data, err := os.ReadFile(leftover); err != nil || string(data) != "only copy" {
+				t.Fatalf("recovery data changed: %q, %v", data, err)
+			}
+			if err := os.Rename(leftover, leftover+".saved"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.rotate(); err != nil || a.status().RecoveryPending {
+				t.Fatalf("rotation after collection: %v", err)
+			}
+		})
+	}
+}
+
+func TestAuditResultCannotUseReservedSpaceOrCountAsBlocked(t *testing.T) {
+	a, err := OpenAudit(filepath.Join(t.TempDir(), "events"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	a.usage.CredentialUse.Limit = auditMarkerReserve
+	for _, exhausted := range []bool{false, true} {
+		a.usage.CredentialUse.Exhausted = exhausted
+		err := a.record(auditEvent{Event: auditCredentialResult, Result: resultGitResponse})
+		got := a.status().CredentialUse
+		if !errors.Is(err, errAuditAllowanceFull) || got.Bytes != 0 || got.BlockedRequests != 0 || got.Exhausted != exhausted {
+			t.Fatalf("optional result changed capacity: %+v, %v", got, err)
+		}
 	}
 }

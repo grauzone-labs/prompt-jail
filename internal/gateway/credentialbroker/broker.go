@@ -103,8 +103,9 @@ type Broker struct {
 	cancel    context.CancelFunc
 	unlock    func()
 
-	mu     sync.RWMutex
-	tokens map[string]*brokerCredential
+	mu      sync.RWMutex
+	tokens  map[string]*brokerCredential
+	results chan auditEvent
 
 	audit             *AuditFile
 	connectedRequests *time.Ticker
@@ -149,6 +150,15 @@ func Start(cfg Config) (*Broker, error) {
 		b.Close()
 		return nil, err
 	}
+	// Limit the backlog to one listener's worth of completed requests.
+	// Required credential-use records are synchronous and never queued.
+	results := make(chan auditEvent, gitConnectionLimit)
+	b.results = results
+	b.running.Go(func() {
+		for event := range results {
+			_ = b.audit.record(event)
+		}
+	})
 	for _, listener := range b.listeners {
 		b.running.Go(func() {
 			if err := listener.server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
@@ -182,8 +192,10 @@ func (b *Broker) bind(cfg Config) error {
 	return nil
 }
 
+const gitConnectionLimit = 128
+
 func (b *Broker) addListener(listener net.Listener, server *http.Server) {
-	limit := 128
+	limit := gitConnectionLimit
 	if server == b.manage {
 		limit = 16
 	}
@@ -232,14 +244,18 @@ func (b *Broker) Close() {
 		for _, listener := range b.listeners {
 			listener.Close()
 		}
-		b.running.Wait()
-		b.transport.CloseIdleConnections()
 		b.mu.Lock()
+		if b.results != nil {
+			close(b.results)
+			b.results = nil
+		}
 		for _, credential := range b.tokens {
 			clear(credential.authorization)
 		}
 		clear(b.tokens)
 		b.mu.Unlock()
+		b.running.Wait()
+		b.transport.CloseIdleConnections()
 		if b.unlock != nil {
 			b.unlock()
 		}

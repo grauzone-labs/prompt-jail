@@ -100,10 +100,12 @@ func (m *ManagementClient) request(ctx context.Context, method, path string, bod
 	}
 	res.Body.Close()
 	if path == auditRotationPath {
-		if cause := rotationErrors[res.StatusCode]; cause != nil {
-			return nil, cause
+		for _, failure := range rotationErrors {
+			if failure.status == res.StatusCode {
+				return nil, failure.message
+			}
 		}
-		return nil, rotationErrors[http.StatusServiceUnavailable]
+		return nil, errRotationFailed
 	}
 	switch res.StatusCode {
 	case http.StatusNotFound:

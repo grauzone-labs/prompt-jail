@@ -3,7 +3,6 @@ package credentialbroker
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/grauzone-labs/prompt-jail/internal/gateway/audit"
@@ -51,16 +50,16 @@ func (s *blockedAudit) add(event auditEvent) {
 }
 
 func (a auditAllowance) countWarning() string {
-	return fmt.Sprintf("the blocked request count for %s may be incomplete after a crash. Check disk space and user extended attribute support.", strings.ReplaceAll(a.name, "-", " "))
+	return fmt.Sprintf("the blocked request count for %s may be incomplete after a crash. Check disk space and user extended attribute support.", a.displayName())
 }
 
 // Only the total needs to survive an abrupt stop. A single fixed-size
 // checkpoint per allowance keeps the storage cost independent of traffic.
-func (a *AuditFile) blocked(allowance auditAllowance, event auditEvent) error {
+func (a *AuditFile) checkpointBlockedRequest(allowance auditAllowance, event auditEvent) error {
 	allowance.blockedAudit.add(event)
 	err := audit.SaveCount(a.file, allowance.name, allowance.Bytes, allowance.BlockedRequests)
 	if err != nil && !allowance.CountSyncFailed && a.warnings != nil {
-		fmt.Fprintf(a.warnings, "prompt-jail-gateway: warning: %s\n", allowance.countWarning())
+		writeWarning(a.warnings, allowance.countWarning())
 	}
 	allowance.CountSyncFailed = err != nil
 	return errors.Join(errAuditAllowanceFull, err)
