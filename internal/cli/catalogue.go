@@ -76,7 +76,7 @@ baseline ("fallback": true in JSON).
 
 The command stops on HTTP errors, redirects, certificate failures, other
 request errors and invalid or incomplete downloads. Retry with --offline.
-For "could not finish the request", check your network and proxy settings.
+If "could not finish the request" persists, ask network support.
 
 Troubleshooting and who to contact
 %s`, kind, catalogueGuide),
