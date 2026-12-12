@@ -63,20 +63,17 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 // connectionError reports a failure before headers arrive without exposing
 // the server URL or proxy credentials.
 func connectionError(err error) error {
-	var certificate *tls.CertificateVerificationError
-	if errors.As(err, &certificate) {
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 		return ErrCertificate
 	}
-	var proxyError proxyStatusError
-	if errors.As(err, &proxyError) {
+	if proxyError, ok := errors.AsType[proxyStatusError](err); ok {
 		return proxyError
 	}
-	var dial *dialError
-	if errors.As(err, &dial) {
+	if dial, ok := errors.AsType[*dialError](err); ok {
 		return dial
 	}
-	var network net.Error
-	if (errors.As(err, &network) && network.Timeout()) ||
+	network, ok := errors.AsType[net.Error](err)
+	if (ok && network.Timeout()) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || isConnectionReset(err) {
 		return ErrUnavailable
 	}
@@ -88,8 +85,7 @@ func connectionError(err error) error {
 type dialError struct{ cause error }
 
 func (e *dialError) Error() string {
-	var dns *net.DNSError
-	if errors.As(e.cause, &dns) {
+	if _, ok := errors.AsType[*net.DNSError](e.cause); ok {
 		return "hostname lookup failed for the catalogue server or proxy"
 	}
 	return "could not connect to the catalogue server or proxy"
