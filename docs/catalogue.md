@@ -12,6 +12,7 @@ To read it without a download, run `prompt-jail module list --offline`
 or `prompt-jail agent list --available --offline`.
 
 - A **source build** has no catalogue server and always reads the baseline.
+  The list heading says `no catalogue server configured`.
   The repository ships an empty baseline. You can
   [try a nonempty catalogue with Go](catalogue-build.md#try-a-download-with-go).
 - A **configured build** includes a server URL, a trusted public key and a

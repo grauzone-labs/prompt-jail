@@ -48,7 +48,7 @@ func TestCatalogueHelpShowsOfflineExamples(t *testing.T) {
 func TestCatalogueExplainsEmptySourceBuild(t *testing.T) {
 	for _, args := range [][]string{{"module", "list"}, {"agent", "list", "--available"}} {
 		out := promptJail(t, args...)
-		if out.exitCode != 0 || out.stderr != "" || !strings.Contains(out.stdout, "This build has no catalogue server configured") {
+		if out.exitCode != 0 || out.stderr != "" || !strings.Contains(out.stdout, "embedded baseline, no catalogue server configured") {
 			t.Errorf("prompt-jail %q = %v, want an explanation of the empty baseline", args, out)
 		}
 	}
@@ -399,8 +399,8 @@ func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
 				fixture.response.Store(&tc.body)
 			}
 			out := run(t, fixture.buildDir, "prompt-jail", "module", "list", "--output", "json")
-			if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, tc.want) {
-				t.Errorf("catalogue response = %v, want failure containing %q and no results", out, tc.want)
+			if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, tc.want) || !strings.Contains(out.stderr, "--offline") {
+				t.Errorf("catalogue response = %v, want failure containing %q and --offline advice, with no results", out, tc.want)
 			}
 		})
 	}

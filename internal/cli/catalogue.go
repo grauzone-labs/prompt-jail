@@ -173,13 +173,13 @@ func (r catalogueInfo) listText(plural string, components []listedComponent) str
 	source := "verified download from the catalogue server"
 	if r.Source == embeddedCatalogue {
 		source = "embedded baseline"
+		if !r.ServerConfigured {
+			source += ", no catalogue server configured"
+		}
 	}
 	fmt.Fprintf(&b, "Catalogue version %d (%s)\n\n", r.CatalogueVersion, source)
 	if len(components) == 0 {
 		fmt.Fprintf(&b, "No %s in this catalogue.", plural)
-		if !r.ServerConfigured {
-			b.WriteString("\nThis build has no catalogue server configured and lists only the embedded baseline.")
-		}
 		return b.String()
 	}
 	table := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)

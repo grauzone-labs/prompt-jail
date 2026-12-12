@@ -99,7 +99,7 @@ The test flag `-require-catalogue-server` also rejects `null` in `server.json`.
 
 After the offline check passes, continue below for your first configured build
 or to change the URL, trusted key or embedded baseline. For a catalogue-only
-update, use the existing configured CLI in `bin/` and skip the build step.
+update, skip the build and use your configured CLI’s path in place of `bin/prompt-jail`.
 [Check the download](#check-the-download) after every publication.
 
 ### Build a new CLI
