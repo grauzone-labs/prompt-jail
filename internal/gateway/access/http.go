@@ -143,6 +143,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		accessError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if r.Method != http.MethodConnect && serviceWorkerScript(r.Header) {
+		accessError(w, "Service workers are disabled for tool pages. Use the tool without a service worker.", http.StatusForbidden)
+		return
+	}
 	if !sameBrowserOrigin(r) {
 		accessError(w, "Cross-origin tool requests are refused. Open the tool's address directly in your browser.", http.StatusForbidden)
 		return
@@ -220,6 +224,23 @@ func routeHost(r *http.Request) (string, error) {
 		return "", errors.New("Open the tool using its configured .localhost host name and the published access port.")
 	}
 	return name, nil
+}
+
+// A service worker could answer later navigations without contacting the
+// gateway. Refuse its script fetch on either browser signal, before the
+// proxy processes headers. The URL alone cannot distinguish a worker.
+func serviceWorkerScript(header http.Header) bool {
+	if len(header.Values("Service-Worker")) != 0 {
+		return true
+	}
+	for _, value := range header.Values("Sec-Fetch-Dest") {
+		for dest := range strings.SplitSeq(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(dest), "serviceworker") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Browsers can send cached Basic credentials automatically. Only a

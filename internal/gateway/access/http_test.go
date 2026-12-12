@@ -431,6 +431,51 @@ func TestAccessUsesTheStandardProxyAuthenticationChallenge(t *testing.T) {
 	}
 }
 
+func TestAccessRefusesServiceWorkerScriptsBeforeProxying(t *testing.T) {
+	var hits atomic.Int32
+	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/javascript")
+		io.WriteString(w, "// tool script")
+	}))
+	server := proxyAccessTo(t, upstream)
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	for _, tc := range []struct {
+		name   string
+		header http.Header
+		want   int
+	}{
+		{"service worker header", http.Header{"Service-Worker": {"script"}}, 403},
+		{"empty service worker header", http.Header{"Service-Worker": {""}}, 403},
+		{"fetch destination", http.Header{"Sec-Fetch-Dest": {"serviceworker"}}, 403},
+		{"repeated destination", http.Header{"Sec-Fetch-Dest": {"script", "ServiceWorker"}}, 403},
+		{"combined destinations", http.Header{"Sec-Fetch-Dest": {"script, serviceworker"}}, 403},
+		{"ordinary script", http.Header{"Sec-Fetch-Dest": {"script"}}, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := newToolRequest(t, server, "/script.js")
+			for key, values := range tc.header {
+				req.Header[key] = values
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tc.want)
+			}
+			if tc.want == 403 && (resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("WWW-Authenticate") != "") {
+				t.Error("service worker refusal must be uncacheable and must not challenge")
+			}
+		})
+	}
+	if got := hits.Load(); got != 1 {
+		t.Errorf("tool received %d requests, want only the ordinary script", got)
+	}
+}
+
 func TestAccessKeepsBrowserRestrictionsOnToolResponses(t *testing.T) {
 	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Proxy-Authorization") != "" {
