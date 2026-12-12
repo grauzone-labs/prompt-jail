@@ -137,8 +137,10 @@ commands fail, even with `--offline`.
 
 The overlay replaces two build inputs. The first, `server.json`, contains
 the URL and the base64-encoded DER public key. The second, `baseline.json`,
-is a copy of the signed response. The final command checks the server
-configuration, baseline signature and version without using the network.
+is a copy of the signed response. Before building, run the focused test
+with the same overlay on the build machine. It requires a configured
+catalogue server and checks the signed baseline offline. The final
+command verifies the configuration and version in the built CLI.
 
 ```sh
 (
@@ -154,6 +156,9 @@ configuration, baseline signature and version without using the network.
       "internal/catalogue/server.json": ($dir + "/server.json"),
       "internal/catalogue/baseline.json": ($dir + "/catalogue.json")
     }}' > "$catalogue_dir/overlay.json"
+  PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1 go test -count=1 \
+    -overlay "$catalogue_dir/overlay.json" \
+    -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalogue
   go build -overlay "$catalogue_dir/overlay.json" -o bin/ ./cmd/prompt-jail
   bin/prompt-jail module list --offline --output json |
     jq -e --slurpfile doc "$catalogue_dir/document.json" \
