@@ -234,8 +234,9 @@ func readinessHint(backends []backendRegistration, report prerequisiteReport, op
 	if hasDefault {
 		command = backendCommand("setup", selected.Name)
 	}
+	help := command + " --help"
 	if len(report.findings()) == 0 {
-		return fmt.Sprintf("No checks for any backend. Run %q.", command+" --help")
+		return fmt.Sprintf("No prerequisite checks. Run %q.", help)
 	}
 	if !hasDefault {
 		return fmt.Sprintf("Run %q to check prerequisites.", command)
@@ -245,7 +246,7 @@ func readinessHint(backends []backendRegistration, report prerequisiteReport, op
 	})
 	switch {
 	case !hasBackendChecks && len(report.Shared) == 0:
-		return fmt.Sprintf("No checks for %s. Run %q.", selected.Name, command+" --help")
+		return fmt.Sprintf("No checks for %s. Run %q.", selected.Name, help)
 	case !hasBackendChecks:
 		return fmt.Sprintf("Run %q to review and apply shared fixes only.", command)
 	default:

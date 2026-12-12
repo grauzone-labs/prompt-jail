@@ -106,14 +106,13 @@ func recordParsedOutput(cmd *cobra.Command, err error) {
 		return
 	}
 	root := cmd.Root()
-	if state := interruptStateFrom(root.Context()); state != nil {
-		state.jsonOutput.Store(root.Flag(outputOption).Value.String() == string(formatJSON))
-	}
+	format := outputFormat(root.Flag(outputOption).Value.String())
+	interruptStateFrom(root.Context()).recordOutput(format)
 }
 
 // A parse error can stop cobra before it reaches --output. This fallback
 // chooses the diagnostic format only. Never use it to run a command.
-func wantsJSON(args []string) bool {
+func initialOutput(args []string) outputFormat {
 	var value string
 	for i, word := range args {
 		if word == "--"+outputOption {
@@ -125,7 +124,10 @@ func wantsJSON(args []string) bool {
 			value = v
 		}
 	}
-	return outputFormat(value) == formatJSON
+	if outputFormat(value) == formatJSON {
+		return formatJSON
+	}
+	return formatText
 }
 
 // pflag silently skips the Go test runner's single-dash options. They are

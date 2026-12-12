@@ -21,35 +21,49 @@ func (outcome fixOutcome) changeUncertain() bool {
 	return outcome == fixFailed || outcome == fixInterrupted
 }
 
-func (p *setupPlan) apply(ctx context.Context) error {
+// setupRun keeps executable repairs and their errors out of the report.
+// Steps are appended in plan order and never reordered after approval.
+type setupRun struct {
+	plan    setupPlan
+	repairs []plannedRepair
+}
+
+type plannedRepair struct {
+	stepIndex int
+	apply     func(context.Context) error
+	err       error
+}
+
+func (r *setupRun) apply(ctx context.Context) error {
+	p := &r.plan
 	advice := fmt.Sprintf("A fix may be incomplete. Wait for any installer to finish, then run %q before retrying", setupPreviewCommand(p.Backend))
-	onInterrupt(ctx, p.interruptFailure, advice)
-	var applyErr error
+	onInterrupt(ctx, r.interruptFailure, advice)
 	for i := range p.Steps {
-		step := &p.Steps[i]
+		if !p.Steps[i].Automatic {
+			p.Steps[i].Outcome = fixManual
+		}
+	}
+	var applyErr error
+	for i := range r.repairs {
+		repair := &r.repairs[i]
+		step := &p.Steps[repair.stepIndex]
+		if applyErr != nil || ctx.Err() != nil {
+			step.Outcome = fixSkipped
+			continue
+		}
+		repair.err = repair.apply(ctx)
 		switch {
-		case !step.Automatic:
-			step.Outcome = fixManual
-		case applyErr != nil:
-			step.Outcome = fixSkipped
 		case ctx.Err() != nil:
-			step.Outcome = fixSkipped
-			applyErr = ctx.Err()
+			step.Outcome = fixInterrupted
+		case repair.err != nil:
+			step.Outcome = fixFailed
+			applyErr = fmt.Errorf("the fix for %q failed: %w", step.Check, repair.err)
 		default:
-			err := step.apply(ctx)
-			step.applyErr = err
-			if ctx.Err() != nil {
-				step.Outcome = fixInterrupted
-				applyErr = ctx.Err()
-				continue
-			}
-			if err != nil {
-				step.Outcome = fixFailed
-				applyErr = fmt.Errorf("the fix for %q failed: %w", step.Check, err)
-				continue
-			}
 			step.Outcome = fixApplied
 		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	return applyErr
 }
@@ -83,13 +97,14 @@ func interruptBeforeApply(name string) func(error) error {
 	}
 }
 
-func (p *setupPlan) interruptFailure(cause error) error {
+func (r *setupRun) interruptFailure(cause error) error {
+	p := &r.plan
 	report := interruptedSetupReport{setupPlan: *p, Shared: nil, Checks: nil, restartStatus: p.restarts()}
 	diagnostic := fmt.Errorf("%w. See what remains with %q", cause, setupPreviewCommand(p.Backend))
 	var details []string
-	for _, step := range p.Steps {
-		if err := step.applyErr; err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, cause) {
-			details = append(details, fmt.Sprintf("The fix for %q reported: %s", step.Check, err))
+	for _, repair := range r.repairs {
+		if err := repair.err; err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, cause) {
+			details = append(details, fmt.Sprintf("The fix for %q reported: %s", p.Steps[repair.stepIndex].Check, err))
 		}
 	}
 	if report.restartUncertain && !report.RestartRequired {

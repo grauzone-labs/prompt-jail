@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/spf13/cobra"
 
@@ -631,5 +632,66 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 	if got.exitCode != 0 || !found || !strings.Contains(usage, "Options for every command") ||
 		!strings.Contains(fields, "backend_checks_available") {
 		t.Errorf("want the JSON field reference after setup usage and options: %s", got.stdout)
+	}
+}
+
+func TestHelpExplainsUnavailableChecks(t *testing.T) {
+	for _, command := range []string{"doctor", "setup"} {
+		args := []string{command, "--help"}
+		empty := executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), args)
+		const unavailable = "This version has no workstation or backend checks"
+		if empty.exitCode != 0 || !strings.Contains(empty.stdout, unavailable) || !strings.Contains(empty.stdout, "readiness is unknown") {
+			t.Errorf("%s help should explain why readiness is unknown", command)
+		}
+		checks := prerequisiteChecks{"podman": {checkResult("Tool", backend.PrerequisiteOK, "Present.", "")}}
+		available := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), args)
+		if available.exitCode != 0 || strings.Contains(available.stdout, unavailable) {
+			t.Errorf("%s help claims no checks when a check is registered", command)
+		}
+	}
+}
+
+func TestUnreadableConfirmationStopsSetup(t *testing.T) {
+	checks := prerequisiteChecks{"podman": {filePrerequisite("Install", filepath.Join(t.TempDir(), "missing"), func() error {
+		t.Fatal("repair ran despite a read error")
+		return nil
+	})}}
+	root := newRootCommandWithChecks(checks, func(io.Reader, io.Writer) error { return nil })
+	root.SetIn(iotest.ErrReader(io.ErrClosedPipe))
+	got := executeOn(root, []string{"setup", "--backend", "podman"})
+	if got.exitCode != 1 || got.stdout != "" || !strings.Contains(got.stderr, "read setup confirmation: "+io.ErrClosedPipe.Error()) {
+		t.Fatalf("read error: %+v", got)
+	}
+	if help := execute([]string{"setup", "--help"}); !strings.Contains(help.stdout, "If setup cannot read your answer, it applies no fixes.") {
+		t.Error("setup help does not explain an unreadable answer")
+	}
+}
+
+func TestSetupKeepsRepairsAlignedWithManualSteps(t *testing.T) {
+	var ran []string
+	var checks []backend.PrerequisiteCheck
+	for _, name := range []string{"First", "Second"} {
+		checks = append(checks, checkResult("Manual "+name, backend.PrerequisiteMissing, "Missing.", "Install it."))
+		marker := filepath.Join(t.TempDir(), name)
+		checks = append(checks, filePrerequisite(name, marker, func() error {
+			ran = append(ran, name)
+			return os.WriteFile(marker, nil, 0600)
+		}))
+	}
+	root := newRootCommandWithChecks(prerequisiteChecks{"podman": checks}, prepareSetupPrompt)
+	got := executeOn(root, []string{"setup", "--backend", "podman", "--yes", "--output=json"})
+	doc := requireFailure(t, got, "prerequisites_unmet", 1)
+	var steps []struct{ Check, Outcome string }
+	if err := json.Unmarshal(doc["plan"], &steps); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(ran, ",") != "First,Second" || len(steps) != 4 {
+		t.Fatalf("repairs %v, plan %v", ran, steps)
+	}
+	for i, name := range ran {
+		manual, automatic := steps[2*i], steps[2*i+1]
+		if manual.Check != "Manual "+name || manual.Outcome != "manual" || automatic.Check != name || automatic.Outcome != "applied" {
+			t.Fatalf("outcomes do not match the approved plan: %v", steps)
+		}
 	}
 }

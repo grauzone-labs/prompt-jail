@@ -156,7 +156,7 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 		}
 	}()
 	words := beforeSeparator(root, args)
-	state.jsonOutput.Store(wantsJSON(words))
+	state.recordOutput(initialOutput(words))
 	ctx, stop := state.listen(stderr)
 	defer stop()
 	// Commit one result only after the command has returned. An interrupt

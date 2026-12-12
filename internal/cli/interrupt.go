@@ -29,6 +29,14 @@ func interruptStateFrom(ctx context.Context) *interruptState {
 	return state
 }
 
+// recordOutput publishes the selected mode to the signal listener.
+// A command executed outside run has no listener to update.
+func (state *interruptState) recordOutput(format outputFormat) {
+	if state != nil {
+		state.jsonOutput.Store(format == formatJSON)
+	}
+}
+
 // onInterrupt keeps one registration for the current command. A new call
 // replaces it as setup moves from inspection to applying the plan. Only a
 // graceful interrupt uses the callback, which can read live repair state.

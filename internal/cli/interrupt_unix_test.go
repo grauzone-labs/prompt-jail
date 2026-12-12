@@ -46,6 +46,15 @@ type interruptScenario struct {
 // root, run the single and double Ctrl-C cases with the following command.
 // go test -count=1 -v -run '^TestInterrupt$/^setup-(twice-)?text$' ./internal/cli
 //
+// To press the keys yourself, build the test binary and run it in a terminal.
+// Press Ctrl-C at each prompt. Both runs should exit 130. The prompts come
+// from the fake repair, which makes no changes to the workstation.
+//
+//	tmp=$(mktemp -d)
+//	go test -c -o "$tmp/cli.test" ./internal/cli
+//	PROMPT_JAIL_INTERRUPT_TEST=manual-setup-text "$tmp/cli.test" -test.run=^TestInterrupt$
+//	PROMPT_JAIL_INTERRUPT_TEST=manual-setup-twice-text "$tmp/cli.test" -test.run=^TestInterrupt$
+//
 // Signal only a subprocess. A missing handler or a forced exit must not
 // stop the test runner. The parent and child select the same table row.
 func TestInterrupt(t *testing.T) {
@@ -66,7 +75,10 @@ func TestInterrupt(t *testing.T) {
 	} {
 		if child != "" {
 			if child == tc.name {
-				os.Exit(interruptCommand(tc))
+				os.Exit(interruptCommand(tc, false))
+			}
+			if child == "manual-"+tc.name && (tc.name == "setup-text" || tc.name == "setup-twice-text") {
+				os.Exit(interruptCommand(tc, true))
 			}
 			continue
 		}
@@ -155,12 +167,20 @@ func TestInterrupt(t *testing.T) {
 	}
 }
 
-func interruptCommand(tc interruptScenario) int {
+func interruptCommand(tc interruptScenario, manual bool) int {
 	interrupt := func(ctx context.Context) error {
-		syscall.Kill(os.Getpid(), tc.signal)
+		if manual {
+			fmt.Fprintln(os.Stderr, "Press Ctrl-C now")
+		} else {
+			syscall.Kill(os.Getpid(), tc.signal)
+		}
 		<-ctx.Done()
 		if tc.twice {
-			syscall.Kill(os.Getpid(), syscall.SIGINT)
+			if manual {
+				fmt.Fprintln(os.Stderr, "Press Ctrl-C again")
+			} else {
+				syscall.Kill(os.Getpid(), syscall.SIGINT)
+			}
 			select {}
 		}
 		return nil // Even a repair that finishes was interrupted.

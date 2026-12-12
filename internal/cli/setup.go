@@ -45,7 +45,7 @@ func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, prep
 		Short: "Preview and apply fixes for a backend's prerequisites",
 		Long: `Preview and apply fixes for a backend and the workstation prerequisites
 shared by all backends. The plan lists the fixes, their sources, and whether
-they need administrator rights or a restart. It also lists manual steps.` + setupDefaultsHelp(registry.backends) + `
+they need administrator rights or a restart. It also lists manual steps.` + setupDefaultsHelp(registry.backends) + registry.availabilityHelp() + `
 
 Use --dry-run to print the plan and exit 0 without making changes, even
 when a prerequisite is unmet. The dry run exits 1 if a check reports ERROR
@@ -53,6 +53,7 @@ or no checks are available.
 
 In text mode, setup shows the plan on stderr before applying fixes.
 Wait for the question before answering. Setup discards earlier input.
+If setup cannot read your answer, it applies no fixes.
 Pass --yes to skip the question.
 
 With --output json, setup never prompts. Use --dry-run to review the plan
@@ -72,8 +73,8 @@ running automatic fix to stop. Setup skips later automatic fixes and
 reports each step's outcome without checking again. If a recheck is
 already running, setup discards its partial results.
 
-Setup exits 130 after Ctrl-C or Ctrl-Break on Windows and 143 after
-SIGTERM. A second signal forces prompt-jail to exit and can cut off
+Setup exits 130 after Ctrl-C and 143 after SIGTERM. On Windows, Ctrl-Break
+also gives 130. A second signal forces prompt-jail to exit and can cut off
 the report. An installer may keep running. Wait for it to finish,
 then run "prompt-jail setup --backend <name> --dry-run" to see what
 remains. Replace <name> with the backend you were setting up.` + backendNamesHelp(registry.backends),
@@ -148,18 +149,18 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	if len(initial) == 0 {
 		return noPrerequisiteChecks(selected.Name)
 	}
-	plan := newSetupPlan(observed)
+	run := newSetupRun(observed)
 	if options.dryRun {
 		if err := initial.inspectionFailure(); err != nil {
-			return &failedReport{options.reportGuidance(err, ""), plan}
+			return &failedReport{options.reportGuidance(err, ""), run.plan}
 		}
-		return options.print(cmd.OutOrStdout(), plan)
+		return options.print(cmd.OutOrStdout(), run.plan)
 	}
 
 	var applyErr error
-	if plan.hasAutomaticSteps() {
+	if len(run.repairs) > 0 {
 		if options.output == formatText {
-			if err := printReport(cmd.ErrOrStderr(), plan); err != nil {
+			if err := printReport(cmd.ErrOrStderr(), run.plan); err != nil {
 				return fmt.Errorf("show setup plan: %w", err)
 			}
 		}
@@ -168,7 +169,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 				return err
 			}
 		}
-		applyErr = plan.apply(ctx)
+		applyErr = run.apply(ctx)
 		// A repair may change the workstation before it fails. Inspect it
 		// again to show what still needs attention.
 		observed, err = registry.inspectSetup(ctx, selected)
@@ -176,7 +177,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 			return err
 		}
 	}
-	return options.completeSetup(cmd.OutOrStdout(), plan, observed, applyErr)
+	return options.completeSetup(cmd.OutOrStdout(), run.plan, observed, applyErr)
 }
 
 type setupPlan struct {
@@ -200,19 +201,20 @@ type setupStep struct {
 	RequiresAdmin   bool       `json:"requires_admin"`
 	RequiresRestart bool       `json:"requires_restart"`
 	Outcome         fixOutcome `json:"outcome,omitempty"`
-	apply           func(context.Context) error
-	applyErr        error
 }
 
-func newSetupPlan(inspection setupInspection) setupPlan {
-	plan := setupPlan{Backend: inspection.backend, Steps: []setupStep{}, BackendChecksAvailable: len(inspection.Checks) > 0}
+func newSetupRun(inspection setupInspection) *setupRun {
+	run := &setupRun{plan: setupPlan{
+		Backend: inspection.backend, Steps: []setupStep{}, BackendChecksAvailable: len(inspection.Checks) > 0,
+	}}
 	for _, group := range inspection.groups() {
-		plan.addFindings(group)
+		run.addFindings(group)
 	}
-	return plan
+	return run
 }
 
-func (p *setupPlan) addFindings(group scopedFindings) {
+func (r *setupRun) addFindings(group scopedFindings) {
+	p := &r.plan
 	for _, finding := range group.findings {
 		switch finding.Status {
 		case string(backend.PrerequisiteOK):
@@ -227,7 +229,7 @@ func (p *setupPlan) addFindings(group scopedFindings) {
 			step.Source = repair.Source
 			step.RequiresAdmin = repair.RequiresAdmin
 			step.RequiresRestart = repair.RequiresRestart
-			step.apply = repair.Apply
+			r.repairs = append(r.repairs, plannedRepair{stepIndex: len(p.Steps), apply: repair.Apply})
 		}
 		p.Steps = append(p.Steps, step)
 	}

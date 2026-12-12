@@ -55,6 +55,23 @@ func noPrerequisiteChecks(name string) error {
 	return fmt.Errorf("%w for %s", errNoPrerequisiteChecks, name)
 }
 
+// availabilityHelp explains the no-checks hint without running checks for help.
+func (registry prerequisiteRegistry) availabilityHelp() string {
+	if len(registry.shared) != 0 {
+		return ""
+	}
+	for _, b := range registry.backends {
+		if len(b.Prerequisites) != 0 {
+			return ""
+		}
+	}
+	return `
+
+This version has no workstation or backend checks, so readiness is unknown
+for every backend. Neither doctor nor setup can verify your workstation.
+Check your backend's installation guide for its requirements.`
+}
+
 // inspect returns one backend report per selection, in the same order,
 // including an empty report for each backend that has no checks.
 func (registry prerequisiteRegistry) inspect(ctx context.Context, selected []backendRegistration) prerequisiteReport {
