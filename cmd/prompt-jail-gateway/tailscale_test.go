@@ -406,6 +406,8 @@ func TestTailscaleShutdownDiscardsPendingAnnouncement(t *testing.T) {
 	}
 }
 
+const unreadStdinSize = 16
+
 // Run the command with its own signal handlers and a private stdin pipe.
 // Bound the child lifetime even if a startup failure leaves the event loop running.
 func inGatewayProcess(t *testing.T) bool {
@@ -418,12 +420,62 @@ func inGatewayProcess(t *testing.T) bool {
 	pattern := "^" + strings.ReplaceAll(regexp.QuoteMeta(t.Name()), "/", "$/^") + "$"
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.v", "-test.run="+pattern)
 	cmd.Env = append(os.Environ(), "PJ_TEST_GATEWAY_CASE="+t.Name())
-	cmd.Stdin = strings.NewReader(rand.Text())
+	cmd.Stdin = strings.NewReader(rand.Text()[:unreadStdinSize])
 	out, err := cmd.CombinedOutput()
 	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name()+" (")) {
 		t.Fatalf("gateway test process did not pass %s: %v\n%s", t.Name(), err, out)
 	}
 	return false
+}
+
+func TestTailscaleOffByDefault(t *testing.T) {
+	requireInboundAccess(t)
+	if !inGatewayProcess(t) {
+		return
+	}
+	// Supply everything needed to enroll except the opt-in switch.
+	args := []string{"--listen", "127.0.0.1", "--access-config", tailscaleAccessFile(t),
+		"--dns-port", "0", "--tls-port", "0", "--http-port", "0"}
+	process, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer process.Release()
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	result := make(chan int, 1)
+	var stderr bytes.Buffer
+	go func() {
+		code := runGateway(args, writer, &stderr, os.Stdin, unexpectedJoin)
+		writer.Close()
+		result <- code
+	}()
+
+	workstation := false
+	lines := bufio.NewScanner(reader)
+	for lines.Scan() {
+		if strings.Contains(lines.Text(), "Tailscale") {
+			t.Error("unexpected tailnet listener announcement")
+		}
+		if strings.HasPrefix(lines.Text(), "Listening for access on ") {
+			workstation = true
+			if err := process.Signal(os.Interrupt); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := lines.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if code := <-result; !workstation || code != 0 {
+		t.Errorf("workstation listener announced = %t, exit code = %d", workstation, code)
+	}
+	if strings.Contains(stderr.String(), "Tailscale") {
+		t.Error("unexpected Tailscale diagnostic")
+	}
+	if remaining, err := io.ReadAll(os.Stdin); err != nil || len(remaining) != unreadStdinSize {
+		t.Error("gateway did not leave the stdin pipe intact")
+	}
 }
 
 type shortOutput struct{}
