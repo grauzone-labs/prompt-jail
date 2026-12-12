@@ -71,8 +71,16 @@ _Avoid_: Default allow-list, required endpoints
 _Avoid_: Definition, config file, manifest
 
 **State store**:
-The per-sandbox record on the workstation of a sandbox's effective configuration. It is the source of truth for an existing sandbox.
+The collection of sandbox records on the workstation. The state store is the source of truth for existing sandboxes.
 _Avoid_: Sandbox configuration, config, database
+
+**Sandbox record**:
+The file in the state store that serves as the source of truth for a sandbox's effective configuration. In this version it records the sandbox's name, identifier and backend. The file reserves the name until deletion.
+_Avoid_: Definition file, manifest
+
+**Volume reference**:
+A copy of the sandbox labels saved on the workstation when deletion keeps volumes. It identifies the original sandbox even after its name is reused.
+_Avoid_: Volume backup, snapshot
 
 **Backend**:
 A technology that runs sandboxes: Podman, WSL Containers or Proxmox LXC.
@@ -86,9 +94,27 @@ _Avoid_: Driver, plugin
 Something a backend declares it can do, such as sharing a folder from the workstation. The core refuses an operation whose capability is missing.
 _Avoid_: Feature flag, support level
 
+**Sandbox name**:
+The name the user gives a sandbox and passes to lifecycle commands. It is unique in the workstation's state store while the record exists.
+_Avoid_: Alias, identifier
+
+**Sandbox identifier**:
+The identifier prompt-jail generates for a sandbox and uses in calls to the backend. Objects the backend creates for the sandbox, such as containers and volumes, carry the identifier and sandbox name.
+_Avoid_: Sandbox name, container identifier
+
 **Supported environment**:
 A setup in which an existing adapter is run and tested without an adapter of its own, such as the Linux build inside a WSL 2 distribution.
 _Avoid_: Backend, platform
+
+### Command-line interface
+
+**Dry run**:
+A run with `--dry-run` that previews a change without making it. A command that only reads returns its usual result.
+_Avoid_: Trial mode, simulation
+
+**Command group**:
+A command that contains other commands. For example, the `backend` group contains `backend list`.
+_Avoid_: Command category, namespace
 
 ### Openings
 

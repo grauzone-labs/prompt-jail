@@ -4,7 +4,7 @@ AI coding agents, such as Claude Code or Codex CLI, run commands, install packag
 
 prompt-jail runs agents in sandboxes. A sandbox isolates an agent: the agent sees only the files, network addresses and secrets you opened for it. Everything else is closed by default. prompt-jail creates and manages sandboxes with the same commands on Linux, on Windows and on Proxmox VE, a server system that runs containers and virtual machines. You need no container knowledge to use it. The [glossary](CONTEXT.md) defines "sandbox" and the other words the project uses.
 
-> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. The repository contains the interface for backend adapters.
+> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help, version information, and known backends with their capabilities. The `definition preview` command shows what a module, an agent or a tool would install. The CLI can also list sandbox records and preview lifecycle changes. Creating, starting, stopping and deleting sandboxes requires a backend adapter. The repository defines the backend interface, and adapters are planned for future versions. The `doctor` and `setup` commands have no prerequisite checks to run in this version.
 >
 > The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach. Both programs can be started by hand. Sandbox creation and automatic startup are planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
 
@@ -69,6 +69,8 @@ The list does not say which backends you can use from your workstation.
 
 Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 
+### Backend prerequisites
+
 `doctor` checks the programs and system settings that backends need, including workstation requirements they share. It exits with code 0 when it can determine the status of each prerequisite, including when a prerequisite is missing or outdated.
 
 `setup` shows the proposed fixes, asks for confirmation in the terminal, and checks the prerequisites again after attempting fixes. It defaults to Podman on Linux and WSL Containers on Windows. Use `--backend` to choose a backend explicitly.
@@ -83,12 +85,28 @@ prompt-jail doctor
 prompt-jail setup --backend podman --dry-run
 ```
 
+### Definition preview
+
 A definition is a YAML file that describes a module, an agent or a tool you can install into a sandbox. To try `definition preview`, save the example from the [definition guide](docs/definitions.md) as `team-tools.yaml`.
 
 ```sh
 # Show what a definition installs, without installing anything
 prompt-jail definition preview team-tools.yaml
 ```
+
+### Sandbox lifecycle
+
+This build can list recorded sandboxes and preview changes. It has no backend adapters yet. Try `prompt-jail create demo --backend podman --dry-run` to see the plan and the reason creation cannot proceed.
+
+`prompt-jail list` shows recorded sandboxes, running or stopped, without starting them. If some records fail to load, it still shows the readable ones and exits 0. With `--output json`, check `record_errors` for skipped records.
+
+For an unknown status, `status_reason` distinguishes `adapter_unavailable` (see `adapter_problem`) from `status_unverified` (see `status_detail`). Either reason can include a `status_message`. When the lock is busy or cannot be checked, `status_detail` reports `busy` or `lock_error` even if the adapter is unavailable.
+
+With an adapter, `delete` asks for confirmation and keeps volumes by default. Use `--volumes` at deletion time to remove them too. Run `prompt-jail list --volume-references` to read the labels saved when you kept volumes.
+
+The [sandbox lifecycle guide](docs/sandbox-lifecycle.md) explains [list output and errors](docs/sandbox-lifecycle.md#listing-sandboxes), [state paths and recovery](docs/sandbox-lifecycle.md#state-directory-and-recovery), [time limits](docs/sandbox-lifecycle.md#changing-a-sandbox) and [retained volumes](docs/sandbox-lifecycle.md#deleting-a-sandbox-and-finding-retained-volumes).
+
+### Options and results
 
 Every command follows the same rules:
 
@@ -209,11 +227,13 @@ go test ./...
 
 The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go and loopback networking on machines without a container runtime or an internet connection.
 
-The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, and connection refusals.
+The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` and definition guide examples in sync with the commands, and exercise lifecycle previews. Gateway tests cover startup, shutdown, DNS answers and connection refusals.
 
-The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands. They exercise `doctor` and `setup` with example prerequisite checks, including checks that use temporary folders. Some preview tests construct definitions that the parser would reject and check that the preview escapes their values.
+The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands. They exercise `doctor` and `setup` with example prerequisite checks, including checks that use temporary folders. They run lifecycle commands with a temporary state store and the fake backend. Run `go test -v ./internal/cli -run 'Test(Create|StartAndStop|Delete)'` to exercise the lifecycle with the fake backend and see which tests run. Some definition preview tests construct definitions that the parser would reject and check that the preview escapes their values.
 
 The tests in `internal/definition` check the parser and schema with their own definitions.
+
+The tests in `internal/sandbox` cover the state store, including record writes, the lock between processes, Linux directory permissions and recovery after cancellation.
 
 The tests in and below `internal/backend` need none of the real backends. They run the contract suite, the rules every backend must keep, against a backend that lives in memory. They also run the suite against backends that each break one rule, to show that it finds the breach. The suite checks what a backend does and reports through the interface. In the temporary folders it asks the backend to share, it also compares directory entries, file contents and the file modes reported by Go. That a sandbox is in fact isolated is for later tests to show, which look from inside a sandbox.
 
@@ -242,6 +262,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `internal/definition` | Definitions: reads one from YAML, checks it against the schema and derives the hosts it needs. |
 | `internal/gateway` | The gateway: DNS answers from the allow-list, and forwarding of TLS and plain HTTP by host name. Its package comment in `doc.go` says what it does and what it does not. |
 | `internal/helper` | The helper: it supervises services, acts as the first process of the agent container and serves the management endpoint. |
+| `internal/sandbox` | Sandbox lifecycle and the state store on the workstation. |
 | `internal/terminal` | Escaping for text shown in a terminal. |
 | `internal/version` | The version of the running build. |
 | `test/e2e` | End-to-end tests of the built programs and of the alias. |
