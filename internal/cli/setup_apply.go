@@ -5,6 +5,7 @@ import "context"
 type fixOutcome string
 
 const (
+	fixPending     fixOutcome = "" // A preview or active fix has no final outcome.
 	fixManual      fixOutcome = "manual"
 	fixApplied     fixOutcome = "applied"
 	fixFailed      fixOutcome = "failed"
@@ -60,7 +61,7 @@ func (r *setupRun) apply(ctx context.Context) {
 
 func (r *setupRun) applyRepair(ctx context.Context, repair plannedRepair) {
 	step := &r.plan.Steps[repair.stepIndex]
-	step.Outcome = "" // An active repair has no final outcome.
+	step.Outcome = fixPending
 	// An interrupt takes precedence even if Apply panics while stopping.
 	defer func() {
 		if ctx.Err() != nil {

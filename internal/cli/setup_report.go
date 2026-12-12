@@ -267,14 +267,15 @@ func (r setupResult) outcomeSentence(step setupStep) string {
 		return sentence
 	}
 	finding := r.findingForStep(step)
-	switch {
-	case finding == nil || finding.Status == statusError:
-		return "Ran fix for " + checkLabel(step.Check, step.Shared) + ". The prerequisite's status could not be determined afterwards."
-	case !finding.unmet() || finding.RestartPending:
-		return sentence
-	case step.RequiresRestart:
-		return sentence + " The recheck found a different fix."
-	default:
-		return "Ran fix for " + checkLabel(step.Check, step.Shared) + ". The prerequisite is still unmet."
+	reason := "The prerequisite's status could not be determined afterwards."
+	if finding != nil && finding.Status != statusError {
+		if !finding.unmet() || finding.RestartPending {
+			return sentence
+		}
+		if step.RequiresRestart {
+			return sentence + " The recheck found a different fix."
+		}
+		reason = "The prerequisite is still unmet."
 	}
+	return "Ran fix for " + checkLabel(step.Check, step.Shared) + ". " + reason
 }

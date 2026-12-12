@@ -67,7 +67,7 @@ proxmox  LXC containers on a Proxmox VE server  no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This version has no prerequisite checks. "prompt-jail setup --backend podman -h"
+No prerequisite checks this version. Run "prompt-jail setup --backend podman -h"
 ```
 
 This version has no prerequisite checks, so readiness is `unknown` for every backend. The quoted command opens help with installation links.

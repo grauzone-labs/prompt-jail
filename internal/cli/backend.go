@@ -226,14 +226,14 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context) backendLi
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
-		result.hint = registry.readinessHint(runtime.GOOS)
+		result.hint = readinessHint(registry, runtime.GOOS)
 	}
 	return result
 }
 
 // readinessHint points to setup where it has a default, otherwise to doctor.
 // Point to help when no checks are available.
-func (registry prerequisiteRegistry) readinessHint(operatingSystem string) string {
+func readinessHint(registry prerequisiteRegistry, operatingSystem string) string {
 	selected, hasDefault := defaultSetupBackend(registry.backends, operatingSystem)
 	command := "prompt-jail doctor"
 	if hasDefault {
@@ -242,7 +242,7 @@ func (registry prerequisiteRegistry) readinessHint(operatingSystem string) strin
 	help := shortHelpCommand(command)
 	switch {
 	case !registry.hasChecks(registry.backends...):
-		return fmt.Sprintf("%s. %q", noChecksMessage, help)
+		return fmt.Sprintf("No prerequisite checks this version. Run %q", help)
 	case !hasDefault:
 		return fmt.Sprintf("Run %q to check prerequisites.", command)
 	case !registry.hasChecks(selected):

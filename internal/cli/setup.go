@@ -38,10 +38,17 @@ and "checks" are null. See "Setup output for scripts" in the README for
 all fields and restart warnings.
 `
 
+type setupCommand struct {
+	options       *globalOptions
+	registry      prerequisiteRegistry
+	preparePrompt promptPreparation
+	yes           bool
+}
+
 func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, preparePrompt promptPreparation) *cobra.Command {
 	var name string
-	var yes bool
-	explanation, installation := registry.noChecksHelp()
+	setup := setupCommand{options: options, registry: registry, preparePrompt: preparePrompt}
+	explanation, installation := noChecksHelp(registry)
 	cmd := showsDryRun(&cobra.Command{
 		Use:   "setup [options]",
 		Short: "Preview and apply fixes for a backend's prerequisites",
@@ -78,7 +85,7 @@ prompt. JSON mode requires --dry-run or --yes and never prompts.` + setupDefault
 					return newUsageError(cmd, "setup requires --backend on this operating system. %s", backendNamesHint)
 				}
 			}
-			return registry.runSetup(cmd, options, selected, yes, preparePrompt)
+			return setup.run(cmd, selected)
 		},
 	})
 	// Show reference material after the examples and options. Keep backend
@@ -86,7 +93,7 @@ prompt. JSON mode requires --dry-run or --yes and never prompts.` + setupDefault
 	cmd.Annotations["installationHelp"] = installation
 	cmd.SetUsageTemplate(usageTemplate + setupReference)
 	cmd.Flags().StringVar(&name, "backend", "", "Use this `backend` (see defaults above)")
-	cmd.Flags().BoolVar(&yes, "yes", false, "Apply fixes without asking for confirmation")
+	cmd.Flags().BoolVar(&setup.yes, "yes", false, "Apply fixes without asking for confirmation")
 	return cmd
 }
 
@@ -113,10 +120,10 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 	return backendRegistration{}, false
 }
 
-func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globalOptions, selected backendRegistration, yes bool, preparePrompt promptPreparation) error {
+func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) error {
 	ctx := cmd.Context()
-	hasChecks := registry.hasChecks(selected)
-	if options.output == formatJSON && !yes && !options.dryRun {
+	hasChecks := setup.registry.hasChecks(selected)
+	if setup.options.output == formatJSON && !setup.yes && !setup.options.dryRun {
 		if !hasChecks {
 			return confirmationRequired(fmt.Sprintf("%s for %s and setup cannot ask for confirmation in JSON mode", errNoPrerequisiteChecks, selected.Name),
 				"There is no plan to preview with --dry-run or apply with --yes.",
@@ -129,32 +136,32 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	}
 	state := interruptStateFrom(ctx)
 	changes := newSetupRun(selected.Name)
-	if !options.dryRun {
+	if !setup.options.dryRun {
 		if err := state.trackChanges(changes); err != nil {
 			return err
 		}
 	}
-	observed, err := registry.inspectSetup(ctx, selected)
+	observed, err := setup.registry.inspectSetup(ctx, selected)
 	if err != nil {
 		return err
 	}
 	initial := observed.report().findings()
 	changes.preparePlan(observed)
-	if options.dryRun {
+	if setup.options.dryRun {
 		if err := initial.inspectionFailure(); err != nil {
 			return &failedReport{error: err, report: changes.plan}
 		}
-		return options.print(cmd.OutOrStdout(), changes.plan)
+		return setup.options.print(cmd.OutOrStdout(), changes.plan)
 	}
 
 	if changes.plan.hasAutomaticSteps() {
-		if options.output == formatText {
+		if setup.options.output == formatText {
 			if err := printReport(cmd.ErrOrStderr(), changes.plan); err != nil {
 				return fmt.Errorf("show setup plan: %w", err)
 			}
 		}
-		if !yes {
-			if err := confirmSetup(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), preparePrompt); err != nil {
+		if !setup.yes {
+			if err := confirmSetup(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), setup.preparePrompt); err != nil {
 				return err
 			}
 		}
@@ -163,7 +170,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 		changes.apply(ctx)
 		// A repair may change the workstation before it fails. Inspect it
 		// again to show what still needs attention.
-		observed, err = registry.inspectSetup(ctx, selected)
+		observed, err = setup.registry.inspectSetup(ctx, selected)
 		if err != nil {
 			return err
 		}
@@ -172,7 +179,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	if err != nil {
 		return err
 	}
-	return options.print(cmd.OutOrStdout(), report)
+	return setup.options.print(cmd.OutOrStdout(), report)
 }
 
 type setupPlan struct {

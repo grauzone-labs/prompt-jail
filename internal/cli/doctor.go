@@ -8,7 +8,7 @@ import (
 
 func newDoctorCommand(options *globalOptions, registry prerequisiteRegistry) *cobra.Command {
 	var name string
-	explanation, installation := registry.noChecksHelp()
+	explanation, installation := noChecksHelp(registry)
 	cmd := readOnly(&cobra.Command{
 		Use:   "doctor [options]",
 		Short: "Check what you need before using a backend",
