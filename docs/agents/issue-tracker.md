@@ -22,7 +22,8 @@ Infer the repo from `git remote -v` - `gh` does this automatically when run insi
 Used by the `implement-work-item` skill. The work item ID is the issue number.
 
 - **Target branch**: `main`.
-- **Allowed merge methods**: rebase, squash, merge commit (repository settings allow all three; no rulesets restrict `main`).
+- **Allowed merge methods**: squash and rebase only. The "Protect main" ruleset requires a pull request and linear history on `main`. Merge commits are disabled.
+- **Required checks**: wait for both `Go tests on Linux` and `Go vulnerability scan` to pass. Until an administrator [adds both checks to "Protect main"](ci-settings.md) after the workflow merges, verify them explicitly with `gh pr checks <pr>`. The `--required` filter only lists checks GitHub already enforces.
 
 - **Blocking dependencies**: `(set -o pipefail; gh api --paginate repos/grauzone-labs/prompt-jail/issues/<n>/dependencies/blocked_by | jq -s '[.[][] | {number, state}]')` lists every blocker, including closed ones. `issue_dependencies_summary.blocked_by` on the issue counts open blockers only. Blockers recorded where dependencies aren't available are in the body's `Blocked by:` line instead, so always read it as well: `gh issue view <n> --json body --jq '.body | scan("(?m)^Blocked by:.*$") | scan("#([0-9]+)")[]'` prints each referenced issue number, or nothing when the line is absent. Add each one to the list with `gh api repos/grauzone-labs/prompt-jail/issues/<blocker> --jq '{number, state}'`, closed ones included.
 - **Parent chain**: `gh api repos/grauzone-labs/prompt-jail/issues/<n>/parent` returns the parent issue; repeat it on each parent until the call returns 404.

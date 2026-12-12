@@ -1,6 +1,7 @@
 name: CI
 
-# Runs the Go tests for every pull request and for every push to main.
+# Test and scan every pull request and push to main. Scan main again each
+# week to catch vulnerabilities reported since the last push.
 #
 # The trigger is pull_request, not pull_request_target: a pull request from a
 # fork runs with a read-only token and without access to secrets.
@@ -8,6 +9,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "17 6 * * 1" # Mondays at 06:17 UTC
 
 # The token of a run may read the repository and nothing else.
 permissions:
@@ -24,6 +27,7 @@ concurrency:
 jobs:
   test:
     name: Go tests on Linux
+    if: github.event_name != 'schedule'
     # A runner hosted by GitHub. Self-hosted runners must never run pull
     # requests from forks: they would execute whatever the pull request
     # contains (ADR 0023).
@@ -31,13 +35,15 @@ jobs:
     timeout-minutes: 10
     steps:
       # Actions are pinned to a commit, so that a moved tag cannot change what runs.
-      - name: Check out the code
+      - &checkout
+        name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Do not leave the token on the runner for later steps to find.
           persist-credentials: false
 
-      - name: Install the Go version named in go.mod
+      - &setup-go
+        name: Install the Go version named in go.mod
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -49,6 +55,24 @@ jobs:
       - name: Check the code with go vet
         run: go vet ./...
 
+      # Keep these two steps together. The helper needs a user namespace to
+      # run as process 1. Allow it on this disposable VM before requiring it
+      # in the tests, so a namespace refusal fails the job instead of skipping.
+      - name: Allow user namespaces for the helper tests
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       # -count=1 makes Go run every test, never reuse an earlier result.
       - name: Run the tests
+        env:
+          PROMPT_JAIL_TEST_REQUIRE_PROCESS_1: "1"
         run: go test -count=1 ./...
+
+  scan:
+    name: Go vulnerability scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *setup-go
+      - name: Check for calls to vulnerable Go code
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
