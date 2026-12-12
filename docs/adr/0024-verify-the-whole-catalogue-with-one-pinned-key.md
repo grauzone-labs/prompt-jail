@@ -6,6 +6,8 @@ status: proposed
 
 [ADR 0021](0021-signed-catalogue-published-separately-with-gated-bumps.md) calls for a signed catalogue that also works offline. Changing a lockfile or a file named by a definition can change an install even when the YAML stays the same. Sign one catalogue document containing the YAML and every named file, and verify both downloads and the embedded baseline against the same ECDSA P-256 public key included in the CLI.
 
+Require `"purpose": "prompt-jail/catalogue"` inside the signed document. This prevents a document signed for another use from passing just because it has the same schema, version and definitions fields. Use a dedicated signing key because the purpose field cannot restrict who can sign new documents.
+
 ADR 0021 says the binary embeds only the trust root and the baseline. This proposal also embeds the catalogue server URL in configured builds. The URL tells the CLI where to fetch the catalogue. It grants no authority to sign it.
 
 ADR 0021 calls the embedded baseline a “baseline snapshot”. The [glossary](../../CONTEXT.md) reserves “snapshot” for saved sandbox state, so this proposal uses “embedded baseline” for the same signed catalogue copy.

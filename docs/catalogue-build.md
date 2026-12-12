@@ -1,18 +1,17 @@
 # Building a signed catalogue
 
-A configured CLI verifies its embedded baseline and each download with
-the same public key. To try it without preparing your own keys or server,
-[run the local example](#try-a-download-with-go). For everyday use, see
-the [catalogue guide](catalogue.md).
+[Try a download with Go](#try-a-download-with-go) without setting up a server or keys.
+For list commands, see the [catalogue guide](catalogue.md).
 
 ## Catalogue document
 
-Write the catalogue as UTF-8 JSON with schema 1, a positive integer version
-and a definitions array. The CLI rejects unknown fields, duplicate keys
-and repeated pairs of kind and name.
+Use UTF-8 JSON with `purpose` set to `prompt-jail/catalogue`, schema 1, a positive
+integer version and a definitions array. The CLI rejects unknown fields,
+duplicate keys and repeated pairs of kind and name.
 
 ```json
 {
+  "purpose": "prompt-jail/catalogue",
   "schema": 1,
   "version": 2,
   "definitions": [
@@ -25,48 +24,33 @@ and repeated pairs of kind and name.
 }
 ```
 
-Each entry contains the original [definition](definitions.md) as `yaml`.
-For steps using `lockfile` or `from`, add a `files` object keyed by exactly
-those relative paths, matching case. Encode each file in standard base64
-(an empty string for a zero-byte file). Here, `requirements.txt` contains
-`ruff==0.6.9` followed by a newline. The signature covers all named files.
+Use the exact [definition](definitions.md) as `yaml`. For each `lockfile` or `from`,
+include the matching case-sensitive path in `files` with its standard base64 contents
+(`""` for zero bytes). Here `requirements.txt` contains `ruff==0.6.9` plus a newline.
+The signature covers all files. Extra or missing paths fail verification.
 
 ## Sign a catalogue and build the CLI
 
-These manual build steps use Bash on Linux, Go, OpenSSL 3 and jq. The signing
-example uses Cosign 3.1.6.
+Use Bash on Linux with Go, jq, OpenSSL 3 and Cosign 3.1.6.
 
-Set `catalogue_dir` to the absolute path of a private directory outside the
-repository. Save the [catalogue document](#catalogue-document) there as
-`document.json`. Set `catalogue_url` to the direct HTTPS URL for `catalogue.json`.
-The CLI requires HTTP 200 and refuses redirects.
+- Set `catalogue_dir` to the absolute path of a private directory outside the repository.
+  Save the [catalogue document](#catalogue-document) there as `document.json`.
+- Set `catalogue_url` to the direct HTTPS URL for `catalogue.json` (HTTP 200, no redirects).
+- The CLI requires an ECDSA P-256 key. Use a key dedicated to this catalogue.
+  Anyone who can sign arbitrary documents with that key can also sign a catalogue.
 
-### Choose the signing key
-
-The CLI requires an ECDSA P-256 key. Use a key dedicated to catalogue revisions.
-If the same key signed a valid catalogue document for another project,
-the CLI could accept it even though it was signed for another purpose.
-For an existing catalogue, copy its independently trusted `cosign.pub` to
-`catalogue_dir`. Changing the key requires a new CLI build.
-
-For a new catalogue, run `cosign generate-key-pair` once in an empty
-private directory outside the repository and choose a password when prompted.
-Keep `cosign.key` there. Copy only `cosign.pub` to `catalogue_dir`.
+Copy the independently trusted `cosign.pub` to `catalogue_dir`. For a new catalogue,
+first run `cosign generate-key-pair` in a separate empty private directory outside
+the repository. Choose a password and keep `cosign.key` there.
 
 ### Sign a new revision
 
-Skip this step if you already have the matching signed `catalogue.json`
-in `catalogue_dir`. For a new revision, increase the version above every
-previously published or shipped version. The offline check cannot detect
-a missed increment.
+Skip signing if you already have the matching `catalogue.json`. Otherwise increase
+the version above all published and shipped versions. Set `signing_dir` to the
+absolute path of the directory containing `cosign.key`. Enter its password when asked.
 
-Set `signing_dir` to the absolute path of the separate private directory
-with the matching `cosign.key`. Enter the key password when prompted.
-This configuration signs locally. Cosign sends no signing record to a
-transparency log and requests no timestamp from a timestamp authority.
-The last command packages the exact document bytes with the keyed
-Cosign v0.3 blob bundle described in
-[ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
+This creates a keyed Cosign v0.3 blob bundle locally without contacting a
+transparency log or timestamp authority. See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
 ```sh
 (
@@ -80,18 +64,15 @@ Cosign v0.3 blob bundle described in
 )
 ```
 
-The `@base64` step encodes the whole document, including the already
-encoded files. The 16 MiB limit on the response after decompression
-therefore leaves less than 9 MiB for file contents.
+`@base64` encodes the files a second time. The 16 MiB response limit after
+decompression leaves less than 9 MiB for file contents.
 
 ### Check the signed catalogue offline
 
-From the repository root, run this offline check before publishing each
-catalogue revision and before building each CLI release.
-The Go overlay substitutes the signed baseline and server settings for
-the repository defaults. The test verifies the signature and size.
-With `PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1`, the test also fails
-if `server.json` is `null`. **Stop on failure.**
+Before publishing or building, run this from the repository root. The Go overlay
+replaces the embedded baseline and server settings for the signature and size checks.
+`PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1` also rejects `null` in `server.json`.
+**Stop on failure.** This check cannot detect a missed version increment.
 
 ```sh
 (
@@ -113,17 +94,14 @@ if `server.json` is `null`. **Stop on failure.**
 )
 ```
 
-After the offline check passes, choose the next step.
-
-- **Catalogue update only.** Go directly to [Check the download](#check-the-download)
-  with the existing configured CLI in `bin/`.
-- **New CLI.** Build it below using the same `overlay.json` the check verified.
+After the offline check passes, [check the download](#check-the-download) with
+the configured CLI in `bin/` for a catalogue-only update. If the key or URL
+changed, build a new CLI first.
 
 ### Build a new CLI
 
-For a release, set `release_version` to the CLI release tag (for example, `v1.2.3`).
-For a local build, omit the `-ldflags` line to use the [default version](../README.md#build).
-After building, follow the alias setup there once for `pjail`.
+Use the verified overlay. Set `release_version` to the release tag (e.g. `v1.2.3`)
+or omit the `-ldflags` line for local builds. See [Build](../README.md#build) for the `pjail` alias.
 
 ```sh
 (
@@ -139,11 +117,9 @@ After building, follow the alias setup there once for `pjail`.
 
 ### Check the download
 
-Publish `catalogue.json` at the configured URL with HTTP 200. Keep the
-private key and build directory off the web server.
-After publication and before distributing the CLI, verify the expected
-version came from the server. This check rejects fallback, including
-when a mistyped host looks like an outage.
+Publish `catalogue.json` at the configured URL. Keep the private key and build
+directory off the web server. Before distributing the CLI, verify the downloaded
+version. This check also catches fallback caused by a mistyped hostname.
 
 ```sh
 (
@@ -156,27 +132,17 @@ when a mistyped host looks like an outage.
 
 ## Replace the source baseline
 
-Configured builds replace the repository defaults through the overlay.
-Publishing a revision does not require changing the source build.
+Configured builds use the overlay. To update the source build separately,
+keep `server.json` set to `null` and copy `catalogue.json` to `internal/catalogue/baseline.json`.
+Set `sourcePublicKey` in `internal/catalogue/client.go` to the independently trusted
+public key (base64-encoded DER). Revisions signed with the same key reuse this setting.
 
-To update the source build, leave `server.json` set to `null`. Copy the
-signed `catalogue.json` to `internal/catalogue/baseline.json`. The first
-time you switch from the empty baseline to a publisher's catalogue, set
-`sourcePublicKey` in `internal/catalogue/client.go` to the publisher's
-independently trusted public key (base64-encoded DER). Later revisions
-signed with the same key need only a new `baseline.json`.
-
-Update the [README build instructions](../README.md#build) and the
-[catalogue guide’s JSON example](catalogue.md#reading-json-output).
-In [the end-to-end tests](../test/e2e/catalogue_test.go), update
-`TestCatalogueExplainsEmptySourceBuild` and `TestCatalogueListsEmbeddedBaseline`
-to match the new contents. `TestCatalogueGuideMatchesJSONOutput` checks
-the example against the CLI.
+Update the [README](../README.md#build) and [JSON example](catalogue.md#reading-json-output).
+Adjust `TestCatalogueExplainsEmptySourceBuild` and `TestCatalogueListsEmbeddedBaseline`
+in [the end-to-end tests](../test/e2e/catalogue_test.go). `TestCatalogueGuideMatchesJSONOutput`
+checks the example against the CLI.
 
 ## Build errors
-
-These checks run even with `--offline`. For errors that only occur
-online, see [Troubleshooting downloads](catalogue.md#troubleshooting-downloads).
 
 | Message on standard error | What to check in the build |
 | --- | --- |
@@ -187,16 +153,14 @@ online, see [Troubleshooting downloads](catalogue.md#troubleshooting-downloads).
 
 ## Try a download with Go
 
-This local trial needs only Go and the [project dependencies](../README.md#build).
-Run the end-to-end test from the repository root.
+From the repository root, use Go and the [project dependencies](../README.md#build)
+to test a temporary CLI with generated keys and a local HTTPS server.
 
 ```sh
 go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
 ```
 
-The test builds a temporary CLI with the [example document](#catalogue-document)
-and serves a newer revision over local HTTPS. It generates its own keys.
-Look for these results in the test log.
+The log shows when the CLI uses the [example document](#catalogue-document).
 
 | Test | Result |
 | --- | --- |

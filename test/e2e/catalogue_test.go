@@ -160,7 +160,7 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 	t.Helper()
 	fixture := &catalogueFixture{
 		key: fixtureSigningKey(t),
-		document: []byte(`{"schema":1,"version":3,"definitions":[` +
+		document: []byte(`{"purpose":"prompt-jail/catalogue","schema":1,"version":3,"definitions":[` +
 			`{"yaml":"schema: 1\nkind: tool\nname: test-tool\nversion: '1.0'\ndescription: A tool in the catalogue fixture\n"},` +
 			`{"yaml":"schema: 1\nkind: module\nname: test-module\nversion: '1.0'\ndescription: A module in the catalogue fixture\n` +
 			`steps:\n  - npm:\n      package: typescript\n      version: '5.6.2'\n      lockfile: package-lock.json\n` +
@@ -296,6 +296,7 @@ func (fixture *catalogueFixture) rejectTampering(t *testing.T) {
 		document []byte
 		signer   *ecdsa.PrivateKey
 	}{
+		{"purpose changed", []byte(fixture.changeDocument(t, "prompt-jail/catalogue", "other")), fixture.key},
 		{"catalogue version changed", []byte(fixture.changeDocument(t, `"version":3`, `"version":9`)), fixture.key},
 		{"definition changed", []byte(fixture.changeDocument(t, "test-module", "other-module")), fixture.key},
 		{"npm lockfile changed", []byte(fixture.changeDocument(t, `"e30K"`, `"W10K"`)), fixture.key},
@@ -348,11 +349,15 @@ func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
 	}{
 		{"server unavailable", nil, "HTTP 503"},
 		{"missing signature", []byte(`{"catalogue":"e30="}`), "catalogue signature is missing or uses an unsupported format"},
+		{"missing purpose",
+			signed(`{"schema":1,"version":3,"definitions":[]}`), "catalogue purpose"},
+		{"different purpose",
+			signed(`{"purpose":"other","schema":1,"version":3,"definitions":[]}`), "catalogue purpose"},
 		{"invalid signed definition",
-			signed(`{"schema":1,"version":3,"definitions":[{"yaml":"not-a-definition"}]}`),
+			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":3,"definitions":[{"yaml":"not-a-definition"}]}`),
 			"catalogue definition 1 is invalid"},
 		{"multiple definition problems",
-			signed(`{"schema":1,"version":3,"definitions":[{"yaml":"schema: 1\nkind: module\nname: test\n"}]}`),
+			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":3,"definitions":[{"yaml":"schema: 1\nkind: module\nname: test\n"}]}`),
 			"catalogue definition 1 is invalid (2 problems reported):\n" +
 				"  line 1: a definition needs the field \"version\"\n" +
 				"  line 1: a definition needs the field \"description\"\n" +
@@ -364,11 +369,11 @@ func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
 			signed(fixture.changeDocument(t, `"files":{`, `"files":{"extra":"AA==",`)),
 			`no step references the file "extra"`},
 		{"conflicting signed revision",
-			signed(`{"schema":1,"version":2,"definitions":[]}`), "differs from the embedded baseline at version 2"},
+			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":2,"definitions":[]}`), "differs from the embedded baseline at version 2"},
 		{"older signed revision",
-			signed(`{"schema":1,"version":1,"definitions":[]}`), "older than embedded version 2"},
+			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":1,"definitions":[]}`), "older than embedded version 2"},
 		{"invalid signed revision",
-			signed(`{"schema":1,"version":0,"definitions":[]}`), "positive version"},
+			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":0,"definitions":[]}`), "positive version"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.body == nil {

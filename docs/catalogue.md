@@ -54,7 +54,7 @@ Use `--offline` for the baseline. If that fails too,
 | --- | --- |
 | `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. Report persistent errors to the server or proxy administrator. |
 | `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask your network administrator to check the certificate. |
-| `catalogue server returned HTTP 301`, `catalogue server returned HTTP 302`, `catalogue server returned HTTP 303`, `catalogue server returned HTTP 307` or `catalogue server returned HTTP 308` | The CLI refuses redirects. Ask the catalogue publisher to serve the file at the configured URL. |
+| `catalogue server returned HTTP 301`, `HTTP 302`, `HTTP 303`, `HTTP 307` or `HTTP 308` | The CLI refuses redirects. Ask the catalogue publisher to serve the file at the configured URL. |
 | `proxy returned HTTP 502`, `proxy returned HTTP 503`, `proxy returned HTTP 504` or `catalogue server returned HTTP 503` | The proxy or server could not complete the request. Retry later or use `--offline` to see the baseline now. |
 | `catalogue server returned HTTP 401` | The server requires sign-in. Ask the catalogue publisher to check access at the URL built into your CLI. |
 | `catalogue server returned HTTP 404` | Ask the catalogue publisher to check that the file is available at the URL built into your CLI. |
@@ -64,13 +64,14 @@ Use `--offline` for the baseline. If that fails too,
 
 Report other HTTP codes to the server or proxy administrator.
 If the CLI rejects a downloaded catalogue but `--offline` works, contact the
-person who publishes the catalogue. Send your CLI version and the full
-error, including any catalogue versions, file names or byte offsets.
+person who publishes the catalogue. Send the output of `prompt-jail version`
+and the full error, including any catalogue versions, file names or byte offsets.
 
 <details>
 <summary>Examples of catalogue rejection messages</summary>
 
 - `catalogue signature rejected because it does not match the catalogue and public key` or `catalogue signature is missing or uses an unsupported format`
+- `catalogue purpose must be prompt-jail/catalogue`
 - `is older than embedded version` or `differs from the embedded baseline at version`
 - `signed catalogue is missing or malformed` or `signed catalogue exceeds the 16 MiB limit`
 - `catalogue document has an unknown field at byte offset` or `catalogue document has a duplicate field at byte offset`

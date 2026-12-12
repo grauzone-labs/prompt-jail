@@ -1,18 +1,18 @@
 {
-  "catalogue": "ewogICJzY2hlbWEiOiAxLAogICJ2ZXJzaW9uIjogMSwKICAiZGVmaW5pdGlvbnMiOiBbXQp9Cg==",
+  "catalogue": "ewogICJwdXJwb3NlIjogInByb21wdC1qYWlsL2NhdGFsb2d1ZSIsCiAgInNjaGVtYSI6IDEsCiAgInZlcnNpb24iOiAxLAogICJkZWZpbml0aW9ucyI6IFtdCn0K",
   "bundle": {
     "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
     "verificationMaterial": {
       "publicKey": {
-        "hint": "/s/+BGZX4Gyy2MDTxRO/Ce/QAJjYe8pMEQHynQcqbX0="
+        "hint": "MYNPd8upq48x4Od5+WnPE8wL+dmfbO2SvSFXzm69jD0="
       }
     },
     "messageSignature": {
       "messageDigest": {
         "algorithm": "SHA2_256",
-        "digest": "7CDX5XvCp/VKm4lwc7Afo+gjntZQzkDxPAQdJIEfoKg="
+        "digest": "tNxCC++kIfkU4O2Fs5/Y1lZ43wGL214lYWM+UqfcsbI="
       },
-      "signature": "MEQCID5CUTV8tE/7qyCiq2gpDXsjLVGa8QoJalKfyR9h0SiRAiACDtMAsx50uqNQXCRC89+C8HIz+j2Rtln+bxuxR94dWw=="
+      "signature": "MEYCIQCU5EM0h+m+3Xb+O0Dfc65uVVt34eyxbgb/nLgCMxAXDAIhAKJ19MScv3CpFnUvnqg8XvUaz+aHkIa+S9iJ4s6Z2471"
     }
   }
 }

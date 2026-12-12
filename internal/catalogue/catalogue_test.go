@@ -44,6 +44,7 @@ func TestCatalogueEntryPreservesDefinitionAndCompanionBytes(t *testing.T) {
 		"      - from: data.bin\r\n        to: /etc/data.bin\r\n" +
 		"      - from: empty\r\n        to: /etc/empty\r\n"
 	document, err := json.Marshal(map[string]any{
+		"purpose": "prompt-jail/catalogue",
 		"schema":  1,
 		"version": 2,
 		"definitions": []any{map[string]any{
@@ -112,7 +113,8 @@ hosts:
   runtime: [docs.example.com]
 `
 	document, err := json.Marshal(map[string]any{
-		"schema": 1, "version": 1,
+		"purpose": "prompt-jail/catalogue",
+		"schema":  1, "version": 1,
 		"definitions": []any{map[string]any{
 			"yaml": yaml, "files": map[string]string{"config": "AA=="},
 		}},
@@ -509,7 +511,7 @@ func TestCatalogueRejectsAmbiguousDocuments(t *testing.T) {
 		{"unknown definition field", `{"schema":1,"version":1,"definitions":[{"extra":true}]}`, "unknown field at byte offset"},
 		{"wrong type", `{"schema":1,"version":"one","definitions":[]}`, "invalid value at byte offset 22"},
 		{"malformed JSON", `{"schema":1,]`, "invalid JSON at byte offset"},
-		{"duplicate component", `{"schema":1,"version":1,"definitions":[` + entry + "," + entry + "]}", "more than once"},
+		{"duplicate component", `{"purpose":"prompt-jail/catalogue","schema":1,"version":1,"definitions":[` + entry + "," + entry + "]}", "more than once"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := parse([]byte(tc.document)); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -556,7 +558,7 @@ func TestCatalogueRejectsTamperedEmbeddedBaseline(t *testing.T) {
 		alter func(envelope, bundle map[string]any)
 	}{
 		{"changed catalogue", func(envelope, _ map[string]any) {
-			envelope["catalogue"] = []byte(`{"schema":1,"version":100,"definitions":[]}`)
+			envelope["catalogue"] = []byte(`{"purpose":"prompt-jail/catalogue","schema":1,"version":100,"definitions":[]}`)
 		}},
 		{"certificate", func(_, bundle map[string]any) {
 			bundle["verificationMaterial"].(map[string]any)["certificate"] = map[string]any{}

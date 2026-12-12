@@ -98,12 +98,16 @@ func documentError(err error) error {
 
 func parse(data []byte) (Revision, error) {
 	var document struct {
+		Purpose     string               `json:"purpose"`
 		Schema      uint64               `json:"schema"`
 		Version     uint64               `json:"version"`
 		Definitions []definitionDocument `json:"definitions"`
 	}
 	if err := json.Unmarshal(data, &document, json.RejectUnknownMembers(true)); err != nil {
 		return Revision{}, documentError(err)
+	}
+	if document.Purpose != "prompt-jail/catalogue" {
+		return Revision{}, errors.New("catalogue purpose must be prompt-jail/catalogue")
 	}
 	if document.Schema != 1 || document.Version == 0 || document.Definitions == nil {
 		return Revision{}, errors.New("catalogue must use schema 1 and contain a positive version and a definitions array")

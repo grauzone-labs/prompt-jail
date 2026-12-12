@@ -26,7 +26,7 @@ type server struct {
 
 // Source builds use this key only to verify the repository's embedded
 // baseline. They have no catalogue server and never download revisions.
-const sourcePublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELWxZNdoqUaAoxcfwrd3Bm8ZaZcMXw8Hi5yyNkuYcoB+LRgOELEaXX6LpqWaj7VZ3K7w41H7NpMyh2893uLJAXg=="
+const sourcePublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmMjSFW2yF2RwKqYdXYhJvG6Kze8vcxdDYdj8zj/2HpqGEi5fvwuc4FWdu0zyePwJdyxp8Iuvmw1g3EfppsQ2bQ=="
 
 // ErrRemote identifies a failed attempt to use a catalogue download after
 // the embedded baseline passed verification.
