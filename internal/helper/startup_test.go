@@ -73,6 +73,7 @@ func TestHelpNamesEveryOptionAndShowsExamples(t *testing.T) {
 			"This wait has no fixed deadline.",
 			"After a stop or exit, the restart wait gives the previous process group",
 			"up to the same --stop-timeout to empty.",
+			"fails. You can try again later.",
 			"A stop during the restart wait cancels the pending start.",
 			"(default 5s)",
 			"  -h, --help ",

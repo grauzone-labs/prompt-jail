@@ -78,6 +78,26 @@ func TestJoinedStartsKeepTheirResultAcrossShutdown(t *testing.T) {
 	}
 }
 
+// Simulate a bug while retiring a stale group. Our own PID proves that
+// the old leader's number has been reused, so the helper will release it.
+func TestGroupCheckPanicReleasesThePendingStart(t *testing.T) {
+	s := oneService(t, declaration{Name: "database"})
+	service := s.declared[0]
+	s.draining.remember(service, os.Getpid())
+	close(service.previous.empty) // releasing this record will panic
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected a panic releasing the old group")
+			}
+		}()
+		s.start("database")
+	}()
+	if service.pendingStart != nil || service.status.State != stateFailed {
+		t.Fatalf("after panic: pending = %v, status = %+v", service.pendingStart, service.status)
+	}
+}
+
 // An endpoint session recovers a panic and drops the connection. Other
 // callers must still get an answer and a later start must be able to retry.
 func TestProgramCheckPanicReleasesThePendingStart(t *testing.T) {

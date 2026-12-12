@@ -205,7 +205,13 @@ If you send `service stop` while a start is in progress, the result depends on w
 | During the restart wait | The stop cancels the pending start and immediately returns `stopped` with exit status `0`. The service stays stopped when the group empties. |
 | During the account and program checks | The stop waits for the start to finish and stops the new run if it started. |
 
-On cancellation, the waiting `service start` and any starts that joined it return exit status `1` with `cancelled by service stop` on stderr. The stop reply and `service list` both show `stopped`. They keep the previous exit code or signal if present and clear any earlier timeout error. A new `service start` still has to wait for the old group to empty.
+On cancellation, the waiting `service start` and any starts that joined it return exit status `1`. Each gets a message on stderr, and the helper logs it once. For example, cancelling a start of `database` gives this message.
+
+```text
+prompt-jail-helper: service "database" could not be started: cancelled by service stop
+```
+
+The stop reply and `service list` both show `stopped`. They keep the previous exit code or signal if present and clear any earlier error. A new `service start` still has to wait for the old group to empty.
 
 If a check hangs, a stop for that service waits without a deadline until the check returns or [shutdown begins](#during-shutdown). You can still use `service list` and stop other services.
 
@@ -401,10 +407,13 @@ Most tests start the helper as a process of its own and watch it from the outsid
 Some tests run helper code inside an isolated test process. They hold the program check open to verify that the helper still handles signals, collects ended processes and answers `service list`. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To check the restart cases, run the focused test.
 
 ```sh
-go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup
+go test -v ./internal/helper -run 'TestStartWaitsForPreviousProcessGroup|TestStopCancelsRestartOfStoppedService'
 ```
 
-Look for `beside_other_processes` and `as_process_1` in the verbose output. Under each, the test process logs its own results in an indented block. Look there for `empty`, `empty_at_deadline`, `stop`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. The `stop` case checks that a stop cancels all starts sharing the wait. The [troubleshooting example](#investigate-a-restart-timeout) shows the error message and service state after a timeout.
+Both tests run under `beside_other_processes` and `as_process_1`. Each test process logs its results in an indented block.
+
+- `TestStartWaitsForPreviousProcessGroup` covers `empty`, `empty_at_deadline`, `stop`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. The `stop` case checks that a stop cancels all starts sharing the wait. The [troubleshooting example](#investigate-a-restart-timeout) shows the error message and service state after a timeout.
+- `TestStopCancelsRestartOfStoppedService` checks that a second stop cancels a pending restart even when the service already shows `stopped`. The service stays stopped after the last group member disappears.
 
 The main reaping and signal tests, including the tests for restarts, slow program checks and stop signals during startup, run twice. The first run uses the helper as an ordinary process. The second runs the helper as process 1 of its own process namespace, as it would run in an agent container.
 

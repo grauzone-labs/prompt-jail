@@ -261,6 +261,9 @@ func checkCancelledRestart(t *testing.T, s *helper.ServiceHarness, stop answer, 
 		}
 	}
 	list := <-request(s, "service list")
+	if strings.Count(s.Log.String(), strings.TrimPrefix(want.stderr, "prompt-jail-helper: ")) != 1 {
+		t.Errorf("want one cancellation in the log, got %q", s.Log.String())
+	}
 	if stop != (answer{stdout: state + "\n"}) || list != (answer{stdout: `{"services":[` + state + "]}\n"}) ||
 		strings.Count(s.Log.String(), `starting service "database"`) != 1 {
 		t.Fatalf("stop = %+v, list = %+v, log = %q", stop, list, s.Log.String())

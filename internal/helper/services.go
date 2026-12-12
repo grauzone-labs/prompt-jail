@@ -237,11 +237,11 @@ func (s *services) startService(service *service) (status, error) {
 	attempt := &startAttempt{done: make(chan struct{})}
 	service.pendingStart = attempt
 	defer s.mu.Unlock()
+	defer service.finishStart(attempt)
 	if !s.waitForPreviousGroup(service, attempt) {
 		// A stop already published the cancellation.
 		return status{}, attempt.err
 	}
-	defer service.finishStart(attempt)
 
 	var prepared preparedProcess
 	var err error
@@ -268,7 +268,11 @@ func (s *services) startService(service *service) (status, error) {
 // reach the endpoint or startup handler without stranding joined callers
 // or preventing a later retry.
 func (service *service) finishStart(attempt *startAttempt) {
-	defer service.publishStart()
+	if service.pendingStart != attempt {
+		// A stop published this attempt. Leave any later start alone.
+		return
+	}
+	defer service.publishStart(attempt)
 	if cause := recover(); cause != nil {
 		attempt.err = errors.New("internal error starting the service")
 		if service.run == nil {
@@ -279,9 +283,9 @@ func (service *service) finishStart(attempt *startAttempt) {
 }
 
 // publishStart releases the reservation and wakes all callers under mu.
-func (service *service) publishStart() {
-	close(service.pendingStart.done)
+func (service *service) publishStart(attempt *startAttempt) {
 	service.pendingStart = nil
+	close(attempt.done)
 }
 
 // checkWithoutLock enters and returns with mu held. Reacquire it even
@@ -386,7 +390,8 @@ func (s *services) stop(name string) (status, error) {
 		pending.err = errors.New("cancelled by service stop")
 		service.status.State = stateStopped
 		service.status.Error = ""
-		service.publishStart()
+		service.publishStart(pending)
+		s.log("service %q could not be started: %v", service.Name, pending.err)
 	}
 	stopping, unchanged := s.stopLocked(service), service.status
 	s.mu.Unlock()
