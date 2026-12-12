@@ -36,7 +36,8 @@ func assertPending(t *testing.T, result <-chan answer, when string) {
 	}
 }
 
-// startDatabase returns the process group ID of the new service.
+// startDatabase returns the service's PID. The service leads its own
+// process group, so this is also the process group ID.
 func startDatabase(t *testing.T, s *helper.ServiceHarness) int {
 	t.Helper()
 	got := <-request(s, "service start database")
@@ -123,6 +124,7 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 			result   <-chan answer
 			group    int
 		}
+		const ended = `{"name":"database","state":"exited","exitCode":0}`
 		withGroup := func(t *testing.T, check func(*testing.T, waitingStart)) {
 			synctest.Test(t, func(t *testing.T) {
 				s := helper.NewServiceHarness(t, file, timeout, nil)
@@ -133,7 +135,6 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 				}
 				start := request(s, "service start database")
 				assertPending(t, start, "with the old group still present")
-				const ended = `{"name":"database","state":"exited","exitCode":0}`
 				if got := <-request(s, "service stop database"); got.stdout != ended+"\n" {
 					t.Errorf("stop = %+v", got)
 				}
@@ -169,8 +170,14 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 				if failed := <-request(start.services, "service list"); !strings.Contains(failed.stdout, `"state":"failed"`) || !strings.Contains(failed.stdout, cause) {
 					t.Errorf("after timeout: %+v", failed)
 				}
+				retry := request(start.services, "service start database")
+				assertPending(t, retry, "while retrying with the old group still present")
+				stop := <-request(start.services, "service stop database")
+				if stop.exitStatus != 0 || !strings.Contains(stop.stdout, `"state":"failed"`) || !strings.Contains(stop.stdout, cause) {
+					t.Errorf("stop during retry = %+v", stop)
+				}
 				start.services.ReapChild(t)
-				checkRestart(t, start.services, request(start.services, "service start database"), time.Now())
+				checkRestart(t, start.services, retry, time.Now())
 			})
 		})
 		t.Run("shutdown", func(t *testing.T) {
@@ -178,6 +185,9 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 				start.services.ShutDown()
 				if got := <-start.result; got.exitStatus != 4 {
 					t.Errorf("start during shutdown: %+v", got)
+				}
+				if got := <-request(start.services, "service list"); got.stdout != `{"services":[`+ended+"]}\n" {
+					t.Errorf("list after interrupted start = %+v", got)
 				}
 				start.services.ReapChild(t)
 			})

@@ -429,7 +429,7 @@ func (s *services) cleanUp() {
 func (s *services) cleanUpOne() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	pid, _ := endedChild(unix.WNOHANG)
+	pid := endedChild()
 	if pid == 0 {
 		return false
 	}
@@ -442,7 +442,7 @@ func (s *services) cleanUpOne() bool {
 		// a different group here. The group may already be empty.
 		syscall.Kill(-pid, syscall.SIGKILL)
 	} else {
-		groupID = s.draining.beforeCollection(pid)
+		groupID = s.draining.groupBeforeCollection(pid)
 	}
 	// Ask for the result of exactly this process. That removes its entry.
 	var result syscall.WaitStatus
@@ -487,22 +487,23 @@ func (s *services) cleanUpOne() bool {
 }
 
 // endedChild returns the ID of a child process that has ended and is not
-// cleaned up yet. With WNOHANG it returns 0 if none is ready. It only
-// looks, so the child keeps its ID until cleanUpOne has dealt with it.
-func endedChild(flags int) (int, error) {
+// cleaned up yet, or 0 if there is none. It only looks: the process stays
+// as it is, so that its ID stays its own until cleanUpOne has dealt with
+// it.
+func endedChild() int {
 	for {
 		var info unix.Siginfo
 		// P_ALL: any child. WEXITED: one that has ended. WNOHANG: do not
 		// wait for one. WNOWAIT: leave it as it is.
-		err := unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOWAIT|flags, nil)
+		err := unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil)
 		switch {
 		case errors.Is(err, unix.EINTR): // interrupted: ask again
 			continue
-		case err != nil:
-			return 0, err
+		case err != nil: // the helper has no children
+			return 0
 		}
 		// Linux leaves the ID at 0 when no child has ended.
-		return int((*childInfo)(unsafe.Pointer(&info)).PID), nil
+		return int((*childInfo)(unsafe.Pointer(&info)).PID)
 	}
 }
 

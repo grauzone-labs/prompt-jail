@@ -61,6 +61,7 @@ func TestHelpNamesEveryOptionAndShowsExamples(t *testing.T) {
 			"Examples:\n",
 			"\n  prompt-jail-helper --services /etc/prompt-jail/services.json\n",
 			"      --management-listen 10.89.0.2:2222 \\\n",
+			"  # Allow 8 seconds before SIGKILL and up to 8 seconds for the restart wait",
 			"      --stop-timeout 8s\n",
 			"      --services file ",
 			"      --management-listen address ",

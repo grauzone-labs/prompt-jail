@@ -67,7 +67,7 @@ Examples:
       --management-listen 10.89.0.2:2222 \
       --management-key /etc/prompt-jail/management-key.pub
 
-  # Give a service 8 seconds to end before it is killed
+  # Allow 8 seconds before SIGKILL and up to 8 seconds for the restart wait
   prompt-jail-helper --services /etc/prompt-jail/services.json \
       --stop-timeout 8s
 

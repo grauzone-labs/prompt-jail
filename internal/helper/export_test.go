@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // ForwardQueueSize lets the startup test exceed the actual queue capacity.
@@ -95,8 +97,18 @@ func (h *ServiceHarness) WatchChildren() { h.s.watchChildren() }
 // ReapChild waits for one exit and lets the helper collect it.
 func (h *ServiceHarness) ReapChild(t *testing.T) {
 	t.Helper()
-	if _, err := endedChild(0); err != nil {
-		t.Fatal(err)
+	// Wait without collecting. The helper must still see the child in
+	// its own non-blocking check, just as it would after SIGCHLD.
+	var info unix.Siginfo
+	for {
+		err := unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOWAIT, nil)
+		if err == unix.EINTR {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		break
 	}
 	if !h.s.cleanUpOne() {
 		t.Fatal("the helper did not collect the child")

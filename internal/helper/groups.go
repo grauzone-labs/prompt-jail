@@ -26,9 +26,10 @@ func (groups processGroups) leaderCollected(owner *service, id int) {
 	}
 }
 
-// beforeCollection reads an adopted child's group while Linux still has
-// its process table entry. The child itself might have reused a leader's ID.
-func (groups processGroups) beforeCollection(pid int) int {
+// groupBeforeCollection releases any reused ID and returns the adopted
+// child's group ID while Linux still has its process table entry.
+// Zero means there is no tracked group to check or the lookup failed.
+func (groups processGroups) groupBeforeCollection(pid int) int {
 	if len(groups) == 0 {
 		return 0
 	}

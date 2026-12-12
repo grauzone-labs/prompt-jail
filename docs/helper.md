@@ -176,11 +176,11 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 
 If the service is still stopping, `service start` first waits for the service's process to end. The stop timeout determines when the helper sends SIGKILL. Linux may take longer to end the process, so this first wait has no fixed deadline.
 
-After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise the **restart wait** begins. The helper waits up to `--stop-timeout` for the group to empty, regardless of how long the stop took. Concurrent starts share the same attempt and result.
+After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise the **restart wait** begins. The helper waits up to `--stop-timeout` for the group to empty, regardless of how long the stop took. If more start requests arrive for the same service during this wait or the checks that follow, they wait together. The helper launches the service at most once and gives all callers the same result.
 
 - If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
-- If shutdown begins during the wait, the start returns exit status `4`.
-- If you send `service stop` during the restart wait, it reports the current state, usually `stopped` or `exited` with the previous exit code or signal. The previous run has already ended, so the stop does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
+- If shutdown begins during the restart wait, the start returns exit status `4`. The interrupted start leaves the state shown by `service list` unchanged.
+- If you send `service stop` during the restart wait, it reports the same state as `service list`. This is `stopped` or `exited` with the previous exit code or signal, or `failed` with the error from a failed start. The previous run has ended, so the stop does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
 
 A result is one JSON object on one line. `<service>` is an object with these fields:
 
