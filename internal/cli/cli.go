@@ -170,12 +170,7 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 	if err == nil {
 		cmd, runErr := root.ExecuteC()
 		err = rootOptionError(root, runErr)
-		var usage *usageError
-		// A word that looks like --output may have been another option's
-		// value. Trust cobra whenever it finished parsing.
-		if !cmd.DisableFlagParsing && (!errors.As(err, &usage) || !usage.parseFailed) {
-			state.jsonOutput.Store(parsedOutput(root) == formatJSON)
-		}
+		recordParsedOutput(cmd, err)
 	}
 	if ctx.Err() != nil {
 		err = context.Cause(ctx)

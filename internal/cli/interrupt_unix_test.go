@@ -42,6 +42,10 @@ type interruptScenario struct {
 	flagValue        bool
 }
 
+// TestInterrupt covers graceful and forced cancellation. From the repository
+// root, run the single and double Ctrl-C cases with the following command.
+// go test -count=1 -v -run '^TestInterrupt$/^setup-(twice-)?text$' ./internal/cli
+//
 // Signal only a subprocess. A missing handler or a forced exit must not
 // stop the test runner. The parent and child select the same table row.
 func TestInterrupt(t *testing.T) {

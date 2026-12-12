@@ -125,12 +125,12 @@ func TestJSONFailures(t *testing.T) {
 	slices.Sort(codes)
 	var defined []string
 	for _, c := range errorCodes {
+		if c.name == "" || c.meaning == "" {
+			t.Fatal("missing error code or meaning in the catalogue")
+		}
 		defined = append(defined, c.name)
 	}
 	slices.Sort(defined)
-	if len(defined) != int(errorCodeCount) {
-		t.Errorf("there are %d codes but %d definitions", errorCodeCount, len(defined))
-	}
 	if !slices.Equal(defined, codes) || !slices.Equal(defined, listed) {
 		t.Errorf("help lists %q and tests cover %q, want %q", listed, codes, defined)
 	}
@@ -249,7 +249,12 @@ func TestJSONFailureRejectsReservedReportField(t *testing.T) {
 		}})
 		got := execute([]string{"inspect", "--output=json"}, command)
 		doc := requireFailure(t, got, tc.code, tc.status)
-		if len(doc) != 1 || !strings.Contains(got.stdout, tc.cause.Error()) || !strings.Contains(got.stdout, "reserved") {
+		var problem jsonFailure
+		if err := json.Unmarshal(doc["error"], &problem); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc) != 1 || problem.Message != tc.cause.Error() || len(problem.Details) != 1 ||
+			!strings.Contains(problem.Details[0], "reserved") || strings.Contains(problem.Details[0], "internal error") {
 			t.Errorf("want the original error with a reserved field diagnostic: %s", got.stdout)
 		}
 	}

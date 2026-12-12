@@ -72,10 +72,10 @@ func encodeResult(r result) ([]byte, map[string]json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	encoded, err := encodeJSON(r)
 	if err != nil || json.Unmarshal(encoded, &fields) != nil || fields == nil {
-		return nil, nil, errors.New("internal error. The report could not be encoded as a JSON object. " + commandline.BugReport)
+		return nil, nil, errors.New("report omitted because it could not be encoded as a JSON object. " + commandline.BugReport)
 	}
 	if _, found := fields["error"]; found {
-		return nil, nil, errors.New(`internal error. The report uses the reserved "error" field. ` + commandline.BugReport)
+		return nil, nil, errors.New(`report omitted because it uses the reserved "error" field. ` + commandline.BugReport)
 	}
 	return encoded, fields, nil
 }
@@ -83,12 +83,12 @@ func encodeResult(r result) ([]byte, map[string]json.RawMessage, error) {
 // publishJSONFailure writes one failure document and returns its exit status.
 // If a malformed report cannot be included, keep the original diagnostic
 // and status and explain the missing report in the error details.
-func publishJSONFailure(stdout io.Writer, err error) int {
-	code, status := classifyFailure(err)
-	problem := describeFailure(code, err)
+func publishJSONFailure(stdout io.Writer, cause error) int {
+	code, status := classifyFailure(cause)
+	problem := describeFailure(code, cause)
 	document := make(map[string]json.RawMessage)
 	var failed *failedReport
-	if errors.As(err, &failed) {
+	if errors.As(cause, &failed) {
 		_, fields, reportErr := encodeResult(failed.report)
 		if reportErr != nil {
 			problem.Details = append(problem.Details, reportErr.Error())

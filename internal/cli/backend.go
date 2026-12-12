@@ -138,8 +138,8 @@ Readiness includes the shared workstation checks and the backend's checks.
 An ERROR result takes precedence over missing or outdated prerequisites.
 The command exits 0 for all three results. When no backend is ready,
 the last line in text mode points to setup for the default backend, or
-to doctor on systems without a default. If neither shared nor backend
-checks are available, the line points to that command's help.
+to doctor on systems without a default. When the suggested command
+has no checks to run, the line points to its help.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -235,7 +235,7 @@ func readinessHint(backends []backendRegistration, report prerequisiteReport, op
 		command = backendCommand("setup", selected.Name)
 	}
 	if len(report.findings()) == 0 {
-		return fmt.Sprintf("No checks for any backend. Run %q with --help.", command)
+		return fmt.Sprintf("No checks for any backend. Run %q.", command+" --help")
 	}
 	if !hasDefault {
 		return fmt.Sprintf("Run %q to check prerequisites.", command)
@@ -245,7 +245,7 @@ func readinessHint(backends []backendRegistration, report prerequisiteReport, op
 	})
 	switch {
 	case !hasBackendChecks && len(report.Shared) == 0:
-		return fmt.Sprintf("No checks for %s. %q offers no fixes.", selected.Name, command)
+		return fmt.Sprintf("No checks for %s. Run %q.", selected.Name, command+" --help")
 	case !hasBackendChecks:
 		return fmt.Sprintf("Run %q to review and apply shared fixes only.", command)
 	default:

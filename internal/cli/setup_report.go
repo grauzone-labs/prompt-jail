@@ -156,6 +156,8 @@ func checkLabel(name string, shared bool) string {
 	return label
 }
 
+const restartBeforeRetry = "Restart your workstation before retrying setup."
+
 func (r setupResult) text() string {
 	report := r.setupInspection.report()
 	if !r.hasAutomaticSteps() {
@@ -174,7 +176,7 @@ func (r setupResult) text() string {
 	}
 	switch {
 	case r.RestartRequired && r.applyFailed:
-		b.WriteString("Restart your workstation before retrying setup.\n")
+		b.WriteString(restartBeforeRetry + "\n")
 	case r.RestartRequired && !r.previewAfterRestart:
 		fmt.Fprintf(&b, "Restart your workstation, then run %q to check the result.\n", backendCommand("doctor", r.Backend))
 	case r.restartUncertain:
@@ -198,7 +200,7 @@ func (r interruptedSetupReport) text() string {
 		}
 	}
 	if r.RestartRequired {
-		b.WriteString("\nRestart your workstation before retrying setup.")
+		b.WriteString("\n" + restartBeforeRetry)
 	}
 	return b.String()
 }

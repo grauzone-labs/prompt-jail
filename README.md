@@ -67,10 +67,10 @@ proxmox  LXC containers on a Proxmox VE server  no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-No checks for any backend. Run "prompt-jail setup --backend podman" with --help.
+No checks for any backend. Run "prompt-jail setup --backend podman --help".
 ```
 
-Readiness is `unknown` if a check reports ERROR or the backend has no checks. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results. When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. If neither shared nor backend checks are available, the line points to that command's help.
+Readiness is `unknown` if a check reports ERROR or the backend has no checks. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results. When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. When the suggested command has no checks to run, the line points to its help.
 
 Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 
@@ -78,15 +78,11 @@ Your workstation is the machine you run prompt-jail on. A Proxmox VE server is a
 
 `setup` shows the proposed fixes, asks for confirmation in the terminal, and rechecks the prerequisites after attempting fixes unless interrupted. It defaults to Podman on Linux and WSL Containers on Windows. Use `--backend` to choose a backend explicitly.
 
-Use `--dry-run` to preview fixes. In text mode, the plan goes to stdout on success and to stderr if a prerequisite check reports ERROR. When applying fixes in text mode, setup writes the plan and any prompt to stderr. Answer after the question appears. Setup discards earlier input. If your terminal cannot discard input, use `--dry-run` to review the plan before applying it with `--yes`.
+Use `--dry-run` to preview fixes without applying them. When applying fixes interactively, wait for the question before answering. Setup discards earlier input. If your terminal cannot discard input, review the dry run before using `--yes` to apply the plan.
 
-With `--output json`, setup never prompts. Pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report.
+Ctrl-C during the initial checks or confirmation stops setup before it applies any fixes. During an automatic fix, Ctrl-C asks it to stop. Setup skips later automatic fixes and reports each step's outcome without checking again. If a recheck is already running, setup discards its partial results.
 
-Ctrl-C during the initial checks or confirmation stops setup before it applies any fixes. Once setup starts applying fixes, Ctrl-C asks the running automatic fix to stop. Setup skips later automatic fixes and reports each step's outcome without checking again. If a recheck is already running, setup discards its partial results. An interrupted automatic fix may have made changes.
-
-Pressing Ctrl-C again forces prompt-jail to exit and can cut off the report. An installer started by a fix may keep running. Wait for it to finish before checking what remains. Run `prompt-jail setup --backend <name> --dry-run`, replacing `<name>` with the backend you were setting up.
-
-After an interrupt, the JSON setup report sets `shared` and `checks` to `null` because setup skips the recheck. Check `error.details` for any additional repair errors or restart warnings.
+An interrupted fix may have made changes. Pressing Ctrl-C again forces prompt-jail to exit and can cut off the report. An installer may keep running. Wait for it to finish, then run `prompt-jail setup --backend <name> --dry-run` to see what remains. Replace `<name>` with the backend you were setting up.
 
 The examples below exit with code 1 in this early version because prerequisite checks are unavailable.
 
@@ -130,6 +126,14 @@ $ prompt-jail versio
 prompt-jail: unknown command "versio" (did you mean "version"?)
 Run "prompt-jail --help" for usage.
 ```
+
+### Setup output for scripts
+
+In text mode, a successful dry run prints the plan on stdout. If a check reports ERROR, the plan goes to stderr. When applying fixes, setup writes the plan and any prompt to stderr.
+
+With `--output json`, setup never prompts. Pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report.
+
+If you interrupt the initial checks, the JSON object contains only `error`. Once setup starts applying fixes, an interrupt leaves `shared` and `checks` as `null` because no final results are available. Look in `error.details` for repair errors or restart warnings. Run `prompt-jail setup --help` for the full list of fields.
 
 ## The gateway
 

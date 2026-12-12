@@ -159,7 +159,7 @@ const (
 	errorCodeCount
 )
 
-var errorCodes = [...]struct{ name, meaning string }{
+var errorCodes = [errorCodeCount]struct{ name, meaning string }{
 	codeUsage:                {"usage", "The command line was not understood."},
 	codeCheckFailed:          {"check_failed", "A check could not determine a prerequisite's status."},
 	codeNoChecks:             {"no_checks", "The workstation and selected backends have no checks."},

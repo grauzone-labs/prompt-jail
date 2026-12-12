@@ -13,7 +13,7 @@ import (
 )
 
 const setupJSONReference = `
-JSON fields for scripts
+JSON fields for scripts:
 
 A JSON report includes "backend", "plan" and "backend_checks_available".
 The last field is false when only shared checks ran. Each plan step has
@@ -22,8 +22,9 @@ The last field is false when only shared checks ran. Each plan step has
 
 Without --dry-run, "shared" and "checks" give the final workstation and
 backend results. Each has "name", "reason", "fix" and a "status" of "ok",
-"missing", "outdated" or "error". Setup does not check again after an
-interrupt, so an interrupted setup report sets both lists to null.
+"missing", "outdated" or "error". During the initial checks, an interrupt
+returns only "error". Once setup starts applying fixes, an interrupt
+sets both lists to null because there is no final inspection.
 If automatic fixes ran, each step records its "outcome" as "applied",
 "manual", "failed", "interrupted" or "skipped". An interrupted automatic
 fix may have changed the workstation.

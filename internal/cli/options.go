@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -96,10 +97,18 @@ func beforeSeparator(root *cobra.Command, args []string) []string {
 	return args
 }
 
-// parsedOutput reads the same option value the commands use after parsing.
-func parsedOutput(root *cobra.Command) outputFormat {
-	flag := root.Flag(outputOption)
-	return outputFormat(flag.Value.String())
+// recordParsedOutput replaces the raw guess only after cobra has parsed
+// the options. Call before the action for a forced exit, and after ExecuteC
+// for argument errors that bypass the pre-run hook. Both use the same flag.
+func recordParsedOutput(cmd *cobra.Command, err error) {
+	var usage *usageError
+	if cmd.DisableFlagParsing || (errors.As(err, &usage) && usage.parseFailed) {
+		return
+	}
+	root := cmd.Root()
+	if state := interruptStateFrom(root.Context()); state != nil {
+		state.jsonOutput.Store(root.Flag(outputOption).Value.String() == string(formatJSON))
+	}
 }
 
 // A parse error can stop cobra before it reaches --output. This fallback

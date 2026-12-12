@@ -40,14 +40,6 @@ func onInterrupt(ctx context.Context, buildError func(error) error, forcedAdvice
 	}
 }
 
-// Once cobra has parsed the options, a forced exit must use the same
-// format as the action, even if a flag value looked like --output.
-func recordOutputFormat(ctx context.Context, format outputFormat) {
-	if state := interruptStateFrom(ctx); state != nil {
-		state.jsonOutput.Store(format == formatJSON)
-	}
-}
-
 type interruption struct{ status int }
 
 func (e *interruption) Error() string { return "interrupted" }
