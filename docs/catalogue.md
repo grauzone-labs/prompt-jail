@@ -32,17 +32,13 @@ A source build prints this for `prompt-jail module list --offline --output json`
 
 ## Troubleshooting downloads
 
-**Warning with a list (exit 0).** If a hostname lookup or connection attempt fails, or the connection closes or times out before a reply, the CLI shows the baseline and warns on standard error.
-
-```text
-prompt-jail: warning: could not connect to the catalogue server or proxy. Using the embedded baseline, which may be out of date.
-```
-
-Check your connection and [proxy settings](#proxy-settings-and-time-limits) if you see one of these messages after `warning:`.
+**Warning with a list (exit 0).** Look for one of these messages after `prompt-jail: warning:` on standard error.
 
 - `hostname lookup failed for the catalogue server or proxy`
 - `could not connect to the catalogue server or proxy`
 - `could not get a reply from the catalogue server or proxy`
+
+The CLI shows the possibly outdated embedded baseline if a hostname lookup or connection attempt fails, or if the connection closes or times out before a reply. Check your connection and [proxy settings](#proxy-settings-and-time-limits), then retry.
 
 **Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors).
 

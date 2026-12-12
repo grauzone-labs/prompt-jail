@@ -68,7 +68,7 @@ baseline. Configured builds download the catalogue unless you use --offline.
 
 If a hostname lookup or connection attempt fails, or the connection closes
 or times out before a reply, the CLI warns and shows the possibly outdated
-baseline. Other failures stop the command, including HTTP and certificate errors.
+baseline. Other failures, such as HTTP and certificate errors, stop the command.
 
 Troubleshooting and who to contact
 %s`, kind, catalogueGuide),
