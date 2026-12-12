@@ -80,6 +80,14 @@ func (b *Broker) serveManagement(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// The socket protocol only exposes these fixed rotation errors.
+var rotationErrors = map[int]error{
+	http.StatusConflict:           errAuditArchiveExists,
+	http.StatusForbidden:          errAuditDirectoryReadOnly,
+	http.StatusPreconditionFailed: errAuditMoved,
+	http.StatusServiceUnavailable: errors.New("cannot rotate the credential broker audit file"),
+}
+
 func (b *Broker) rotateAudit(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -92,19 +100,13 @@ func (b *Broker) rotateAudit(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(AuditRotation{Archive: archive, Durable: err == nil})
 		return
 	}
-	if errors.Is(err, errAuditArchiveExists) {
-		http.Error(w, errAuditArchiveExists.Error(), http.StatusConflict)
-		return
+	for status, cause := range rotationErrors {
+		if errors.Is(err, cause) {
+			http.Error(w, cause.Error(), status)
+			return
+		}
 	}
-	if errors.Is(err, errAuditDirectoryReadOnly) {
-		http.Error(w, errAuditDirectoryReadOnly.Error(), http.StatusForbidden)
-		return
-	}
-	if errors.Is(err, errAuditMoved) {
-		http.Error(w, errAuditMoved.Error(), http.StatusPreconditionFailed)
-		return
-	}
-	http.Error(w, "cannot rotate the credential broker audit file", http.StatusServiceUnavailable)
+	http.Error(w, rotationErrors[http.StatusServiceUnavailable].Error(), http.StatusServiceUnavailable)
 }
 
 func (b *Broker) writeStatus(w http.ResponseWriter) {

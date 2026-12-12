@@ -100,16 +100,10 @@ func (m *ManagementClient) request(ctx context.Context, method, path string, bod
 	}
 	res.Body.Close()
 	if path == auditRotationPath {
-		if res.StatusCode == http.StatusConflict {
-			return nil, errAuditArchiveExists
+		if cause := rotationErrors[res.StatusCode]; cause != nil {
+			return nil, cause
 		}
-		if res.StatusCode == http.StatusForbidden {
-			return nil, errAuditDirectoryReadOnly
-		}
-		if res.StatusCode == http.StatusPreconditionFailed {
-			return nil, errAuditMoved
-		}
-		return nil, errors.New("cannot rotate the credential broker audit file")
+		return nil, rotationErrors[http.StatusServiceUnavailable]
 	}
 	switch res.StatusCode {
 	case http.StatusNotFound:

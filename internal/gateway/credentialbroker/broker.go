@@ -166,7 +166,7 @@ func (b *Broker) bind(cfg Config) error {
 			return fmt.Errorf("cannot listen for Git on %s: %w", at, err)
 		}
 		b.endpoints = append(b.endpoints, listener.Addr().(*net.TCPAddr).AddrPort())
-		b.listeners = append(b.listeners, brokerListener{netutil.LimitListener(listener, 128), b.git})
+		b.addListener(listener, b.git)
 	}
 
 	socket, unlock, err := listenManagement(cfg.Socket)
@@ -174,8 +174,16 @@ func (b *Broker) bind(cfg Config) error {
 		return err
 	}
 	b.unlock = unlock
-	b.listeners = append(b.listeners, brokerListener{netutil.LimitListener(socket, 16), b.manage})
+	b.addListener(socket, b.manage)
 	return nil
+}
+
+func (b *Broker) addListener(listener net.Listener, server *http.Server) {
+	limit := 128
+	if server == b.manage {
+		limit = 16
+	}
+	b.listeners = append(b.listeners, brokerListener{netutil.LimitListener(listener, limit), server})
 }
 
 func brokerServer(ctx context.Context, handler http.HandlerFunc, timeout time.Duration) *http.Server {
