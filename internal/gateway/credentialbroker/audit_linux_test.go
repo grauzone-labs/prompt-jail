@@ -18,8 +18,9 @@ func TestAuditFileWarnsOnceAtEachCapacityThreshold(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { audit.Close() })
-	audit.usage.CredentialUse.Limit = 2048
-	for range 40 {
+	audit.usage.CredentialUse.Limit = 128 << 10
+	audit.usage.CredentialUse.Bytes = 128*1024*4/5 - 1
+	for range 120 {
 		err := audit.record(auditEvent{Event: auditCredentialUse, Destination: "https://github.com/team/project.git"})
 		if err != nil && !errors.Is(err, errAuditAllowanceFull) {
 			t.Fatal(err)
@@ -77,7 +78,8 @@ func TestAuditFileStopsAfterUnrepairableWrites(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "audit.jsonl")
-			audit, err := OpenAudit(path, nil)
+			var warnings bytes.Buffer
+			audit, err := OpenAudit(path, &warnings)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -93,6 +95,10 @@ func TestAuditFileStopsAfterUnrepairableWrites(t *testing.T) {
 			}
 			if err := audit.record(auditEvent{Event: auditCredentialUse}); !errors.Is(err, tt.want) {
 				t.Fatalf("audit still accepted events after a failed append: %v", err)
+			}
+			_ = audit.record(auditEvent{Event: auditCredentialUse})
+			if strings.Count(warnings.String(), tt.want.Error()) != 1 {
+				t.Errorf("missing or repeated runtime fault warning: %q", warnings.String())
 			}
 			if audit.status().Problem != tt.want.Error() {
 				t.Fatal("failed audit file was not reported in status")
@@ -240,21 +246,33 @@ func TestAuditFileExplainsWhyRotationNeedsDirectoryWriteAccess(t *testing.T) {
 
 func TestAuditFileDetectsMovedActiveFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
-	audit, err := OpenAudit(path, nil)
+	var warnings bytes.Buffer
+	audit, err := OpenAudit(path, &warnings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { audit.Close() })
+	defer audit.Close()
 	moved := path + ".moved"
 	if err := os.Rename(path, moved); err != nil {
 		t.Fatal(err)
 	}
 	event := auditEvent{Event: auditCredentialUse}
-	if err := audit.record(event); !errors.Is(err, errAuditMoved) || !audit.status().Moved {
-		t.Fatalf("moved audit file went undetected: %v", err)
+	for range 2 {
+		if err := audit.record(event); !errors.Is(err, errAuditMoved) || !audit.status().Moved {
+			t.Fatalf("moved audit file went undetected: %v", err)
+		}
+	}
+	if strings.Count(warnings.String(), "moved or deleted") != 1 {
+		t.Fatalf("missing or repeated runtime warning: %q", warnings.String())
+	}
+	if err := os.WriteFile(path, []byte("unrelated"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := audit.rotate(); !errors.Is(err, errAuditMoved) {
-		t.Fatalf("rotation did not identify the moved file: %v", err)
+		t.Fatalf("rotation did not identify the replacement: %v", err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "unrelated" {
+		t.Fatal("rotation changed an unrelated replacement")
 	}
 	if err := os.Rename(moved, path); err != nil {
 		t.Fatal(err)
@@ -262,11 +280,56 @@ func TestAuditFileDetectsMovedActiveFile(t *testing.T) {
 	if err := audit.record(event); err != nil || audit.status().Moved {
 		t.Fatalf("restoring the audit file did not recover it: %v", err)
 	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := audit.rotate(); err == nil || !strings.Contains(err.Error(), "restart the gateway if the file is gone") {
-		t.Fatalf("rotation did not explain recovery after deletion: %v", err)
+	if err := audit.record(event); !errors.Is(err, errAuditMoved) || strings.Count(warnings.String(), "moved or deleted") != 2 {
+		t.Fatal("a second incident did not trigger a new warning")
+	}
+	if _, err := audit.rotate(); err != nil {
+		t.Fatalf("could not recover after deletion: %v", err)
+	}
+	if previous, err := os.ReadFile(path + ".previous"); err != nil || !bytes.Equal(previous, before) {
+		t.Fatal("rotation failed to recover the deleted audit records")
+	}
+	if err := audit.record(event); err != nil || audit.status().Moved || !audit.status().ArchivePending {
+		t.Fatalf("audit did not resume after recovery: %v", err)
+	}
+	if err := os.Remove(path + ".previous"); err != nil || audit.status().ArchivePending {
+		t.Fatal("status did not reflect archive collection")
+	}
+}
+
+func TestAuditClosePreservesBlockedRequestCounts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	audit, err := OpenAudit(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit.usage.DestinationRefusals.Limit = auditMarkerReserve
+	for range 3 {
+		if err := audit.record(auditEvent{Event: auditDestinationRefusal, Destination: "https://github.com/other/project"}); !errors.Is(err, errAuditAllowanceFull) {
+			t.Fatalf("expected a full allowance: %v", err)
+		}
+	}
+	if err := audit.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(data, []byte(`"blockedRequests":3`)) || !bytes.Contains(data, []byte(`"count":3`)) {
+		t.Fatalf("missing shutdown summary: %s (%v)", data, err)
+	}
+	reopened, err := OpenAudit(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if status := reopened.status(); !status.DestinationRefusals.Exhausted || status.DestinationRefusals.BlockedRequests != 0 || status.Problem != "" {
+		t.Fatalf("reopened status = %+v", status)
 	}
 }
 

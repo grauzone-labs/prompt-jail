@@ -16,4 +16,3 @@ The concept promises a log of sandbox creation, every opening, credential use an
 - The audit volume is the one durable thing the otherwise stateless gateway has, and it is out of the agent's reach.
 - The workstation log lags until the next CLI contact, and events are lost if the volume is deleted before collection.
 - On Proxmox the server's administrator can read the audit volume.
-- The credential broker can rotate its audit file and preserve the previous file for collection. The [credential broker guide](../credential-broker.md#audit-file) describes manual rotation before the runtime collection in [#14](https://github.com/grauzone-labs/prompt-jail/issues/14) is available.

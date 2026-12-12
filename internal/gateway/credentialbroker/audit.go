@@ -38,8 +38,9 @@ const (
 	destinationRefusals = "destination-refusals"
 	otherRefusals       = "other-refusals"
 
-	// Leave room for one capacity marker in each allowance.
-	auditMarkerReserve = 256
+	// Reserve a capacity marker and a shutdown summary, including up to
+	// eight validated Git URLs, in each allowance.
+	auditMarkerReserve = 16 << 10
 )
 
 var (
@@ -50,7 +51,7 @@ var (
 	errAuditSyncFailed        = errors.New("the credential broker could not sync the audit file to disk")
 	errAuditDirectorySync     = errors.New("the credential broker could not sync the audit directory to disk")
 	errAuditRepairFailed      = errors.New("the credential broker could not roll back an incomplete audit write")
-	errAuditMoved             = errors.New("the credential broker audit file was moved or deleted. Restore the original file before rotating, or restart the gateway if the file is gone")
+	errAuditMoved             = errors.New("the credential broker audit file was moved or deleted. Restore the original file to resume Git, or run broker rotate-audit with the configured path vacant")
 )
 
 type auditEvent struct {
@@ -75,12 +76,14 @@ type AuditFile struct {
 	problem              error
 	directorySyncPending bool
 	usage                AuditStatus
+	warned               auditFaults
 }
 
 // AuditStatus reports the allowances for each class of Git events.
 type AuditStatus struct {
 	DirectorySyncPending bool                 `json:"directorySyncPending,omitempty"`
 	Moved                bool                 `json:"moved"`
+	ArchivePending       bool                 `json:"archivePending"`
 	Problem              string               `json:"problem,omitempty"`
 	CredentialUse        AuditAllowanceStatus `json:"credentialUse"`
 	DestinationRefusals  AuditAllowanceStatus `json:"destinationRefusals"`
@@ -148,7 +151,7 @@ func (s AuditStatus) WriteWarnings(w io.Writer) {
 		warn("Git is unavailable until the audit directory can be synced to disk.")
 	}
 	if s.Moved {
-		warn("the Git audit file was moved or deleted. Restore the original file to its configured path. If it is gone, restart the gateway and hand the tokens over again.")
+		warn(errAuditMoved.Error())
 	}
 	for _, allowance := range s.allowances() {
 		if warning := allowance.warning(); warning != "" {
@@ -206,6 +209,8 @@ func (a *AuditFile) status() AuditStatus {
 	}
 	status.DirectorySyncPending = a.directorySyncPending
 	status.Moved = a.file != nil && !auditPathMatches(a.file, a.path)
+	_, archiveErr := os.Lstat(a.path + ".previous")
+	status.ArchivePending = !errors.Is(archiveErr, os.ErrNotExist)
 	if a.problem != nil {
 		status.Problem = a.problem.Error()
 	}
@@ -243,16 +248,43 @@ func (a *AuditFile) readUsage() error {
 	}
 }
 
+type auditFaults struct {
+	problem        error
+	moved, pending bool
+}
+
+// Call under the writer lock. Emit only new faults, never request details.
+func (a *AuditFile) warnChanges(moved bool) {
+	if a.warnings == nil {
+		return
+	}
+	current := auditFaults{a.problem, moved, a.directorySyncPending}
+	if current == a.warned {
+		return
+	}
+	warnings := AuditStatus{
+		Moved:                moved && !a.warned.moved,
+		DirectorySyncPending: current.pending && !a.warned.pending,
+	}
+	if a.problem != nil && a.problem != a.warned.problem {
+		warnings.Problem = a.problem.Error()
+	}
+	a.warned = current
+	warnings.WriteWarnings(a.warnings)
+}
+
 func (a *AuditFile) record(event auditEvent) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.file == nil {
 		return os.ErrClosed
 	}
+	moved := !auditPathMatches(a.file, a.path)
+	defer a.warnChanges(moved)
 	if a.problem != nil {
 		return a.problem
 	}
-	if !auditPathMatches(a.file, a.path) {
+	if moved {
 		return errAuditMoved
 	}
 	if err := a.retryDirectorySync(syncAuditDirectory); err != nil {
@@ -308,6 +340,7 @@ func (a *AuditFile) rotate() (string, error) {
 	}
 	next, archive, err := rotateAuditFile(a.file, a.path, summary)
 	if next == nil {
+		a.warnChanges(!auditPathMatches(a.file, a.path))
 		return "", err
 	}
 	a.file.Close()
@@ -315,6 +348,7 @@ func (a *AuditFile) rotate() (string, error) {
 	a.problem = nil
 	a.directorySyncPending = err != nil
 	a.usage = usage
+	a.warnChanges(false)
 	return archive, err
 }
 
@@ -397,7 +431,7 @@ func (a *AuditFile) Close() error {
 	if a.file == nil {
 		return nil
 	}
-	err := errors.Join(a.file.Sync(), a.file.Close())
+	err := errors.Join(a.saveBlockedCounts(), a.file.Sync(), a.file.Close())
 	a.file = nil
 	return err
 }

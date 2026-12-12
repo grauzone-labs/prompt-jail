@@ -1,6 +1,9 @@
 package credentialbroker
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // Only keep validated destinations, bounded even when every request is unique.
 type blockedAudit struct {
@@ -53,10 +56,7 @@ func (a *AuditFile) rotationSummary() ([]byte, AuditStatus, error) {
 		if allowance.BlockedRequests == 0 {
 			continue
 		}
-		line, err := auditLine(auditEvent{
-			Version: auditVersion, At: time.Now().UTC(), Event: auditCapacitySummary,
-			Allowance: allowance.name, blockedAudit: allowance.blockedAudit,
-		})
+		line, err := allowance.summaryLine()
 		if err != nil {
 			return nil, AuditStatus{}, err
 		}
@@ -67,4 +67,34 @@ func (a *AuditFile) rotationSummary() ([]byte, AuditStatus, error) {
 		data = append(data, line...)
 	}
 	return data, usage, nil
+}
+
+func (a auditAllowance) summaryLine() ([]byte, error) {
+	return auditLine(auditEvent{
+		Version: auditVersion, At: time.Now().UTC(), Event: auditCapacitySummary,
+		Allowance: a.name, blockedAudit: a.blockedAudit,
+	})
+}
+
+// saveBlockedCounts runs under the file lock during orderly shutdown.
+// Repeated restarts with no rotation can eventually use up even the reserve.
+func (a *AuditFile) saveBlockedCounts() error {
+	var result error
+	for _, allowance := range a.usage.allowances() {
+		if allowance.BlockedRequests == 0 {
+			continue
+		}
+		if a.problem != nil {
+			return errors.Join(result, a.problem)
+		}
+		if !auditPathMatches(a.file, a.path) {
+			return errors.Join(result, errAuditMoved)
+		}
+		line, err := allowance.summaryLine()
+		if err == nil {
+			err = a.appendLine(a.file, line, allowance.AuditAllowanceStatus)
+		}
+		result = errors.Join(result, err)
+	}
+	return result
 }

@@ -107,7 +107,15 @@ kill "$gateway_pid"
 wait "$gateway_pid"
 ```
 
+To see a successful clone, push and fetch on Linux, run the integration test from the repository root with Git and Go installed. It starts local HTTPS fixtures, generates test tokens and repeats the Git operations across token replacement and withdrawal. You can run it without a container or a provider account.
+
+```sh
+go test -count=1 -v -run '^TestGitUsesTheCurrentTokenForEachConnectedProvider$' ./internal/gateway/credentialbroker
+```
+
 ## Manage tokens in a running gateway
+
+The Podman examples below assume you have already started a gateway container. The workstation CLI will create it as part of [issue #22](https://github.com/grauzone-labs/prompt-jail/issues/22).
 
 Run the `prompt-jail-gateway broker` commands as the gateway user in the gateway container through the management channel. Pipe a personal access token of 1–4096 visible ASCII characters to `put`. The command removes one final line ending and refuses terminal input. Keep the token out of the provider file, command arguments and environment. If the command cannot reach the socket, check that the gateway is running, both processes use the same user, and the socket exists with mode `0600` in its private directory.
 
@@ -129,13 +137,15 @@ podman exec example-gateway \
   prompt-jail-gateway broker delete /run/prompt-jail/credentials.sock github-work
 ```
 
-The first `put` hands the token over. A subsequent `put` replaces it, and `delete` withdraws it. A request that already acquired the previous token may finish with it. Status reports token presence in the `providers` array, sorted by ID. The `audit` object shows usage and allowances in bytes. `broker status` warns on standard error when an allowance is at least 80% used so you can rotate before it fills. When an event cannot fit, status reports `exhausted: true` for that allowance and warns that it is full. A fresh gateway with the example configuration and an empty audit file reports the following.
+The first `put` hands the token over. A subsequent `put` replaces it, and `delete` withdraws it. A request that already acquired the previous token may finish with it. Status reports token presence in the `providers` array, sorted by ID.
+
+The `audit` object shows usage and allowances in bytes. `broker status` warns on standard error when an allowance is at least 80% used so you can rotate before it fills. When an event cannot fit, status reports `exhausted: true` for that allowance and warns that it is full. A fresh gateway with the example configuration and an empty audit file reports the following.
 
 ```json
-{"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"moved":false,"credentialUse":{"bytes":0,"limit":12582912,"exhausted":false},"destinationRefusals":{"bytes":0,"limit":3145728,"exhausted":false},"otherRefusals":{"bytes":0,"limit":1048576,"exhausted":false}}}
+{"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"moved":false,"archivePending":false,"credentialUse":{"bytes":0,"limit":12582912,"exhausted":false},"destinationRefusals":{"bytes":0,"limit":3145728,"exhausted":false},"otherRefusals":{"bytes":0,"limit":1048576,"exhausted":false}}}
 ```
 
-Tokens live only in memory. After the gateway restarts, `broker status` shows `hasToken: false`, and Git receives 503 until you hand the token over again with `broker put`.
+Tokens live only in memory. The gateway clears its input buffers and discards the stored authorization header on replacement, withdrawal or shutdown. Temporary copies in the HTTP and TLS libraries can remain in process memory. After the gateway restarts, `broker status` shows `hasToken: false`, and Git receives 503 until you hand the token over again with `broker put`.
 
 Git receives 400 for an unsupported request and 403 for a host or organisation outside the configured scope. A 503 means the gateway holds no token or could not write a required event to its audit file. A 404 means the provider could not find the repository or the token cannot see it. A 502 means the provider refused the request, could not be reached, or did not return a Git response. [Audit file](#audit-file) · [GitHub clone errors](https://docs.github.com/en/repositories/creating-and-managing-repositories/troubleshooting-cloning-errors) · [Azure Repos checkout errors](https://learn.microsoft.com/en-us/azure/devops/pipelines/repos/azure-repos-git#failing-checkout)
 
@@ -162,39 +172,56 @@ The gateway appends Git events as JSON lines. Each event has a schema `version` 
 | `git-refused-missing-token` | Connected provider has no token | `provider`, `destination`, `operation` |
 | `git-refused-invalid` | Request does not match the Git endpoint | `host`, if the host name could be validated |
 | `git-audit-allowance-full` | The broker must return 503 because an event will not fit in its allowance | `allowance` |
-| `git-audit-capacity-summary` | Rotation starts a new file after requests failed for lack of audit space | `allowance`, `blockedRequests`, `recentDestinations` when known |
+| `git-audit-capacity-summary` | Rotation or orderly shutdown after requests failed for lack of audit space | `allowance`, `blockedRequests`, `recentDestinations` when known |
 
-The audit file contains no authorization headers or request bodies. Out-of-scope destinations have a 3 MiB allowance (`destination-refusals`). Malformed requests and requests for a Git provider with no token have a separate 1 MiB allowance (`other-refusals`). Credential use has a 12 MiB allowance (`credential-use`). When an event cannot fit, the gateway uses reserved space to record the full allowance and returns 503 for affected requests until rotation. Other allowances can continue to record events. Restarting the gateway preserves usage and recorded exhaustion.
+### Capacity and warnings
 
-To slow repeated requests, the gateway admits 20 requests per second for connected destinations and another 20 per second for malformed and out-of-scope requests combined. Excess requests wait before the gateway reads a token or writes an audit event. Management commands can still run.
+The audit file holds up to 16 MiB. It contains no authorization headers or request bodies. Each allowance reserves 16 KiB for a capacity marker and a shutdown summary.
 
-An agent can deliberately fill an allowance even with these limits. Repeated requests within scope can stop Git access for every connected provider. Repeated out-of-scope requests can exhaust individual refusal logging. The gateway still refuses those requests and never forwards a request without first recording credential use.
+| Allowance in audit events | Field in `broker status` | Space | Requests |
+| --- | --- | --- | --- |
+| `credential-use` | `credentialUse` | 12 MiB | Requests about to use a token |
+| `destination-refusals` | `destinationRefusals` | 3 MiB | Requests outside the connected scope |
+| `other-refusals` | `otherRefusals` | 1 MiB | Malformed requests and requests for a Git provider with no token |
 
-Once an allowance fills, `broker status` reports `blockedRequests` for that allowance, including the first request that failed to fit. The total includes requests with no identifiable destination. Where available, `recentDestinations` counts requests for the eight most recent distinct repository URLs or validated host names, most recent first. A destination's count starts again if it drops off the list and returns.
+At 200 bytes per event, the credential-use allowance holds about 62,000 requests. Actual capacity depends on the lengths of repository addresses. A single Git command can make several requests.
 
-Rotate before restarting to preserve these counts. On rotation the gateway syncs a summary for each affected allowance to the new file before installing it and clearing the counts. A failed rotation that leaves the old file in place keeps the counts. Restarting without rotation loses the in-memory counts. The exhaustion marker remains on disk.
+The gateway admits four requests per second across all connected destinations and another 20 per second for malformed and out-of-scope requests combined. Excess requests wait before the gateway reads a token or writes an audit event. Management commands can still run.
 
-Each file holds up to 16 MiB in total. The gateway syncs audit records to disk before contacting a provider. If a sync fails, the gateway tries to undo the append and refuses the request. If Git reports a 503 for an audit write failure, check `broker status` for an exhausted allowance, `moved: true`, or an audit `problem` message. An audit problem blocks Git while DNS and forwarding continue.
+At startup, the gateway prints the same audit warnings as `broker status` on standard error. While running, it warns when usage reaches 80% of an allowance and again when an event first fails to fit. Capacity warnings name only the allowance. The gateway also warns when it detects a new audit fault. A listening Git endpoint can still return 503.
 
-`moved: true` means the active file was moved, replaced, or deleted. Restore the original file to its configured path if it still exists. If it was deleted, its audit records are gone unless you saved a copy. Restart the gateway to open a new audit file and hand over each token again with `broker put`.
+An agent can deliberately fill an allowance even with these limits. Repeated requests within scope can stop Git access for every connected provider. Repeated out-of-scope requests can exhaust individual refusal logging. The gateway records a capacity marker and returns 503 for affected requests until rotation. Other allowances remain available. The gateway always syncs credential use to disk before contacting a provider.
 
-For an exhausted allowance or an audit `problem`, use `broker rotate-audit` through the management channel to preserve the file and start a fresh one with the tokens still in memory.
+When an allowance fills, `broker status` reports `blockedRequests` for that allowance, including the first request that failed to fit. The total includes requests with no identifiable destination. Where available, `recentDestinations` counts requests for the eight most recent distinct repository URLs or validated host names, most recent first. A destination's count starts again if it drops off the list and returns.
 
-If status reports none of these conditions, check that the audit volume has free space and is writable by the gateway user. Once writes succeed again, the next request can proceed without rotation.
+Rotation saves these counts in the new file before switching. A failed rotation that leaves the old file in place keeps the counts in memory. An orderly shutdown saves a summary in the active file. Repeated restarts without rotation can exhaust the reserved space, in which case shutdown reports a write failure. A crash can lose counts since the last rotation or restart. Restarting clears the in-memory counts but preserves recorded exhaustion.
+
+### Recover Git access
+
+If Git reports an audit failure, run `broker status` and check the `audit` object.
+
+- If `moved: true`, the active file was moved, replaced or deleted. Restore the original file to its configured path to resume logging without restarting. If it is gone, leave the path vacant and rotate while the gateway still has the file open. The gateway copies the records into the archive and creates a new active file. It refuses to overwrite a replacement file. Stopping the gateway first can lose the deleted file's records.
+- If `directorySyncPending: true`, check whether the filesystem can sync the audit directory. Git requests retry that sync and return 503 while it continues to fail.
+- An audit `problem` blocks Git while DNS and forwarding continue. Check for malformed records, unsupported versions or events, or a file over 16 MiB. The gateway trims an incomplete final line on startup. If a sync fails after a write, it attempts to roll back the append and refuses the request.
+- If no problem or exhausted allowance appears, check free space and write permissions on the audit volume. Once writes succeed again, the next request can proceed without rotation.
+
+### Rotate the audit file
+
+For an exhausted allowance or an audit `problem`, use `broker rotate-audit` through the management channel. It preserves the previous file and keeps tokens in memory.
 
 ```sh
 podman exec example-gateway \
   prompt-jail-gateway broker rotate-audit /run/prompt-jail/credentials.sock
 ```
 
-The command prints the previous file's path, with `.previous` appended. Before rotating again, have the workstation or server administrator collect the previous file from the audit volume and move it to storage outside that volume. The gateway records new events at the configured path with fresh allowances. If the gateway has replaced the file but cannot confirm the directory change reached disk, the command still prints the archive path and warns on standard error. Status then shows `directorySyncPending: true`. The gateway retries the sync on the next Git request and returns 503 while it continues to fail.
+The command prints the archive path, which ends in `.previous`. If `archivePending: true` appears in status, have the workstation or server administrator collect the previous file from the audit volume and move it to storage outside that volume before rotating again. On Proxmox this requires the server administrator. The gateway retains only one archive and never overwrites it.
 
-If rotation fails before it prints an archive path, first check for an uncollected `.previous` file and for `moved: true` in status. Then check the volume's free space and look for filesystem I/O errors. Verify that the gateway user can write to the audit directory and that the filesystem supports hard links and directory sync. Retry rotation after fixing the volume.
+If the gateway installs a new file but cannot confirm the directory change reached disk, the command prints the archive path and warns on standard error. Check `directorySyncPending` before using Git.
 
-The audit volume uses a separate file for each runtime event source. The workstation CLI will collect from those files into its audit log and record operator actions, including token handover, replacement, withdrawal and audit rotation. Today the gateway does not record manual `put`, `delete` or `rotate-audit` commands as operator actions. Archive acknowledgement through the management channel belongs to that collection work. [Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14) · [ADR 0010](adr/0010-audit-log-from-two-sources.md)
+If rotation fails before it prints an archive path, check for an uncollected archive or a replacement at the active path. Check disk space, filesystem I/O errors and directory write permissions. The filesystem must support hard links and directory sync. Recovery of a missing file also requires an atomic rename that refuses to overwrite an existing file.
 
-At 200 bytes per event, the 12 MiB credential-use allowance holds about 62,000 requests. Actual capacity depends on the lengths of repository addresses, and a single Git command can make several requests.
+### Unattended collection
 
-At startup, the gateway prints the same audit warnings as `broker status` on standard error. A listening Git endpoint can still return 503 if the audit file cannot be read or the gateway cannot sync its directory. Check for malformed records, unsupported versions or events, or a file over 16 MiB. The gateway trims an incomplete final line on startup. While running, the gateway warns when a new event takes an allowance to 80% and when a request first exhausts it. Capacity warnings name only the allowance.
+Before [#22](https://github.com/grauzone-labs/prompt-jail/issues/22) enables unattended use of the credential broker, [#14](https://github.com/grauzone-labs/prompt-jail/issues/14) must provide collection and acknowledgement through the management channel. The collector needs to check `archivePending` and the per-allowance `exhausted` flags, preserve uncollected records and reclaim space after acknowledgement.
 
-Unattended operation when the sandbox lifecycle starts the broker ([#22](https://github.com/grauzone-labs/prompt-jail/issues/22)) depends on [#14](https://github.com/grauzone-labs/prompt-jail/issues/14) for audit recovery. The collector needs to use the per-allowance `exhausted` flags in `broker status`, collect and acknowledge any existing `.previous` archive, and rotate before affected Git operations can resume. Until then, clearing the archive slot requires an administrator with access to the gateway's audit volume. On Proxmox that is the server administrator.
+The workstation CLI will collect runtime events into its audit log and record operator actions, including token handover, replacement, withdrawal and audit rotation. Today the gateway does not record manual `put`, `delete` or `rotate-audit` commands as operator actions. [ADR 0010](adr/0010-audit-log-from-two-sources.md)

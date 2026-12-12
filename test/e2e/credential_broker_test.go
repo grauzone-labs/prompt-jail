@@ -263,7 +263,7 @@ func TestCredentialBrokerRotatesAuditWithoutDroppingToken(t *testing.T) {
 	status := gatewayProgram(t, "broker", "status", socket)
 	var got credentialbroker.BrokerStatus
 	if status.exitCode != 0 || status.stderr != "" || json.Unmarshal([]byte(status.stdout), &got) != nil ||
-		len(got.Providers) != 1 || !got.Providers[0].HasToken || got.Audit.OtherRefusals.Exhausted || got.Audit.OtherRefusals.Bytes == 0 || got.Audit.OtherRefusals.BlockedRequests != 0 {
+		len(got.Providers) != 1 || !got.Providers[0].HasToken || !got.Audit.ArchivePending || got.Audit.OtherRefusals.Exhausted || got.Audit.OtherRefusals.Bytes == 0 || got.Audit.OtherRefusals.BlockedRequests != 0 {
 		t.Fatal("rotation did not reset the audit allowance with the token still present")
 	}
 	blocked := gatewayProgram(t, "broker", "rotate-audit", socket)
@@ -280,6 +280,30 @@ func TestCredentialBrokerRotatesAuditWithoutDroppingToken(t *testing.T) {
 		!strings.Contains(string(active), "git-audit-capacity-summary") || !strings.Contains(string(active), "git-refused-invalid") {
 		t.Fatalf("active audit file did not resume individual refusal logging: %v", err)
 	}
+
+	// Model collection of the archive followed by accidental deletion of
+	// the active file. The still-running gateway can recover both the data
+	// and Git access without another token handover.
+	if err := os.Remove(audit + ".previous"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(audit); err != nil {
+		t.Fatal(err)
+	}
+	refuse(http.StatusServiceUnavailable)
+	if recovered := gatewayProgram(t, "broker", "rotate-audit", socket); recovered.exitCode != 0 {
+		t.Fatalf("recover deleted audit file: %s", recovered)
+	}
+	if saved, err := os.ReadFile(audit + ".previous"); err != nil || string(saved) != string(active) {
+		t.Fatalf("missing records after recovery: %v", err)
+	}
+	status = gatewayProgram(t, "broker", "status", socket)
+	var after credentialbroker.BrokerStatus
+	if status.exitCode != 0 || json.Unmarshal([]byte(status.stdout), &after) != nil || after.Audit.Moved ||
+		!after.Audit.ArchivePending || len(after.Providers) != 1 || !after.Providers[0].HasToken {
+		t.Fatal("live recovery failed to preserve the token or report the archive")
+	}
+	refuse(http.StatusBadRequest)
 }
 
 func TestCredentialBrokerRecoversAnUnreadableAuditWithoutStoppingDNS(t *testing.T) {

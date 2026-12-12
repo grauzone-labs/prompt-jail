@@ -53,7 +53,9 @@ func OpenAudit(path string, warnings io.Writer) (*AuditFile, error) {
 		audit.directorySyncPending = true
 	}
 	if warnings != nil {
-		audit.status().WriteWarnings(warnings)
+		status := audit.status()
+		status.WriteWarnings(warnings)
+		audit.warned = auditFaults{audit.problem, status.Moved, audit.directorySyncPending}
 	}
 	return audit, nil
 }
@@ -64,7 +66,9 @@ func rotateAuditFile(current *os.File, path string, summary []byte) (_ *os.File,
 			rotationErr = errAuditDirectoryReadOnly
 		}
 	}()
-	if !auditPathMatches(current, path) {
+	_, pathErr := os.Lstat(path)
+	missing := errors.Is(pathErr, os.ErrNotExist)
+	if !missing && !auditPathMatches(current, path) {
 		return nil, "", errAuditMoved
 	}
 	if err := current.Sync(); err != nil {
@@ -112,7 +116,12 @@ func rotateAuditFile(current *os.File, path string, summary []byte) (_ *os.File,
 	// Keep the old contents at the archive path before replacing the
 	// active path. An existing archive must be collected or moved first.
 	archive := path + ".previous"
-	if err := os.Link(path, archive); err != nil {
+	if missing {
+		err = recoverArchive(current, archive)
+	} else {
+		err = os.Link(path, archive)
+	}
+	if err != nil {
 		if errors.Is(err, os.ErrExist) {
 			err = errAuditArchiveExists
 		}
@@ -121,10 +130,46 @@ func rotateAuditFile(current *os.File, path string, summary []byte) (_ *os.File,
 	if err := dir.Sync(); err != nil {
 		return nil, "", errors.Join(err, os.Remove(archive))
 	}
-	if err := os.Rename(next.Name(), path); err != nil {
+	if missing {
+		// Never replace a file that appeared during recovery.
+		err = unix.Renameat2(unix.AT_FDCWD, next.Name(), unix.AT_FDCWD, path, unix.RENAME_NOREPLACE)
+		if errors.Is(err, os.ErrExist) {
+			err = errAuditMoved
+		}
+	} else if !auditPathMatches(current, path) {
+		err = errAuditMoved
+	} else {
+		err = os.Rename(next.Name(), path)
+	}
+	if err != nil {
 		return nil, "", errors.Join(err, os.Remove(archive))
 	}
 	installed = true
 	// Adopt the new inode even when the rename could not be made durable.
 	return next, archive, dir.Sync()
+}
+
+// recoverArchive copies the still-open file after an unlink or move. Publish
+// only a complete private copy, without overwriting an earlier archive.
+func recoverArchive(current *os.File, archive string) error {
+	info, err := current.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() > AuditFileLimit {
+		return errAuditUnreadable
+	}
+	saved, err := os.CreateTemp(filepath.Dir(archive), ".broker-recovery-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(saved.Name())
+	defer saved.Close()
+	if _, err := io.CopyN(saved, io.NewSectionReader(current, 0, info.Size()), info.Size()); err != nil {
+		return err
+	}
+	if err := saved.Sync(); err != nil {
+		return err
+	}
+	return os.Link(saved.Name(), archive)
 }
