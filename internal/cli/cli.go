@@ -136,12 +136,12 @@ func Main(args []string, stdout, stderr io.Writer) int {
 
 // run executes the command line in args on the command tree below root.
 func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int) {
-	var jsonOutput bool
+	var state interruptState
 	defer func() {
 		// A Go program that panics ends with exit code 2, which here means a
 		// command line that was not understood. A panic is a failure.
 		if cause := recover(); cause != nil {
-			if jsonOutput {
+			if state.jsonOutput.Load() {
 				// A panic can contain input data. Give scripts reporting guidance
 				// without copying the panic payload into their logs.
 				printJSONFailure(stdout, &detailedError{
@@ -155,14 +155,12 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 		}
 	}()
 	words := beforeSeparator(root, args)
-	jsonOutput = wantsJSON(words)
-	ctx, stop := listenForInterrupts(stderr, jsonOutput)
+	state.jsonOutput.Store(wantsJSON(words))
+	ctx, stop := state.listen(stderr)
 	defer stop()
 	// Commit one result only after the command has returned. An interrupt
 	// during a check must replace its result, never append a second document.
 	var out bytes.Buffer
-	var report interruptReport
-	ctx = context.WithValue(ctx, interruptReportKey{}, &report)
 	root.SetContext(withTypedWords(ctx, args))
 	root.SetArgs(args)
 	root.SetOut(&out)
@@ -175,15 +173,21 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 		// A word that looks like --output may have been another option's
 		// value. Trust cobra whenever it finished parsing.
 		if !cmd.DisableFlagParsing && (!errors.As(err, &usage) || !usage.parseFailed) {
-			jsonOutput = root.PersistentFlags().Lookup("output").Value.String() == string(formatJSON)
+			state.jsonOutput.Store(parsedOutput(root) == formatJSON)
 		}
 	}
 	if ctx.Err() != nil {
 		err = context.Cause(ctx)
-		if report != nil {
-			err = report(err)
+		if state.buildError != nil {
+			err = state.buildError(err)
 		}
 	}
+	return publishResult(stdout, stderr, &out, state.jsonOutput.Load(), err)
+}
+
+// publishResult delivers the buffered output or its replacement failure.
+// A partial document cannot be followed by another one on the same stream.
+func publishResult(stdout, stderr io.Writer, out *bytes.Buffer, jsonOutput bool, err error) int {
 	if err == nil {
 		var n int64
 		n, err = out.WriteTo(stdout)
@@ -191,7 +195,7 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 			return commandline.ExitFailure
 		}
 	}
-	code = exitCode(err)
+	code := exitCode(err)
 	if err != nil && jsonOutput {
 		if printJSONFailure(stdout, err) != nil {
 			return commandline.ExitFailure

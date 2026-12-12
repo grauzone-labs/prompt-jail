@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -31,10 +32,13 @@ func TestInterrupt(t *testing.T) {
 	}{
 		{"doctor-json", 130},
 		{"setup-json", 130},
+		{"setup-initial-json", 130},
+		{"setup-wrapped-json", 130},
 		{"setup-term-json", 143},
 		{"setup-text", 130},
 		{"setup-twice-text", 130},
 		{"setup-term-twice-json", 143},
+		{"setup-value-twice-json", 130},
 		{"setup-after-recheck-json", 130},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,7 +64,7 @@ func TestInterrupt(t *testing.T) {
 				if stdout.Len() != 0 {
 					t.Errorf("unexpected stdout %s", &stdout)
 				}
-				for _, part := range []string{"Applied fix for first", "Interrupted fix for second", "Skipped fix for third", "Manual step left for Settings.", "restart may be needed", "partial installation", preview} {
+				for _, part := range []string{"Applied fix for first", "Interrupted fix for second", "Skipped fix for third", "Settings still needs a manual fix.", "restart may be needed", "partial installation", preview} {
 					if !strings.Contains(stderr.String(), part) {
 						t.Errorf("missing %q: %s", part, &stderr)
 					}
@@ -74,6 +78,12 @@ func TestInterrupt(t *testing.T) {
 				}
 				return
 			}
+			if tc.name == "setup-initial-json" {
+				if len(doc) != 1 || !strings.Contains(string(doc["error"]), "No fixes were applied") || !strings.Contains(string(doc["error"]), preview) {
+					t.Errorf("missing assurance before approval: %s", &stdout)
+				}
+				return
+			}
 			if string(doc["shared"]) != "null" || string(doc["checks"]) != "null" {
 				t.Errorf("got findings without a recheck: %s", &stdout)
 			}
@@ -82,6 +92,9 @@ func TestInterrupt(t *testing.T) {
 					t.Errorf("missing completed repair outcomes or next step: %s", &stdout)
 				}
 				return
+			}
+			if strings.Contains(string(doc["error"]), "context canceled") {
+				t.Errorf("cancellation reported as a repair failure: %s", &stdout)
 			}
 			if !strings.Contains(string(doc["error"]), "restart may be needed") {
 				t.Errorf("missing uncertain restart warning: %s", &stdout)
@@ -133,7 +146,7 @@ func interruptCommand(scenario string) int {
 			if inspections > 3 {
 				os.Exit(20)
 			}
-			if command == "doctor" {
+			if command == "doctor" || scenario == "setup-initial-json" {
 				interrupt(ctx)
 				return backend.PrerequisiteResult{}, ctx.Err()
 			}
@@ -147,6 +160,9 @@ func interruptCommand(scenario string) int {
 					if scenario == "setup-term-json" || scenario == "setup-text" {
 						return errors.New("partial installation")
 					}
+					if scenario == "setup-wrapped-json" {
+						return fmt.Errorf("install: %w", ctx.Err())
+					}
 					return nil
 				case "third":
 					os.Exit(21)
@@ -159,6 +175,11 @@ func interruptCommand(scenario string) int {
 		checks["podman"] = append(checks["podman"], checkResult("Settings", backend.PrerequisiteMissing, "Missing.", "Enable it manually."))
 	}
 	root := newRootCommandWithChecks(checks, prepareSetupPrompt)
+	if scenario == "setup-value-twice-json" {
+		// A value resembling --output cannot change the parsed output format.
+		root.PersistentFlags().String("label", "", "label")
+		args = append(args, "--label", "--output=text")
+	}
 	if late {
 		// Signal between the completed action and publication of its result.
 		root.PersistentPostRun = func(cmd *cobra.Command, args []string) { interrupt(cmd.Context()) }

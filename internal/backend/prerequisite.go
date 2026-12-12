@@ -80,6 +80,13 @@ func (r PrerequisiteResult) Validate() error {
 // prerequisite safe to check and retry if the change fails or the
 // workstation state has changed since the check.
 // When a restart is needed, Apply leaves it to the user.
+//
+// On cancellation, Apply must stop or finish promptly at a safe point and
+// leave the prerequisite safe to check and retry. A child process may receive
+// Ctrl-C directly from the terminal. Give it a chance to stop safely and wait
+// for it before returning. For changes that cannot safely be killed mid-step,
+// replace exec.CommandContext's default Kill with a graceful Cancel and
+// choose a WaitDelay that allows cleanup.
 type PrerequisiteRepair struct {
 	// Source names where an installation or update comes from, or what local
 	// setting the repair will change. Source and Apply are required.

@@ -37,9 +37,10 @@ func newUsageError(cmd *cobra.Command, format string, args ...any) error {
 // as a file with several problems: printError writes the summary and, below
 // it, every detail on a line of its own.
 type detailedError struct {
-	summary string
-	details []string
-	cause   error
+	summary    string
+	textSuffix string // punctuation before the list in text mode only
+	details    []string
+	cause      error
 }
 
 func (e *detailedError) Error() string { return e.summary }
@@ -120,13 +121,12 @@ func printError(stderr io.Writer, err error) {
 		return
 	}
 	message := err.Error()
-	var coded *codedError
-	if errors.As(err, &coded) && coded.code == codeDefinitionInvalid {
-		message += ":"
-	}
-	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(message))
 	var detailed *detailedError
 	if errors.As(err, &detailed) {
+		message += detailed.textSuffix
+	}
+	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(message))
+	if detailed != nil {
 		for _, detail := range detailed.details {
 			fmt.Fprintf(stderr, "  %s\n", terminal.Line(detail))
 		}
@@ -169,6 +169,7 @@ const (
 	codeFileUnreadable
 	codeDryRunUnsupported
 	codeInternal
+	errorCodeCount
 )
 
 var errorCodes = [...]struct{ name, meaning string }{
@@ -178,7 +179,7 @@ var errorCodes = [...]struct{ name, meaning string }{
 	codeRepairFailed:         {"repair_failed", "An automatic fix failed."},
 	codePrerequisitesUnmet:   {"prerequisites_unmet", "A prerequisite still needs attention after setup."},
 	codeConfirmationRequired: {"confirmation_required", "Setup needs approval before it can apply fixes."},
-	codeCancelled:            {"cancelled", "Confirmation was declined or could not be read."},
+	codeCancelled:            {"cancelled", "Answer declined or unreadable (text mode only)."},
 	codeInterrupted:          {"interrupted", "A signal stopped the command."},
 	codeDefinitionInvalid:    {"definition_invalid", "The definition has errors."},
 	codeFileUnreadable:       {"file_unreadable", "The definition file could not be read."},
@@ -208,8 +209,11 @@ type codedError struct {
 
 func (e *codedError) Unwrap() error { return e.error }
 
+// withCode attaches the JSON name of a failure without changing its text.
 func withCode(code errorCode, err error) error { return &codedError{code, err} }
 
+// describeFailure maps command errors to the failure object in ADR 0024.
+// An interrupted operation takes precedence over any underlying failure.
 func describeFailure(err error) failure {
 	code := codeInternal
 	var interrupted *interruption
@@ -220,7 +224,7 @@ func describeFailure(err error) failure {
 		code = codeInterrupted
 	case exitCode(err) == commandline.ExitUsage:
 		code = codeUsage
-	case errors.As(err, &coded) && int(coded.code) < len(errorCodes):
+	case errors.As(err, &coded):
 		code = coded.code
 	}
 	problem := failure{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}

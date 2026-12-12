@@ -204,6 +204,7 @@ func TestCommandThatCannotWriteItsOutputFails(t *testing.T) {
 	for _, args := range [][]string{
 		{"version"},
 		{"version", "--output", "json"},
+		{"doctor", "--bogus", "--output", "json"},
 		{"--help"},
 		{"help", "version"},
 	} {

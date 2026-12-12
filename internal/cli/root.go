@@ -28,12 +28,13 @@ pjail is a short alias for prompt-jail: every command works under both names.
 Every command accepts --dry-run and --output json. With --dry-run, a command
 shows what it would do and changes nothing; a command that only reads, such
 as version, prints the same with and without it. Help is always plain text.
-In text mode, errors and any failure report go to stderr.
+By default, output is plain text. In this mode, errors and any failure
+report go to stderr.
 
 With --output json, stdout contains one JSON object and stderr stays empty.
 A failure adds "error" beside any report fields. It contains a stable "code",
 a "message" and "details" (one string per detail line, or an empty array).
-Success has no "error" field. A second interrupt forces immediate exit
+Success has no "error" field. Pressing Ctrl-C twice forces immediate exit
 and can leave output empty or incomplete.
 
 JSON error codes:` + errorCodesHelp() + `
@@ -41,7 +42,7 @@ JSON error codes:` + errorCodesHelp() + `
 Exit codes:
     0  the command succeeded
     1  the command failed
-    2  usage error, nothing ran
+    2  the command line was not understood, and nothing ran
   130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
   143  interrupted by SIGTERM`,
 		Example: `  # Show the version of this build
@@ -65,6 +66,7 @@ Exit codes:
 		// cobra runs this before the action of every command, the root
 		// command included.
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			recordOutputFormat(cmd.Context(), options.output)
 			if err := checkOrder(cmd); err != nil {
 				return err
 			}
@@ -86,7 +88,7 @@ Exit codes:
 	// for the option's value.
 	dryRun := root.PersistentFlags().VarPF(dryRunOption{options}, "dry-run", "", "Show what the command would do without changing anything")
 	dryRun.NoOptDefVal = "true" // what --dry-run without a value means
-	root.PersistentFlags().Var(&options.output, "output", "Print the result as `format`: text or json")
+	root.PersistentFlags().Var(&options.output, outputOption, "Print the result as `format`: text or json")
 	// Defined here, before cobra adds its own, to give the option this description.
 	root.PersistentFlags().BoolP("help", "h", false, "Show help for the command")
 	root.Flags().BoolVar(&showVersion, "version", false, "Show the version of prompt-jail")

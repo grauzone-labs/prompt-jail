@@ -172,7 +172,7 @@ type listedBackend struct {
 type backendReadiness string
 
 const (
-	ready            backendReadiness = "ready"
+	backendReady     backendReadiness = "ready"
 	needsSetup       backendReadiness = "needs_setup"
 	readinessUnknown backendReadiness = "unknown"
 )
@@ -184,6 +184,8 @@ func (r backendReadiness) text() string {
 	return string(r)
 }
 
+// A backend without its own checks cannot be declared ready on shared
+// findings alone. An ERROR also takes precedence over known gaps.
 func readiness(shared, checks prerequisiteFindings) backendReadiness {
 	if len(checks) == 0 || shared.inspectionFailure() != nil || checks.inspectionFailure() != nil {
 		return readinessUnknown
@@ -191,7 +193,7 @@ func readiness(shared, checks prerequisiteFindings) backendReadiness {
 	if slices.ContainsFunc(shared, prerequisiteFinding.unmet) || slices.ContainsFunc(checks, prerequisiteFinding.unmet) {
 		return needsSetup
 	}
-	return ready
+	return backendReady
 }
 
 func newBackendListResult(backends []backendRegistration, report prerequisiteReport) backendListResult {
@@ -209,7 +211,7 @@ func newBackendListResult(backends []backendRegistration, report prerequisiteRep
 				listed.Capabilities = append(listed.Capabilities, capability)
 			}
 		}
-		anyReady = anyReady || listed.Readiness == ready
+		anyReady = anyReady || listed.Readiness == backendReady
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
@@ -218,21 +220,24 @@ func newBackendListResult(backends []backendRegistration, report prerequisiteRep
 	return result
 }
 
+// readinessHint points to setup where it has a default, otherwise to doctor.
+// Distinguish a missing check from a prerequisite that needs attention.
 func readinessHint(backends []backendRegistration, report prerequisiteReport) string {
 	selected, hasDefault := defaultSetupBackend(backends, runtime.GOOS)
+	const unavailable = "This version has no prerequisite checks. When a later version adds them, run "
 	noChecks := len(report.findings()) == 0
 	if !hasDefault {
 		if noChecks {
-			return `No checks yet. When available, run "prompt-jail doctor" to check prerequisites.`
+			return unavailable + `"prompt-jail doctor" to check prerequisites.`
 		}
 		return `Run "prompt-jail doctor" to check prerequisites.`
 	}
 	command := backendCommand("setup", selected.Name)
 	if noChecks {
-		return fmt.Sprintf("No checks yet. To review fixes later, run %q.", command)
+		return unavailable + fmt.Sprintf("%q to review fixes.", command)
 	}
 	if len(report.Shared) == 0 && len(selected.Prerequisites) == 0 {
-		return fmt.Sprintf("No checks for %s yet. When available, run %q.", terminal.Line(selected.Name), command)
+		return fmt.Sprintf("No checks for %s in this version. When a later version adds them, run %q to review fixes.", terminal.Line(selected.Name), command)
 	}
 	return fmt.Sprintf("Run %q to review and apply fixes.", command)
 }

@@ -6,17 +6,30 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 )
 
-// Only the command goroutine registers and reads this callback. It keeps
-// the account of any changes until run commits the buffered result.
-type interruptReport func(error) error
-type interruptReportKey struct{}
+// The signal goroutine reads only jsonOutput. The command goroutine owns
+// buildError, which preserves the account of repairs until publication.
+type interruptState struct {
+	jsonOutput atomic.Bool
+	buildError func(error) error
+}
 
-func onInterrupt(ctx context.Context, report interruptReport) {
-	if pending, ok := ctx.Value(interruptReportKey{}).(*interruptReport); ok {
-		*pending = report
+type interruptStateKey struct{}
+
+func onInterrupt(ctx context.Context, buildError func(error) error) {
+	if state, ok := ctx.Value(interruptStateKey{}).(*interruptState); ok {
+		state.buildError = buildError
+	}
+}
+
+// Once cobra has parsed the options, a forced exit must use the same
+// format as the action, even if a flag value looked like --output.
+func recordOutputFormat(ctx context.Context, format outputFormat) {
+	if state, ok := ctx.Value(interruptStateKey{}).(*interruptState); ok {
+		state.jsonOutput.Store(format == formatJSON)
 	}
 }
 
@@ -26,7 +39,7 @@ func (e *interruption) Error() string { return "interrupted" }
 
 // The first signal lets a repair stop safely. Keep listening in case it
 // cannot stop and the user explicitly chooses an immediate exit.
-func listenForInterrupts(stderr io.Writer, jsonOutput bool) (context.Context, func()) {
+func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -47,14 +60,14 @@ func listenForInterrupts(stderr io.Writer, jsonOutput bool) (context.Context, fu
 			case <-stop:
 				return
 			case <-signals:
-				if !jsonOutput {
+				if !state.jsonOutput.Load() {
 					fmt.Fprintln(stderr, "prompt-jail: interrupted again. Exiting immediately.")
 				}
 				os.Exit(status)
 			}
 		}
 	}()
-	return ctx, func() {
+	return context.WithValue(ctx, interruptStateKey{}, state), func() {
 		signal.Stop(signals)
 		close(stop)
 		<-done

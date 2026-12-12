@@ -13,8 +13,9 @@ import (
 type outputFormat string
 
 const (
-	formatText outputFormat = "text"
-	formatJSON outputFormat = "json"
+	outputOption              = "output"
+	formatText   outputFormat = "text"
+	formatJSON   outputFormat = "json"
 )
 
 // String, Type and Set make outputFormat an option value that cobra can
@@ -94,21 +95,27 @@ func beforeSeparator(root *cobra.Command, args []string) []string {
 	return args
 }
 
+// parsedOutput reads the same option value the commands use after parsing.
+func parsedOutput(root *cobra.Command) outputFormat {
+	flag := root.Flag(outputOption)
+	return outputFormat(flag.Value.String())
+}
+
 // A parse error can stop cobra before it reaches --output. This fallback
 // chooses the diagnostic format only. Never use it to run a command.
 func wantsJSON(args []string) bool {
 	var value string
 	for i, word := range args {
-		if word == "--output" {
+		if word == "--"+outputOption {
 			value = ""
 			if i+1 < len(args) {
 				value = args[i+1]
 			}
-		} else if v, ok := strings.CutPrefix(word, "--output="); ok {
+		} else if v, ok := strings.CutPrefix(word, "--"+outputOption+"="); ok {
 			value = v
 		}
 	}
-	return value == "json"
+	return outputFormat(value) == formatJSON
 }
 
 // pflag silently skips the Go test runner's single-dash options. They are

@@ -125,6 +125,9 @@ func TestJSONFailures(t *testing.T) {
 		defined = append(defined, c.name)
 	}
 	slices.Sort(defined)
+	if len(defined) != int(errorCodeCount) {
+		t.Errorf("there are %d codes but %d definitions", errorCodeCount, len(defined))
+	}
 	if !slices.Equal(defined, codes) || !slices.Equal(defined, listed) {
 		t.Errorf("help lists %q and tests cover %q, want %q", listed, codes, defined)
 	}
@@ -136,6 +139,9 @@ func TestJSONSetupRequiresExplicitApproval(t *testing.T) {
 	}}}}
 	got := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), []string{"setup", "--backend", "podman", "--output=json"})
 	requireFailure(t, got, "confirmation_required", 1)
+	if preview, approve := strings.Index(got.stdout, "--dry-run"), strings.Index(got.stdout, "--yes"); preview < 0 || approve <= preview {
+		t.Errorf("want preview before approval in %s", got.stdout)
+	}
 }
 
 func TestEveryCommandReportsJSONUsageErrors(t *testing.T) {
