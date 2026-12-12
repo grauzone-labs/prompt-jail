@@ -131,11 +131,49 @@ func printError(stderr io.Writer, err error) {
 // exitCode returns the exit code that reports err.
 func exitCode(err error) int {
 	var usage *usageError
+	var interrupted *interruption
 	switch {
 	case err == nil:
 		return commandline.ExitOK
+	case errors.As(err, &interrupted):
+		return interrupted.status
 	case errors.As(err, &usage):
 		return commandline.ExitUsage
 	}
 	return commandline.ExitFailure
+}
+
+type failure struct {
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
+	Details []string `json:"details"`
+}
+
+// codedError gives a failure a stable name independent of its wording.
+type codedError struct {
+	code string
+	error
+}
+
+func (e *codedError) Unwrap() error { return e.error }
+
+func withCode(code string, err error) error { return &codedError{code, err} }
+
+func describeFailure(err error) failure {
+	problem := failure{Code: "internal", Message: err.Error(), Details: []string{}}
+	var interrupted *interruption
+	var coded *codedError
+	var detailed *detailedError
+	switch {
+	case errors.As(err, &interrupted):
+		problem.Code = "interrupted"
+	case exitCode(err) == commandline.ExitUsage:
+		problem.Code = "usage"
+	case errors.As(err, &coded):
+		problem.Code = coded.code
+	}
+	if errors.As(err, &detailed) {
+		problem.Details = append(problem.Details, detailed.details...)
+	}
+	return problem
 }

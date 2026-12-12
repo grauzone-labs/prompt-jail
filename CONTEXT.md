@@ -2,6 +2,8 @@
 
 prompt-jail creates and manages isolated sandboxes in which AI coding agents run, on Linux, Windows and Proxmox, with files, network and secrets closed by default. This glossary fixes the words the project uses for the parts of that system.
 
+A term belongs here when it names a concept used across packages or in user-facing text (help, README, docs, ADRs) with a meaning more specific than everyday English. A term used inside one package only is defined in that package's documentation.
+
 ## Language
 
 ### Sandbox anatomy
@@ -13,6 +15,18 @@ _Avoid_: Jail, container (for the whole), environment
 **Agent container**:
 The container inside a sandbox in which agents, tools and modules run. Its only network peer is the gateway.
 _Avoid_: Sandbox container, workload container, main container
+
+**Peer**:
+Something that shares a network with a container. The gateway must be the agent container's only peer.
+_Avoid_: Neighbour
+
+**Internal network**:
+The network shared only by a sandbox's agent container and gateway. It has no route to other networks.
+_Avoid_: Private network, local network
+
+**Outbound network**:
+A network with a route out, such as a route to the internet. The gateway connects to it and the agent container does not.
+_Avoid_: External network
 
 **Gateway**:
 The prompt-jail-owned container that is the agent container's only network peer. It enforces the allow-list, runs the credential broker, owns all inbound access and writes the runtime audit events.
@@ -56,6 +70,14 @@ _Avoid_: Daemon, background job, unit
 The signed, declarative description of one component: typed install steps, services to supervise, and the hosts it needs while building and while running.
 _Avoid_: Recipe, manifest, spec, definition file
 
+**Typed step**:
+An install step whose fields describe what it installs, such as a download with a checksum. The preview can show those fields.
+_Avoid_: Instruction
+
+**Free-form `run` step**:
+An install step that runs commands as written. The preview highlights it because prompt-jail cannot determine what those commands change.
+_Avoid_: Script step, shell step
+
 **Catalogue**:
 The versioned, signed set of definitions that the project publishes separately from the prompt-jail binary.
 _Avoid_: Registry, index, repository, store
@@ -81,7 +103,7 @@ A CLI built with a catalogue server URL, a trusted public key and an embedded ba
 _Avoid_: Online build
 
 **Declared hosts**:
-The host names a definition says its component needs. Build-time hosts apply to the build container; runtime hosts are added to the sandbox's allow-list when the component is installed.
+The host names a definition says its component needs. Build-time hosts include the hosts reached by download steps and those listed explicitly for the build container. Runtime hosts are added to the sandbox's allow-list when the component is installed.
 _Avoid_: Default allow-list, required endpoints
 
 ### Configuration and state
@@ -102,9 +124,33 @@ _Avoid_: Runtime, platform, provider, engine
 The part of prompt-jail that drives one backend behind the common backend interface.
 _Avoid_: Driver, plugin
 
+**Contract suite**:
+The common tests in `backendtest` that check each adapter against the rules of the backend interface.
+_Avoid_: Adapter tests (which can also test one adapter alone)
+
+**Declaration**:
+A backend's name, description and capabilities, available without contacting the backend.
+_Avoid_: Definition, manifest
+
+**Identifier**:
+The value prompt-jail and an adapter use to refer to a sandbox. It can differ from the name the user gives the sandbox.
+_Avoid_: Sandbox name
+
+**Prerequisite check**:
+A named, read-only inspection of a requirement shared by all backends or specific to one backend. It reports OK, MISSING or OUTDATED, or ERROR if it cannot determine the status.
+_Avoid_: Probe
+
+**Repair**:
+An automatic fix a prerequisite check offers for a missing or outdated prerequisite. Setup can apply it with approval.
+_Avoid_: Manual step
+
 **Capability**:
 Something a backend declares it can do, such as sharing a folder from the workstation. The core refuses an operation whose capability is missing.
 _Avoid_: Feature flag, support level
+
+**Readiness**:
+Whether this workstation meets a backend's prerequisites. It is `unknown` if the backend has no checks or any check reports ERROR. Otherwise it is `needs setup` if a shared or backend prerequisite is missing or outdated, and `ready` if all checks pass.
+_Avoid_: Availability, usable, installed, support
 
 **Supported environment**:
 A setup in which an existing adapter is run and tested without an adapter of its own, such as the Linux build inside a WSL 2 distribution.

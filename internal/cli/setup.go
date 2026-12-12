@@ -17,7 +17,7 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
-func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, canPrompt func(io.Reader, io.Writer) bool) *cobra.Command {
+func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, preparePrompt func(io.Reader, io.Writer) bool) *cobra.Command {
 	var name string
 	var yes bool
 	cmd := showsDryRun(&cobra.Command{
@@ -28,31 +28,35 @@ shared by all backends. The plan lists the fixes, their sources, and whether
 they need administrator rights or a restart. It also lists manual steps.` + setupDefaultsHelp(registry.backends) + `
 
 Use --dry-run to print the plan and exit 0 without making changes, even
-when a prerequisite is unmet. If a check reports ERROR, the plan goes to
-stderr and the dry run exits 1. It also exits 1 when no checks are available.
+when a prerequisite is unmet. The dry run exits 1 if a check reports ERROR
+or no checks are available.
 
-To apply fixes, confirm at the terminal or pass --yes. From a script, use
---yes to apply fixes or --dry-run to preview them. Setup shows the plan on
-stderr before applying fixes, and prompts there when it needs confirmation.
-Checks that report ERROR appear under "Checks without a result".
+In text mode, setup shows the plan on stderr before applying fixes. Answer
+at the terminal after the question appears, or pass --yes to skip it.
+With --output json, setup never prompts. Use --dry-run to review the plan
+or --yes to apply it. The JSON report includes the plan.
 
 After attempting fixes, setup checks the prerequisites again. A failed fix
 stops the remaining fixes. Setup exits 1 if no checks are available, a check
-reports ERROR, a fix fails, or a prerequisite still needs a fix. It also exits
-1 if you decline or if fixes need approval and you have neither a terminal
-nor --yes. Setup exits 0 if all checked prerequisites are met or the only
-remaining step is a restart after an applied fix. Failure reports go to
-stderr as text.
+reports ERROR, a fix fails, a prerequisite still needs a fix or confirmation
+is missing or declined. Setup exits 0 if all checked prerequisites are met
+or the only remaining step is a restart after an applied fix.
 
-On success, --output json prints one object with "backend", "plan" and
+Ctrl-C asks the running fix to stop. Setup skips later fixes and reports
+outcomes without checking again. Use --dry-run to see what remains.
+A second interrupt exits immediately without a report.
+
+A JSON report includes "backend", "plan" and
 "backend_checks_available", which is false when only shared checks ran.
 Each plan step has "check", "fix", "shared", "automatic", "requires_admin"
 and "requires_restart". Automatic steps also give a "source".
 
 Without --dry-run, "shared" and "checks" give the final workstation and
 backend results. Each has "name", "reason", "fix" and a "status" of "ok",
-"missing" or "outdated". If fixes ran, each step records its "outcome":
-"applied" for a fix setup made or "manual" for a step left to the user.
+"missing", "outdated" or "error". After an interrupt these results are
+unavailable. If fixes ran, each step records its "outcome" as "applied",
+"manual", "failed", "interrupted" or "skipped". A fix interrupted while
+running may have changed the workstation.
 "restart_required" means an applied fix needs the workstation to restart.
 A check waiting for that restart has "restart_pending" set to true.
 "check_errors" lists initial checks with "status": "error". Each entry has
@@ -63,7 +67,7 @@ the same fields as a doctor check and a "shared" flag.` + backendNamesHelp(regis
   # Apply the fixes after confirming the plan
   prompt-jail setup
 
-  # Apply fixes from a script and get a JSON result on success
+  # Apply fixes from a script and get a JSON result
   prompt-jail setup --yes --output json`,
 		Args: noArguments,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -81,7 +85,7 @@ the same fields as a doctor check and a "shared" flag.` + backendNamesHelp(regis
 					return newUsageError(cmd, "setup requires --backend on this operating system. %s", backendNamesHint)
 				}
 			}
-			return registry.runSetup(cmd, options, selected, yes, canPrompt)
+			return registry.runSetup(cmd, options, selected, yes, preparePrompt)
 		},
 	})
 	cmd.Flags().StringVar(&name, "backend", "", "Use this `backend` (see defaults above)")
@@ -112,9 +116,15 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 	return backendRegistration{}, false
 }
 
-func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globalOptions, selected backendRegistration, yes bool, canPrompt func(io.Reader, io.Writer) bool) error {
+func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globalOptions, selected backendRegistration, yes bool, preparePrompt func(io.Reader, io.Writer) bool) error {
 	ctx := cmd.Context()
+	if options.output == formatJSON && !yes && !options.dryRun {
+		return confirmationRequired()
+	}
 	observed := registry.inspectSetup(ctx, selected)
+	if ctx.Err() != nil {
+		return setupInterrupt(ctx, selected.Name)
+	}
 	initial := observed.report().findings()
 	if len(initial) == 0 {
 		return noPrerequisiteChecks(selected.Name)
@@ -122,32 +132,46 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	plan := newSetupPlan(observed)
 	if options.dryRun {
 		if err := initial.inspectionFailure(); err != nil {
-			return printFailedReport(cmd.ErrOrStderr(), plan, err)
+			return &failedReport{err, plan}
 		}
 		return options.print(cmd.OutOrStdout(), plan)
 	}
 
 	var applyErr error
 	if plan.hasAutomaticSteps() {
-		// Show the plan before any changes, including in an unattended run.
-		if err := printReport(cmd.ErrOrStderr(), plan); err != nil {
-			return fmt.Errorf("show setup plan: %w", err)
+		if options.output == formatText {
+			if err := printReport(cmd.ErrOrStderr(), plan); err != nil {
+				return fmt.Errorf("show setup plan: %w", err)
+			}
 		}
 		if !yes {
-			if err := confirmSetup(cmd.InOrStdin(), cmd.ErrOrStderr(), canPrompt); err != nil {
+			if err := confirmSetup(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), preparePrompt); err != nil {
+				if ctx.Err() != nil {
+					return setupInterrupt(ctx, selected.Name)
+				}
 				return err
 			}
 		}
 		applyErr = plan.apply(ctx)
 		// A repair may change the workstation before it fails. Inspect it
 		// again to show what still needs attention.
-		observed = registry.inspectSetup(ctx, selected)
+		if ctx.Err() == nil {
+			observed = registry.inspectSetup(ctx, selected)
+		}
+		if ctx.Err() != nil {
+			// No post-repair findings are available. Do not present the original
+			// inspection as the current state of the workstation.
+			report := setupResult{setupPlan: plan, interrupted: true,
+				setupInspection: setupInspection{Shared: prerequisiteFindings{}, Checks: prerequisiteFindings{}}}
+			report.markRestarts()
+			return &failedReport{setupInterrupt(ctx, selected.Name), report}
+		}
 	}
 	report := setupResult{setupPlan: plan, setupInspection: observed, applyFailed: applyErr != nil}
 	report.markRestarts()
 	if applyErr != nil {
 		applyErr = fmt.Errorf("%w. Resolve the error, then run %q again to retry available fixes", applyErr, backendCommand("setup", selected.Name))
-		return printFailedReport(cmd.ErrOrStderr(), report, applyErr)
+		return &failedReport{withCode("repair_failed", applyErr), report}
 	}
 	all := report.setupInspection.report().findings()
 	if err := all.setupFailure(); err != nil {
@@ -160,16 +184,17 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 				err = fmt.Errorf("%w. Preview remaining fixes with %q", err, preview)
 			}
 		}
-		return printFailedReport(cmd.ErrOrStderr(), report, err)
+		return &failedReport{err, report}
 	}
 	return options.print(cmd.OutOrStdout(), report)
 }
 
 const (
-	fixManual  = "manual"
-	fixApplied = "applied"
-	fixFailed  = "failed"
-	fixSkipped = "skipped"
+	fixManual      = "manual"
+	fixApplied     = "applied"
+	fixFailed      = "failed"
+	fixSkipped     = "skipped"
+	fixInterrupted = "interrupted"
 )
 
 type setupPlan struct {
@@ -314,7 +339,13 @@ func (p *setupPlan) apply(ctx context.Context) error {
 			step.Outcome = fixSkipped
 			failure = ctx.Err()
 		default:
-			if err := step.apply(ctx); err != nil {
+			err := step.apply(ctx)
+			if ctx.Err() != nil {
+				step.Outcome = fixInterrupted
+				failure = ctx.Err()
+				continue
+			}
+			if err != nil {
 				step.Outcome = fixFailed
 				failure = fmt.Errorf("the fix for %q failed: %w", step.Check, err)
 				continue
@@ -355,6 +386,7 @@ type setupResult struct {
 	RestartRequired     bool `json:"restart_required"`
 	restartUncertain    bool
 	applyFailed         bool
+	interrupted         bool
 	previewAfterRestart bool
 }
 
@@ -394,7 +426,7 @@ func (findings prerequisiteFindings) setupFailure() error {
 	}
 	for _, finding := range findings {
 		if finding.unmet() && !finding.RestartPending {
-			return errors.New("some prerequisites are unmet. See the report above for fixes")
+			return withCode("prerequisites_unmet", errors.New("some prerequisites are unmet. See the report above for fixes"))
 		}
 	}
 	return nil
@@ -414,7 +446,13 @@ func (r setupResult) text() string {
 	for _, step := range r.Steps {
 		label := checkLabel(step.Check, step.Shared)
 		switch step.Outcome {
+		case fixInterrupted:
+			fmt.Fprintf(&b, "Interrupted fix for %s. Check whether it took effect.\n", label)
 		case fixApplied:
+			if r.interrupted {
+				fmt.Fprintf(&b, "Applied fix for %s.\n", label)
+				continue
+			}
 			finding := r.findingForStep(step)
 			switch {
 			case finding == nil || finding.Status == statusError:
@@ -431,10 +469,20 @@ func (r setupResult) text() string {
 		case fixSkipped:
 			fmt.Fprintf(&b, "Skipped fix for %s.\n", label)
 		case fixManual:
+			if r.interrupted {
+				fmt.Fprintf(&b, "Manual fix for %s.\n", label)
+				continue
+			}
 			if finding := r.findingForStep(step); finding != nil && finding.unmet() && finding.repair == nil {
 				fmt.Fprintf(&b, "%s still needs a manual fix.\n", label)
 			}
 		}
+	}
+	if r.interrupted {
+		if r.RestartRequired {
+			b.WriteString("Restart your workstation before retrying setup.\n")
+		}
+		return strings.TrimSuffix(b.String(), "\n")
 	}
 	switch {
 	case r.RestartRequired && r.applyFailed:
@@ -457,25 +505,43 @@ func setupPreviewCommand(name string) string {
 	return backendCommand("setup", name) + " --dry-run"
 }
 
-func setupCanPrompt(in io.Reader, out io.Writer) bool {
-	stdin, inputIsFile := in.(interface{ Fd() uintptr })
-	stderr, outputIsFile := out.(interface{ Fd() uintptr })
-	return inputIsFile && outputIsFile && term.IsTerminal(int(stdin.Fd())) && term.IsTerminal(int(stderr.Fd()))
+// Fail closed if either stream is not a terminal or queued answers cannot
+// be discarded. Call immediately before writing the question.
+func prepareSetupPrompt(in io.Reader, out io.Writer) bool {
+	return prepareTerminal(in, out, discardInput)
 }
 
-func confirmSetup(in io.Reader, out io.Writer, canPrompt func(io.Reader, io.Writer) bool) error {
-	if !canPrompt(in, out) {
-		return errors.New("setup needs terminal confirmation. Use --yes to apply the plan or --dry-run to preview it")
+func prepareTerminal(in io.Reader, out io.Writer, discard func(uintptr) error) bool {
+	stdin, inputIsFile := in.(interface{ Fd() uintptr })
+	stderr, outputIsFile := out.(interface{ Fd() uintptr })
+	return inputIsFile && outputIsFile && term.IsTerminal(int(stdin.Fd())) && term.IsTerminal(int(stderr.Fd())) && discard(stdin.Fd()) == nil
+}
+
+func confirmationRequired() error {
+	return withCode("confirmation_required", errors.New("setup needs confirmation. Use --yes to apply the plan or --dry-run to preview it"))
+}
+
+func setupInterrupt(ctx context.Context, name string) error {
+	return fmt.Errorf("%w. See what remains with %q", context.Cause(ctx), setupPreviewCommand(name))
+}
+
+func confirmSetup(ctx context.Context, in io.Reader, out io.Writer, preparePrompt func(io.Reader, io.Writer) bool) error {
+	if !preparePrompt(in, out) {
+		return withCode("confirmation_required", errors.New("setup needs terminal confirmation. Use --yes to apply the plan or --dry-run to preview it"))
 	}
 	if _, err := fmt.Fprintln(out, "Apply the fixes prompt-jail can make? [y/N]"); err != nil {
 		return fmt.Errorf("ask for setup confirmation: %w", err)
 	}
-	line, err := bufio.NewReader(in).ReadSlice('\n')
+	line, err := interruptibleRead(ctx, func() ([]byte, error) { return bufio.NewReader(in).ReadSlice('\n') })
+	return confirmationAnswer(line, err)
+}
+
+func confirmationAnswer(line []byte, err error) error {
 	if errors.Is(err, bufio.ErrBufferFull) {
-		return errors.New("setup confirmation is too long. No fixes were applied")
+		return withCode("cancelled", errors.New("setup confirmation is too long. No fixes were applied"))
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("read setup confirmation: %w", err)
+		return withCode("cancelled", fmt.Errorf("read setup confirmation: %w", err))
 	}
 	if err == nil {
 		switch strings.ToLower(strings.TrimSpace(string(line))) {
@@ -483,5 +549,5 @@ func confirmSetup(in io.Reader, out io.Writer, canPrompt func(io.Reader, io.Writ
 			return nil
 		}
 	}
-	return errors.New("setup cancelled. No fixes were applied")
+	return withCode("cancelled", errors.New("setup cancelled. No fixes were applied"))
 }

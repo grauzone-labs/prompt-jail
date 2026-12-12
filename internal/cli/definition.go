@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -104,7 +105,7 @@ The format of a definition is described at
 			return newUsageError(cmd, "unexpected argument %q", args[1])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			parsed, err := readDefinition(args[0])
+			parsed, err := readDefinition(cmd.Context(), args[0])
 			if err != nil {
 				return err
 			}
@@ -118,15 +119,17 @@ The format of a definition is described at
 const problemsShown = 20
 
 // readDefinition reads the definition in the file at path.
-func readDefinition(path string) (*definition.Definition, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, unreadableDefinition(path, err)
-	}
-	defer file.Close()
-	// One byte more than a definition may have is enough for Parse to refuse
-	// the file, however large it is.
-	data, err := io.ReadAll(io.LimitReader(file, definition.MaxSize+1))
+func readDefinition(ctx context.Context, path string) (*definition.Definition, error) {
+	data, err := interruptibleRead(ctx, func() ([]byte, error) {
+		file, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		// One byte more than a definition may have is enough for Parse to refuse
+		// the file, however large it is.
+		return io.ReadAll(io.LimitReader(file, definition.MaxSize+1))
+	})
 	if err != nil {
 		return nil, unreadableDefinition(path, err)
 	}
@@ -134,7 +137,7 @@ func readDefinition(path string) (*definition.Definition, error) {
 	var invalid *definition.InvalidError
 	switch {
 	case errors.As(err, &invalid):
-		return nil, invalidDefinition(path, invalid.Problems)
+		return nil, withCode("definition_invalid", invalidDefinition(path, invalid.Problems))
 	case err != nil:
 		return nil, err
 	}
@@ -148,7 +151,7 @@ func unreadableDefinition(path string, err error) error {
 	if errors.As(err, &failed) {
 		err = failed.Err
 	}
-	return fmt.Errorf("cannot read the definition %q: %w", path, err)
+	return withCode("file_unreadable", fmt.Errorf("cannot read the definition %q: %w", path, err))
 }
 
 // invalidDefinition identifies the file that failed validation.

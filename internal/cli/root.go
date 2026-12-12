@@ -4,17 +4,15 @@ import (
 	"io"
 
 	"github.com/spf13/cobra"
-
-	"github.com/grauzone-labs/prompt-jail/internal/backend"
 )
 
 func newRootCommand() *cobra.Command {
-	return newRootCommandWithPrerequisites(prerequisiteRegistry{backends: knownBackends(), shared: sharedPrerequisites()}, setupCanPrompt)
+	return newRootCommandWithPrerequisites(prerequisiteRegistry{backends: knownBackends(), shared: sharedPrerequisites()}, prepareSetupPrompt)
 }
 
 // newRootCommandWithPrerequisites wires backend and workstation checks into
 // the commands, with a way to tell whether setup can prompt on its streams.
-func newRootCommandWithPrerequisites(registry prerequisiteRegistry, canPrompt func(io.Reader, io.Writer) bool) *cobra.Command {
+func newRootCommandWithPrerequisites(registry prerequisiteRegistry, preparePrompt func(io.Reader, io.Writer) bool) *cobra.Command {
 	options := &globalOptions{output: formatText}
 	var showVersion bool
 	// Run without a command, prompt-jail shows the version or the help: it
@@ -33,14 +31,34 @@ pjail is a short alias for prompt-jail: every command works under both names.
 
 Every command accepts --dry-run and --output json. With --dry-run, a command
 shows what it would do and changes nothing; a command that only reads, such
-as version, prints the same with and without it. With --output json, a
-command prints its result as JSON, for scripts. Help and error messages are
-always plain text, and error messages go to stderr.
+as version, prints the same with and without it. Help is always plain text.
+In text mode errors and any failure report go to stderr.
+
+With --output json, stdout contains one JSON object and stderr stays empty.
+A failure adds "error" beside any report fields. It contains a stable "code",
+a "message" and "details" (one string per detail line, or an empty array).
+Success has no "error" field.
+
+JSON error codes:
+  usage                  The command line was not understood.
+  check_failed           A check could not determine a prerequisite's status.
+  no_checks              No checks are available for this selection.
+  repair_failed          An automatic fix failed.
+  prerequisites_unmet    A prerequisite still needs attention after setup.
+  confirmation_required  Setup needs approval before it can apply fixes.
+  cancelled              Confirmation was declined or could not be read.
+  interrupted            A signal stopped the command.
+  definition_invalid     The definition has errors.
+  file_unreadable        The definition file could not be read.
+  dry_run_unsupported    The command cannot safely perform a dry run.
+  internal               An unexpected error occurred or output failed.
 
 Exit codes:
-  0  the command succeeded
-  1  the command failed
-  2  the command line was not understood, and nothing ran`,
+    0  the command succeeded
+    1  the command failed
+    2  usage error, nothing ran
+  130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
+  143  interrupted by SIGTERM`,
 		Example: `  # Show the version of this build
   prompt-jail version
 
@@ -89,13 +107,9 @@ Exit codes:
 	root.Flags().BoolVar(&showVersion, "version", false, "Show the version of prompt-jail")
 
 	root.AddCommand(newVersionCommand(options))
-	declarations := make([]backend.Declaration, 0, len(registry.backends))
-	for _, registered := range registry.backends {
-		declarations = append(declarations, registered.Declaration)
-	}
-	root.AddCommand(newBackendCommand(options, declarations))
+	root.AddCommand(newBackendCommand(options, registry))
 	root.AddCommand(newDoctorCommand(options, registry))
-	root.AddCommand(newSetupCommand(options, registry, canPrompt))
+	root.AddCommand(newSetupCommand(options, registry, preparePrompt))
 	root.AddCommand(newDefinitionCommand(options))
 	root.AddCommand(newAgentCommand(options))
 	root.AddCommand(newModuleCommand(options))

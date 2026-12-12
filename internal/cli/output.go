@@ -28,6 +28,10 @@ func (o *globalOptions) print(w io.Writer, r result) error {
 		_, err := fmt.Fprintln(w, terminal.Text(r.text()))
 		return err
 	}
+	return printJSON(w, r)
+}
+
+func printJSON(w io.Writer, r any) error {
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
 	// Keep <, > and & readable; the output is not embedded in HTML.
@@ -45,13 +49,41 @@ func printReport(w io.Writer, r result) error {
 	return err
 }
 
-// printFailedReport shows the observations from a failed diagnostic on
-// stderr, keeping stdout available for successful results.
-func printFailedReport(w io.Writer, r result, cause error) error {
-	if err := printReport(w, r); err != nil {
-		return fmt.Errorf("%w. Could not write the report: %w", cause, err)
+// Keep the report with its failure until run knows the final outcome.
+type failedReport struct {
+	error
+	report result
+}
+
+func (r *failedReport) Unwrap() error { return r.error }
+
+type failureDocument struct {
+	Error failure `json:"error"`
+}
+
+func printJSONFailure(stdout io.Writer, err error) error {
+	problem := failureDocument{describeFailure(err)}
+	if failed, ok := err.(*failedReport); ok {
+		// Embed the report so its fields keep their success names and types.
+		switch report := failed.report.(type) {
+		case doctorResult:
+			return printJSON(stdout, struct {
+				doctorResult
+				failureDocument
+			}{report, problem})
+		case setupPlan:
+			return printJSON(stdout, struct {
+				setupPlan
+				failureDocument
+			}{report, problem})
+		case setupResult:
+			return printJSON(stdout, struct {
+				setupResult
+				failureDocument
+			}{report, problem})
+		}
 	}
-	return cause
+	return printJSON(stdout, problem)
 }
 
 // harmlessJSON makes encoded JSON safe to print without changing its

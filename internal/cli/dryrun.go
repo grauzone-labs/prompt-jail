@@ -73,13 +73,13 @@ func (o *globalOptions) checkDryRun(cmd *cobra.Command) error {
 	typedDryRun, lastAsks := dryRunWordsTyped(cmd, optionWords(cmd, typed))
 	switch {
 	case hidesDryRun(cmd):
-		return fmt.Errorf("%q, or a command above it, is set up so that a --dry-run on its command line could go unnoticed; it was not run", cmd.CommandPath())
+		return withCode("dry_run_unsupported", fmt.Errorf("%q, or a command above it, is set up so that a --dry-run on its command line could go unnoticed; it was not run", cmd.CommandPath()))
 	case !known:
-		return fmt.Errorf("%q does not have the command line it was called with, so prompt-jail cannot tell whether --dry-run was given; it was not run", cmd.CommandPath())
+		return withCode("dry_run_unsupported", fmt.Errorf("%q does not have the command line it was called with, so prompt-jail cannot tell whether --dry-run was given; it was not run", cmd.CommandPath()))
 	case typedDryRun > o.dryRunWordsRead:
 		return newUsageError(cmd, "a --dry-run on the command line was read as an argument or as the value of an option, not as the option; nothing ran")
 	case typedDryRun < o.dryRunWordsRead:
-		return fmt.Errorf("%q read --dry-run more often than it stands on the command line, so prompt-jail cannot tell what was asked; it was not run", cmd.CommandPath())
+		return withCode("dry_run_unsupported", fmt.Errorf("%q read --dry-run more often than it stands on the command line, so prompt-jail cannot tell what was asked; it was not run", cmd.CommandPath()))
 	case lastAsks && !o.dryRun:
 		// As many words read as typed, and still the option does not say
 		// what one of the two last words asks. A word was not read and
@@ -89,7 +89,7 @@ func (o *globalOptions) checkDryRun(cmd *cobra.Command) error {
 		// says false after a --dry-run in the option's own spelling.
 		return newUsageError(cmd, "a --dry-run on the command line asks for a dry run, but the command would run for real; nothing ran")
 	case o.dryRun && !declared(cmd, showsDryRunAnnotation):
-		return fmt.Errorf("%q cannot yet show what it would do, so it was not run with --dry-run; nothing was changed", cmd.CommandPath())
+		return withCode("dry_run_unsupported", fmt.Errorf("%q cannot yet show what it would do, so it was not run with --dry-run; nothing was changed", cmd.CommandPath()))
 	}
 	return nil
 }

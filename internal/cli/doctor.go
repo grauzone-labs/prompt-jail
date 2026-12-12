@@ -24,13 +24,12 @@ what to fix. ERROR means a check could not determine the status. Use
 
 Doctor exits 0 when it can determine each prerequisite's status, including
 missing or outdated. It exits 1 when a check reports ERROR or no checks are
-available for the workstation and selected backends. On error, any report
-goes to stderr as text.
+available for the workstation and selected backends.
 
-With --output json, a successful inspection returns "shared" for workstation
+With --output json, an inspection report has "shared" for workstation
 checks and "backends", with a "backend" name and "checks" list in each entry.
 Each check has a "name", "status", "reason" and "fix". The JSON status is
-"ok", "missing" or "outdated". The fix is empty for an OK check.` + backendNamesHelp(registry.backends),
+"ok", "missing", "outdated" or "error". The fix is empty for an OK check.` + backendNamesHelp(registry.backends),
 		Example: `  # Check the workstation and all backends
   prompt-jail doctor
 
@@ -52,7 +51,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 				return noPrerequisiteChecks(name)
 			}
 			if err := all.inspectionFailure(); err != nil {
-				return printFailedReport(cmd.ErrOrStderr(), report, err)
+				return &failedReport{err, report}
 			}
 			return options.print(cmd.OutOrStdout(), report)
 		},

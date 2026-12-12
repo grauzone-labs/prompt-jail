@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -100,30 +101,25 @@ const whatABackendIs = `A backend is a technology that runs sandboxes, such as P
 containers on a Proxmox VE server. You use prompt-jail with the same commands
 on every backend and need not know how a backend works.`
 
-// notAboutThisWorkstation ends the result of "backend list", so that nobody
-// takes the list for what they can use.
-const notAboutThisWorkstation = `This early version of prompt-jail cannot create a sandbox on any backend yet.
-The list does not say which backends you can use from your workstation.`
-
-func newBackendCommand(options *globalOptions, backends []backend.Declaration) *cobra.Command {
+func newBackendCommand(options *globalOptions, registry prerequisiteRegistry) *cobra.Command {
 	cmd := commandGroup(&cobra.Command{
 		Use:   "backend [command] [options]",
 		Short: "Commands about the backends, the technologies that run sandboxes",
 		Long: `Commands about the backends that prompt-jail knows.
 
 ` + whatABackendIs,
-		Example: `  # Show each backend with its capabilities
+		Example: `  # Show backend capabilities and readiness
   prompt-jail backend list`,
 	})
-	cmd.AddCommand(newBackendListCommand(options, backends))
+	cmd.AddCommand(newBackendListCommand(options, registry))
 	return cmd
 }
 
-func newBackendListCommand(options *globalOptions, backends []backend.Declaration) *cobra.Command {
+func newBackendListCommand(options *globalOptions, registry prerequisiteRegistry) *cobra.Command {
 	return readOnly(&cobra.Command{
 		Use:   "list [options]",
-		Short: "Show each backend with its capabilities",
-		Long: `Show each backend that prompt-jail knows, with its capabilities.
+		Short: "Show backend capabilities and readiness",
+		Long: `Show what each backend can do and check its prerequisites.
 
 ` + whatABackendIs + `
 
@@ -133,19 +129,25 @@ workstation is the machine you run prompt-jail on. The list has one column
 for every capability: "yes" where the backend has it, "no" where it does not.
 Below the list, every capability is explained.
 
-With --output json, the result has one key, "backends": a list that holds,
-for every backend, its "name", its "description" and its "capabilities", the
-names of the capabilities it has.
+Readiness includes the shared workstation checks and the backend's checks.
+  ready        All checks passed.
+  needs setup  A prerequisite is missing or outdated.
+  unknown      A check failed or the backend has no checks.
 
-` + notAboutThisWorkstation,
-		Example: `  # Show each backend with its capabilities
+A failed check takes precedence over missing or outdated prerequisites.
+The command exits 0 for all three results. This version has no checks yet.
+
+With --output json, "backends" lists each backend's "name", "description",
+"capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
+		Example: `  # Show backend capabilities and readiness
   prompt-jail backend list
 
   # The same through the short alias, as JSON for scripts
   pjail backend list --output json`,
 		Args: noArguments,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return options.print(cmd.OutOrStdout(), newBackendListResult(backends))
+			report := registry.inspect(cmd.Context(), registry.backends)
+			return options.print(cmd.OutOrStdout(), newBackendListResult(registry.backends, report))
 		},
 	})
 }
@@ -153,6 +155,7 @@ names of the capabilities it has.
 // backendListResult reports the backends that prompt-jail knows.
 type backendListResult struct {
 	Backends []listedBackend `json:"backends"`
+	hint     string
 }
 
 // listedBackend is one backend in a backendListResult.
@@ -163,13 +166,26 @@ type listedBackend struct {
 	// backend.KnownCapabilities. It is never nil, so that the JSON form of a
 	// backend without capabilities is [] and not null.
 	Capabilities []backend.Capability `json:"capabilities"`
+	Readiness    string               `json:"readiness"`
 }
 
-func newBackendListResult(backends []backend.Declaration) backendListResult {
+func readiness(shared, checks prerequisiteFindings) string {
+	if len(checks) == 0 || shared.inspectionFailure() != nil || checks.inspectionFailure() != nil {
+		return "unknown"
+	}
+	if slices.ContainsFunc(shared, prerequisiteFinding.unmet) || slices.ContainsFunc(checks, prerequisiteFinding.unmet) {
+		return "needs_setup"
+	}
+	return "ready"
+}
+
+func newBackendListResult(backends []backendRegistration, report prerequisiteReport) backendListResult {
 	result := backendListResult{Backends: []listedBackend{}}
-	for _, declared := range backends {
+	anyReady := false
+	for i, declared := range backends {
 		listed := listedBackend{
 			Name:         declared.Name,
+			Readiness:    readiness(report.Shared, report.Backends[i].Checks),
 			Description:  declared.Description,
 			Capabilities: []backend.Capability{},
 		}
@@ -178,7 +194,14 @@ func newBackendListResult(backends []backend.Declaration) backendListResult {
 				listed.Capabilities = append(listed.Capabilities, capability)
 			}
 		}
+		anyReady = anyReady || listed.Readiness == "ready"
 		result.Backends = append(result.Backends, listed)
+	}
+	if !anyReady {
+		result.hint = "prompt-jail doctor"
+		if selected, ok := defaultSetupBackend(backends, runtime.GOOS); ok {
+			result.hint = backendCommand("setup", selected.Name)
+		}
 	}
 	return result
 }
@@ -197,13 +220,13 @@ func (r backendListResult) text() string {
 	for _, capability := range backend.KnownCapabilities() {
 		fmt.Fprint(table, "\t", strings.ToUpper(string(capability)))
 	}
-	fmt.Fprintln(table)
+	fmt.Fprintln(table, "\tREADINESS")
 	for _, listed := range r.Backends {
 		fmt.Fprint(table, terminal.Line(listed.Name), "\t", terminal.Line(listed.Description))
 		for _, capability := range backend.KnownCapabilities() {
 			fmt.Fprint(table, "\t", yesOrNo(slices.Contains(listed.Capabilities, capability)))
 		}
-		fmt.Fprintln(table)
+		fmt.Fprintln(table, "\t"+strings.ReplaceAll(listed.Readiness, "_", " "))
 	}
 	table.Flush()
 
@@ -214,7 +237,9 @@ func (r backendListResult) text() string {
 	}
 	meanings.Flush()
 
-	b.WriteString("\n" + notAboutThisWorkstation)
+	if r.hint != "" {
+		fmt.Fprintf(&b, "\nRun %q to check prerequisites.", r.hint)
+	}
 	return b.String()
 }
 

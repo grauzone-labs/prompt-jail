@@ -15,20 +15,17 @@
 //   - It reports success by handing a result to globalOptions.print, which
 //     writes it as text or as JSON. A command writes nothing else to stdout;
 //     the one exception is help, which cobra lays out.
-//   - A command that succeeds with a warning uses printWarning on stderr.
-//     Its result still goes to stdout in the requested format.
-//   - When it shows a plan for changes it will apply, the plan goes to
-//     stderr. If it asks for confirmation, the prompt goes to stderr too.
-//   - If a failed inspection or repair produced a report, the command uses
-//     printFailedReport to show its findings as text on stderr and return
-//     the error.
-//   - It reports a problem by returning an error. The message says what went
-//     wrong and, where a command fixes the problem, names that command. A
-//     usageError means the command line was not understood: it gives exit
-//     code 2, and printError names the help that applies. Any other error
-//     means the command failed and gives exit code 1. If the error itself
-//     has several details, such as problems with a definition, return a
-//     detailedError. printError writes the details below its summary.
+//   - In text mode, plans for changes and confirmation prompts go to
+//     stderr. In JSON mode, never prompt or write to stderr.
+//   - Return a failedReport to keep an inspection or repair report with
+//     its error. Text reports go to stderr. JSON reports share one object
+//     with the error on stdout (ADR 0024).
+//   - Return newUsageError for a command line that was not understood
+//     (exit 2). For other failures use withCode and a code documented in
+//     the root help (exit 1). A detailedError adds one line per detail.
+//     Explain what went wrong and name a command that can fix it.
+//   - Honor cancellation of cmd.Context(). An interrupt exits with 130
+//     or 143 and supersedes the command's result (ADR 0025).
 //   - Results and error messages are escaped through terminal.Text,
 //     terminal.Line and harmlessJSON so control characters cannot alter
 //     what the terminal displays. terminal.Text keeps line breaks.
@@ -67,8 +64,8 @@
 //     nothing ran.
 //  3. In RunE, return what options.print(cmd.OutOrStdout(), r) returns,
 //     where r is the command's result, a type like versionResult.
-//     cmd.OutOrStdout() is the stdout that Main was given, not os.Stdout, so
-//     that run can notice a failed write and tests can read the output.
+//     Use cmd.OutOrStdout() so run can discard an interrupted result,
+//     detect a failed write and let tests read the output.
 //  4. Say what --dry-run means for the command, with one of two declarations.
 //     readOnly: the command changes nothing, so it does the same with and
 //     without the option. showsDryRun: the command changes something, reads
@@ -118,7 +115,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 
 	"github.com/spf13/cobra"
@@ -138,36 +138,52 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 		// A Go program that panics ends with exit code 2, which here means a
 		// command line that was not understood. A panic is a failure.
 		if cause := recover(); cause != nil {
-			commandline.ReportPanic(stderr, "prompt-jail", cause, "")
+			if wantsJSON(args) {
+				printJSONFailure(stdout, errors.New("internal error. "+commandline.BugReport))
+			} else {
+				commandline.ReportPanic(stderr, "prompt-jail", cause, "")
+			}
 			code = commandline.ExitFailure
 		}
 	}()
-	out := &writeFailures{to: stdout}
-	root.SetContext(withTypedWords(context.Background(), args))
+	jsonOutput := wantsJSON(args)
+	ctx, stop := listenForInterrupts(stderr, jsonOutput)
+	defer stop()
+	// Commit one result only after the command has returned. An interrupt
+	// during a check must replace its result, never append a second document.
+	var out bytes.Buffer
+	root.SetContext(withTypedWords(ctx, args))
 	root.SetArgs(args)
-	root.SetOut(out)
+	root.SetOut(&out)
 	root.SetErr(stderr)
-	err := root.Execute()
+	err := rejectTestOptions(root, args)
 	if err == nil {
-		// cobra drops the error when it cannot write the help.
-		err = out.first
+		err = root.Execute()
 	}
 	err = rootOptionError(root, err)
-	printError(stderr, err)
-	return exitCode(err)
-}
-
-// writeFailures passes writes on and remembers the first one that failed, so
-// that a command whose output could not be written fails.
-type writeFailures struct {
-	to    io.Writer
-	first error
-}
-
-func (w *writeFailures) Write(p []byte) (int, error) {
-	n, err := w.to.Write(p)
-	if err != nil && w.first == nil {
-		w.first = err
+	var interrupted *interruption
+	if ctx.Err() != nil && !errors.As(err, &interrupted) {
+		err = context.Cause(ctx)
 	}
-	return n, err
+	if err == nil {
+		var n int64
+		n, err = out.WriteTo(stdout)
+		if err != nil && n > 0 && jsonOutput {
+			return commandline.ExitFailure
+		}
+	}
+	code = exitCode(err)
+	if err != nil && jsonOutput {
+		if printJSONFailure(stdout, err) != nil {
+			return commandline.ExitFailure
+		}
+	} else {
+		if failed, ok := err.(*failedReport); ok {
+			if writeErr := printReport(stderr, failed.report); writeErr != nil {
+				err = fmt.Errorf("%w. Could not write the report: %w", err, writeErr)
+			}
+		}
+		printError(stderr, err)
+	}
+	return code
 }

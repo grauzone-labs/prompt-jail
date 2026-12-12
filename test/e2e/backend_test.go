@@ -1,36 +1,44 @@
 package e2e
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
 
 // backendListText is what "backend list" prints: each backend with its
 // description and with each capability, then what the capabilities mean,
-// then what the list does not say.
-const backendListText = `BACKEND  DESCRIPTION                            SHARED-FOLDERS
-podman   Podman on Linux                        yes
-wslc     WSL Containers on Windows 11           yes
-proxmox  LXC containers on a Proxmox VE server  no
+// then the next command on Linux.
+const backendListText = `BACKEND  DESCRIPTION                            SHARED-FOLDERS  READINESS
+podman   Podman on Linux                        yes             unknown
+wslc     WSL Containers on Windows 11           yes             unknown
+proxmox  LXC containers on a Proxmox VE server  no              unknown
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This early version of prompt-jail cannot create a sandbox on any backend yet.
-The list does not say which backends you can use from your workstation.
+Run "prompt-jail setup --backend podman" to check prerequisites.
 `
 
 const backendListJSON = `{"backends":[` +
-	`{"name":"podman","description":"Podman on Linux","capabilities":["shared-folders"]},` +
-	`{"name":"wslc","description":"WSL Containers on Windows 11","capabilities":["shared-folders"]},` +
-	`{"name":"proxmox","description":"LXC containers on a Proxmox VE server","capabilities":[]}]}` + "\n"
+	`{"name":"podman","description":"Podman on Linux","capabilities":["shared-folders"],"readiness":"unknown"},` +
+	`{"name":"wslc","description":"WSL Containers on Windows 11","capabilities":["shared-folders"],"readiness":"unknown"},` +
+	`{"name":"proxmox","description":"LXC containers on a Proxmox VE server","capabilities":[],"readiness":"unknown"}]}` + "\n"
 
 func TestBackendListShowsEachBackendWithItsCapabilities(t *testing.T) {
 	for _, name := range []string{"prompt-jail", "pjail"} {
 		t.Run(name, func(t *testing.T) {
 			got := run(t, releaseBuild, name, "backend", "list")
 
-			want := invocation{stdout: backendListText}
+			text := backendListText
+			switch runtime.GOOS {
+			case "linux":
+			case "windows":
+				text = strings.Replace(text, "--backend podman", "--backend wslc", 1)
+			default:
+				text = strings.Replace(text, "setup --backend podman", "doctor", 1)
+			}
+			want := invocation{stdout: text}
 			if got != want {
 				t.Errorf("%s backend list = %v, want %v", name, got, want)
 			}

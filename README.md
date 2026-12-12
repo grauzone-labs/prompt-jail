@@ -4,7 +4,7 @@ AI coding agents, such as Claude Code or Codex CLI, run commands, install packag
 
 prompt-jail runs agents in sandboxes. A sandbox isolates an agent: the agent sees only the files, network addresses and secrets you opened for it. Everything else is closed by default. prompt-jail creates and manages sandboxes with the same commands on Linux, on Windows and on Proxmox VE, a server system that runs containers and virtual machines. You need no container knowledge to use it. The [glossary](CONTEXT.md) defines "sandbox" and the other words the project uses.
 
-> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The `agent list --available` and `module list` commands list entries from the [catalogue](docs/catalogue.md). The default source build has an empty catalogue, so both lists are empty. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. The repository contains the interface for backend adapters.
+> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows backend capabilities and readiness. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. The repository contains the interface for backend adapters.
 >
 > The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach and provides [inbound access](#inbound-access) to tool web interfaces and user-facing SSH. Both programs can be started by hand. Sandbox creation and automatic startup are planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
 
@@ -55,21 +55,22 @@ prompt-jail help version
 prompt-jail backend list
 ```
 
-A backend is a technology that runs sandboxes. prompt-jail knows three: Podman on Linux, WSL Containers on Windows 11 and LXC containers on a Proxmox VE server. Backends differ in what they can do. A capability is something a backend can do, and `backend list` shows which backend has which:
+A backend is a technology that runs sandboxes. prompt-jail knows three: Podman on Linux, WSL Containers on Windows 11 and LXC containers on a Proxmox VE server. Backends differ in what they can do. A capability is something a backend can do. Readiness tells you whether your workstation meets its prerequisites. Here is the list on Linux.
 
 ```console
 $ prompt-jail backend list
-BACKEND  DESCRIPTION                            SHARED-FOLDERS
-podman   Podman on Linux                        yes
-wslc     WSL Containers on Windows 11           yes
-proxmox  LXC containers on a Proxmox VE server  no
+BACKEND  DESCRIPTION                            SHARED-FOLDERS  READINESS
+podman   Podman on Linux                        yes             unknown
+wslc     WSL Containers on Windows 11           yes             unknown
+proxmox  LXC containers on a Proxmox VE server  no              unknown
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This early version of prompt-jail cannot create a sandbox on any backend yet.
-The list does not say which backends you can use from your workstation.
+Run "prompt-jail setup --backend podman" to check prerequisites.
 ```
+
+Readiness is `ready` when all shared and backend checks pass. It is `needs setup` when a prerequisite is missing or outdated. A check error or a backend with no checks makes readiness `unknown`, as shown here. This version has no checks yet. The list exits 0 for all three results. When none is ready, the suggestion uses the default backend for your operating system or points to `prompt-jail doctor` if there is no default.
 
 Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 
@@ -77,7 +78,11 @@ Your workstation is the machine you run prompt-jail on. A Proxmox VE server is a
 
 `setup` shows the proposed fixes, asks for confirmation in the terminal, and checks the prerequisites again after attempting fixes. It defaults to Podman on Linux and WSL Containers on Windows. Use `--backend` to choose a backend explicitly.
 
-Use `--dry-run` to preview fixes. The plan goes to stdout on success and to stderr if a prerequisite check reports ERROR. When applying fixes, setup writes the plan and prompt to stderr. In a script, use `--yes` to skip the prompt. The examples below exit with code 1 in this early version because prerequisite checks are unavailable.
+Use `--dry-run` to preview fixes. In text mode the plan goes to stdout on success and to stderr if a prerequisite check reports ERROR. When applying fixes, setup writes the plan and prompt to stderr. Answer after the question appears. Setup discards earlier input. With `--output json`, setup never prompts. Pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report.
+
+Ctrl-C asks the running repair to stop. Setup reports the steps it applied, interrupted or skipped. An interrupted repair may have made changes. Use `setup --dry-run` with the same backend to see what remains. A second interrupt exits immediately without a report.
+
+The examples below exit with code 1 in this early version because prerequisite checks are unavailable.
 
 ```sh
 # Check the workstation and all backends
@@ -108,17 +113,19 @@ Every command follows the same rules:
 | Rule | What it means |
 | --- | --- |
 | `--dry-run` | The command shows what it would do and changes nothing. A command that only reads, such as `version`, prints the same with and without it. |
-| `--output json` | The command prints its result as one JSON object on one line, for scripts. Without the option, or with `--output text`, the result is plain text. |
+| `--output json` | Success and failure both print one JSON object on stdout and leave stderr empty. The default is `--output text`. |
 | Help with examples | `prompt-jail help [command]` and `prompt-jail [command] --help` show what a command does, examples and its options. Help is always plain text. |
-| Warnings | A successful command can warn on stderr while printing its result on stdout. |
-| Errors | An error goes to stderr as plain text, explains what went wrong, and names a command that can fix it when one is available. Stdout stays empty. An invalid command line points to the relevant help. A failed inspection or repair can show a report on stderr. |
-| Exit codes | `0`: the command succeeded. `1`: the command failed. `2`: the command line was not understood, and nothing ran. |
+| Errors | Text errors and failure reports go to stderr. JSON failures include an `error` object alongside any report fields, with a stable `code`, a `message` and a `details` array of strings (empty if none). See `prompt-jail --help` for all codes. |
+| Exit codes | `0` means success, `1` failure and `2` a usage error. SIGINT (Ctrl-C) or Ctrl-Break on Windows gives `130`. SIGTERM gives `143`. |
 
 For example:
 
 ```console
 $ pjail version --output json
 {"version":"v0.0.0-20261209231424-22efe6b25fdc"}
+
+$ prompt-jail doctor --backend podman --output json
+{"error":{"code":"no_checks","message":"this version has no prerequisite checks for podman","details":[]}}
 
 $ prompt-jail versio
 prompt-jail: unknown command "versio" (did you mean "version"?)

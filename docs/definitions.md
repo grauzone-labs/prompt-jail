@@ -207,7 +207,7 @@ steps:
       to: /usr/local/bin/tool
 ```
 
-The command prints the problems on stderr and includes a line number where it can identify one. It leaves stdout empty and exits with code 1.
+The command exits with code 1 and includes a line number where it can identify one. In text mode it prints the problems on stderr and leaves stdout empty. With `--output json`, the object on stdout has `error.code` set to `definition_invalid` and lists the problems in `error.details`.
 
 ```console
 $ prompt-jail definition preview broken.yaml

@@ -19,12 +19,12 @@ import (
 
 type prerequisiteChecks map[string][]backend.PrerequisiteCheck
 
-func newRootCommandWithChecks(checks prerequisiteChecks, canPrompt func(io.Reader, io.Writer) bool) *cobra.Command {
+func newRootCommandWithChecks(checks prerequisiteChecks, preparePrompt func(io.Reader, io.Writer) bool) *cobra.Command {
 	backends := knownBackends()
 	for i := range backends {
 		backends[i].Prerequisites = checks[backends[i].Name]
 	}
-	return newRootCommandWithPrerequisites(prerequisiteRegistry{backends: backends}, canPrompt)
+	return newRootCommandWithPrerequisites(prerequisiteRegistry{backends: backends}, preparePrompt)
 }
 
 func TestDoctorReportsEachSelectedPrerequisite(t *testing.T) {
@@ -61,7 +61,7 @@ Third prerequisite: OUTDATED
 				stdout: tc.stdout,
 			}
 			for _, flag := range []string{"--dry-run=false", "--dry-run"} {
-				root := newRootCommandWithChecks(checks, setupCanPrompt)
+				root := newRootCommandWithChecks(checks, prepareSetupPrompt)
 				if got := executeOn(root, []string{"doctor", "--backend", "wslc", "--output", tc.format, flag}); got != want {
 					t.Errorf("doctor %s = %+v, want %+v", flag, got, want)
 				}
@@ -99,7 +99,7 @@ func TestSetupOnlyAppliesAfterApproval(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			marker := filepath.Join(t.TempDir(), "installed")
 			checks := prerequisiteChecks{"podman": {filePrerequisite("Example program", marker, func() error {
-				if !strings.Contains(stderr.String(), "Setup plan for podman\n\nFixes\nExample program: setup can apply this fix") {
+				if tc.wantPrompt && !strings.Contains(stderr.String(), "Setup plan for podman\n\nFixes\nExample program: setup can apply this fix") {
 					t.Error("the plan was not shown before the change")
 				}
 				if tc.wantPrompt && !strings.Contains(stderr.String(), "Apply the fixes prompt-jail can make? [y/N]") {
@@ -108,14 +108,18 @@ func TestSetupOnlyAppliesAfterApproval(t *testing.T) {
 				return os.WriteFile(marker, []byte("installed"), 0o600)
 			})}}
 			input := strings.NewReader(tc.input)
-			canPrompt := setupCanPrompt
+			preparePrompt := prepareSetupPrompt
 			if tc.interactive {
 				// These test buffers stand in for the interactive terminal.
-				canPrompt = func(in io.Reader, out io.Writer) bool { return in == input && out == &stderr }
+				preparePrompt = func(in io.Reader, out io.Writer) bool { return in == input && out == &stderr }
 			}
-			root := newRootCommandWithChecks(checks, canPrompt)
+			root := newRootCommandWithChecks(checks, preparePrompt)
 			root.SetIn(input)
-			args := append([]string{"setup", "--backend", "podman", "--output", "json"}, tc.flags...)
+			args := append([]string{"setup", "--backend", "podman"}, tc.flags...)
+			jsonOutput := len(tc.flags) > 0
+			if jsonOutput {
+				args = append(args, "--output=json")
+			}
 			if code := run(root, args, &stdout, &stderr); code != tc.wantCode {
 				t.Errorf("exit code = %d, want %d\nstdout: %s\nstderr: %s", code, tc.wantCode, &stdout, &stderr)
 			}
@@ -133,6 +137,12 @@ func TestSetupOnlyAppliesAfterApproval(t *testing.T) {
 					t.Errorf("failed setup stdout = %q, want empty stdout", &stdout)
 				}
 				return
+			}
+			if !jsonOutput {
+				return
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("JSON setup stderr = %q", &stderr)
 			}
 			var result struct {
 				Plan []struct {
@@ -213,7 +223,7 @@ func TestSetupChecksAgainAfterAFixFails(t *testing.T) {
 			return os.WriteFile(skipped, []byte("installed"), 0o600)
 		}),
 	}}
-	got := executeOn(newRootCommandWithChecks(checks, setupCanPrompt), []string{"setup", "--backend", "podman", "--yes"})
+	got := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), []string{"setup", "--backend", "podman", "--yes"})
 	if got.exitCode != 1 || !strings.Contains(got.stderr, `the fix for "Partial fix" failed: the installer failed after writing the file`) ||
 		!strings.Contains(got.stderr, `run "prompt-jail setup --backend podman" again to retry available fixes`) {
 		t.Errorf("setup = %+v, want the failed fix reported", got)
@@ -246,7 +256,7 @@ func TestDoctorReportsFailedChecksAlongsideOtherResults(t *testing.T) {
 	}
 	backends[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Windows feature", backend.PrerequisiteOK, "The feature is available.", "")}
 	for _, args := range [][]string{{"doctor"}, {"doctor", "--backend", "podman"}} {
-		got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: backends, shared: shared}, setupCanPrompt), args)
+		got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: backends, shared: shared}, prepareSetupPrompt), args)
 		if got.exitCode != 1 || got.stdout != "" || !strings.Contains(got.stderr, "could not determine the status of some prerequisites") ||
 			!strings.Contains(got.stderr, `"prompt-jail setup --backend podman --dry-run"`) {
 			t.Errorf("%q = %+v, want the failed checks and setup guidance", args, got)
@@ -275,7 +285,7 @@ func TestSetupRepairsSharedPrerequisiteAndRechecksBlockedCheck(t *testing.T) {
 		return backend.PrerequisiteResult{Status: backend.PrerequisiteOK, Reason: "The feature is available."}, nil
 	}}}
 	registry := prerequisiteRegistry{backends: backends, shared: shared}
-	preview := executeOn(newRootCommandWithPrerequisites(registry, setupCanPrompt), []string{"setup", "--backend", "podman", "--dry-run", "--output", "json"})
+	preview := executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), []string{"setup", "--backend", "podman", "--dry-run"})
 	if preview.exitCode != 1 || preview.stdout != "" || !strings.Contains(preview.stderr, "\n\nChecks without a result\n") ||
 		!strings.Contains(preview.stderr, "Example program (shared workstation check): setup can apply this fix") {
 		t.Errorf("failed dry run = %+v, want a partial plan and error on stderr", preview)
@@ -283,7 +293,7 @@ func TestSetupRepairsSharedPrerequisiteAndRechecksBlockedCheck(t *testing.T) {
 	if _, err := os.Stat(marker); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("dry run changed the workstation; stat error = %v", err)
 	}
-	got := executeOn(newRootCommandWithPrerequisites(registry, setupCanPrompt), []string{"setup", "--backend", "podman", "--yes"})
+	got := executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), []string{"setup", "--backend", "podman", "--yes"})
 	if got.exitCode != 0 || !strings.Contains(got.stderr, "Checks without a result\nExample program: the shared program is needed") ||
 		!strings.Contains(got.stderr, "Example program (shared workstation check): setup can apply this fix") {
 		t.Errorf("setup = %+v, want the initial check error and the available repair in the plan", got)
@@ -320,7 +330,7 @@ func TestSetupRequiresBackendWhenThereIsNoDefault(t *testing.T) {
 	for i := range backends {
 		backends[i].DefaultSetupOn = setupDefault{}
 	}
-	root := newRootCommandWithPrerequisites(prerequisiteRegistry{backends: backends}, setupCanPrompt)
+	root := newRootCommandWithPrerequisites(prerequisiteRegistry{backends: backends}, prepareSetupPrompt)
 	got := executeOn(root, []string{"setup"})
 	if got.exitCode != 2 || got.stdout != "" || !strings.Contains(got.stderr, "--backend") ||
 		!strings.Contains(got.stderr, `Run "prompt-jail setup --help" for usage.`) {
@@ -333,13 +343,13 @@ func TestSetupDistinguishesSharedChecksFromAnUncheckedBackend(t *testing.T) {
 		backends: knownBackends(),
 		shared:   []backend.PrerequisiteCheck{checkResult("Workstation access", backend.PrerequisiteOK, "Access is available.", "")},
 	}
-	root := newRootCommandWithPrerequisites(registry, setupCanPrompt)
+	root := newRootCommandWithPrerequisites(registry, prepareSetupPrompt)
 	got := executeOn(root, []string{"setup", "--backend", "proxmox", "--dry-run"})
 	if got.exitCode != 0 || got.stderr != "" || !strings.Contains(got.stdout, "Shared workstation prerequisites are met.") ||
 		!strings.Contains(got.stdout, "No checks are available for this backend.") {
 		t.Errorf("shared-only setup plan = %+v, want the shared result and unavailable backend checks", got)
 	}
-	root = newRootCommandWithPrerequisites(registry, setupCanPrompt)
+	root = newRootCommandWithPrerequisites(registry, prepareSetupPrompt)
 	got = executeOn(root, []string{"setup", "--backend", "proxmox", "--dry-run", "--output", "json"})
 	if got.exitCode != 0 || got.stderr != "" || got.stdout != `{"backend":"proxmox","plan":[],"backend_checks_available":false}`+"\n" {
 		t.Errorf("shared-only setup plan = %+v, want the JSON plan with backend checks marked unavailable", got)
@@ -348,7 +358,7 @@ func TestSetupDistinguishesSharedChecksFromAnUncheckedBackend(t *testing.T) {
 
 func TestSetupReportsAnAlreadyReadyBackendOnce(t *testing.T) {
 	checks := prerequisiteChecks{"podman": {checkResult("Example program", backend.PrerequisiteOK, "Found.", "")}}
-	root := newRootCommandWithChecks(checks, setupCanPrompt)
+	root := newRootCommandWithChecks(checks, prepareSetupPrompt)
 	got := executeOn(root, []string{"setup", "--backend", "podman"})
 	if got.exitCode != 0 || got.stderr != "" || !strings.HasPrefix(got.stdout, "All prerequisites are met.\n\nPrerequisite checks for podman\n") {
 		t.Errorf("setup = %+v, want the ready result on stdout without a redundant plan", got)
@@ -358,7 +368,7 @@ func TestSetupReportsAnAlreadyReadyBackendOnce(t *testing.T) {
 func TestSetupHelpShowsDefaultsFromRegistration(t *testing.T) {
 	backends := knownBackends()
 	backends[0].Name = "example-backend"
-	root := newRootCommandWithPrerequisites(prerequisiteRegistry{backends: backends}, setupCanPrompt)
+	root := newRootCommandWithPrerequisites(prerequisiteRegistry{backends: backends}, prepareSetupPrompt)
 	got := executeOn(root, []string{"setup", "--help"})
 	if got.exitCode != 0 || !strings.Contains(got.stdout, "example-backend on Linux") || !strings.Contains(got.stdout, "wslc on Windows") {
 		t.Errorf("setup help = %+v, want the registered defaults", got)
@@ -381,7 +391,11 @@ func TestSetupReportsWhenAnAppliedFixIsWaitingForRestart(t *testing.T) {
 		if tc.otherUnmet {
 			checks["wslc"] = append(checks["wslc"], checkResult("Other feature", backend.PrerequisiteMissing, "Unavailable.", "Enable it in Settings."))
 		}
-		got := executeOn(newRootCommandWithChecks(checks, setupCanPrompt), []string{"setup", "--backend", "wslc", "--yes", "--output", "json"})
+		args := []string{"setup", "--backend", "wslc", "--yes"}
+		if tc.restart && !tc.otherUnmet {
+			args = append(args, "--output=json")
+		}
+		got := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), args)
 		if _, err := os.Stat(marker); err != nil {
 			t.Fatalf("setup did not enable the example feature: %v", err)
 		}
@@ -439,7 +453,7 @@ func TestSetupReportsNewFixEvenWhenTheAppliedFixRequiresRestart(t *testing.T) {
 				return result, nil
 			}}
 			checks := prerequisiteChecks{"wslc": {check}}
-			got := executeOn(newRootCommandWithChecks(checks, setupCanPrompt), []string{"setup", "--backend", "wslc", "--yes", "--output", "json"})
+			got := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), []string{"setup", "--backend", "wslc", "--yes"})
 			if !applied || got.exitCode != 1 || got.stdout != "" || strings.Contains(got.stderr, "restart pending") ||
 				!strings.Contains(got.stderr, "Example feature: OUTDATED\n  Reason: The feature needs an update.\n  Fix: "+tc.fix) ||
 				!strings.Contains(got.stderr, "Applied fix for Example feature. The recheck found a different fix.") {
@@ -465,13 +479,13 @@ func TestSetupReportsNewFixEvenWhenTheAppliedFixRequiresRestart(t *testing.T) {
 func TestSetupReportsManualFixes(t *testing.T) {
 	manual := checkResult("Workstation setting", backend.PrerequisiteMissing, "The setting is off.", "Enable it in Settings.")
 	checks := prerequisiteChecks{"podman": {manual}}
-	root := newRootCommandWithChecks(checks, setupCanPrompt)
+	root := newRootCommandWithChecks(checks, prepareSetupPrompt)
 	got := executeOn(root, []string{"setup", "--backend", "podman", "--dry-run"})
 	want := execution{stdout: "Setup plan for podman\n\nFixes\nWorkstation setting: manual step\n  Fix: Enable it in Settings.\n"}
 	if got != want {
 		t.Errorf("setup --dry-run = %+v, want %+v", got, want)
 	}
-	root = newRootCommandWithChecks(checks, setupCanPrompt)
+	root = newRootCommandWithChecks(checks, prepareSetupPrompt)
 	got = executeOn(root, []string{"setup", "--backend", "podman"})
 	if got.exitCode != 1 || strings.Count(got.stderr, "Fix: Enable it in Settings.") != 1 ||
 		strings.Contains(got.stderr, "Setup plan for") || strings.Contains(got.stderr, "Apply the fixes prompt-jail can make?") || got.stdout != "" ||
@@ -493,7 +507,7 @@ func TestSetupReportsAFixWhoseResultCouldNotBeChecked(t *testing.T) {
 		return inspectBeforeFix(ctx)
 	}
 	checks := prerequisiteChecks{"podman": {check}}
-	got := executeOn(newRootCommandWithChecks(checks, setupCanPrompt), []string{"setup", "--backend", "podman", "--yes"})
+	got := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), []string{"setup", "--backend", "podman", "--yes"})
 	if got.exitCode != 1 || got.stdout != "" || !strings.Contains(got.stderr, "Ran fix for Example program. The prerequisite's status could not be determined afterwards.") ||
 		!strings.Contains(got.stderr, "Example program: ERROR\n  Error: unable to read the installed version") {
 		t.Errorf("setup = %+v, want the attempt and inconclusive recheck on stderr", got)
@@ -528,7 +542,7 @@ func TestSetupOffersAnotherPreviewWhenARecheckFindsANewFix(t *testing.T) {
 	backends := knownBackends()
 	backends[0].Prerequisites = []backend.PrerequisiteCheck{featureCheck}
 	registry := prerequisiteRegistry{backends: backends, shared: []backend.PrerequisiteCheck{installTool}}
-	got := executeOn(newRootCommandWithPrerequisites(registry, setupCanPrompt), []string{"setup", "--backend", "podman", "--yes"})
+	got := executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), []string{"setup", "--backend", "podman", "--yes"})
 	_, message, _ := strings.Cut(got.stderr, "\nprompt-jail: ")
 	if got.exitCode != 1 || got.stdout != "" || !strings.Contains(got.stderr, "Example feature: MISSING") ||
 		strings.Contains(got.stderr, "Restart your workstation") ||
@@ -562,7 +576,7 @@ Example\x1b[2J: setup can apply this fix
 `},
 		{"json", `{"backend":"podman","plan":[{"check":"Example\u001b[2J","fix":"Install it.\nRestart required: no","shared":false,"automatic":true,"source":"Example source\u001b[2J\u202e","requires_admin":false,"requires_restart":true}],"backend_checks_available":true}` + "\n"},
 	} {
-		root := newRootCommandWithChecks(checks, setupCanPrompt)
+		root := newRootCommandWithChecks(checks, prepareSetupPrompt)
 		got := executeOn(root, []string{"setup", "--backend", "podman", "--dry-run", "--output", tc.format})
 		if got.exitCode != 0 || got.stderr != "" || got.stdout != tc.want {
 			t.Errorf("setup plan in %s = %+v, want %q", tc.format, got, tc.want)
@@ -575,7 +589,7 @@ func TestSetupDoesNotApplyFixWhenPlanCannotBeShown(t *testing.T) {
 		t.Fatal("setup applied the fix before showing the plan")
 		return nil
 	})}}
-	root := newRootCommandWithChecks(checks, setupCanPrompt)
+	root := newRootCommandWithChecks(checks, prepareSetupPrompt)
 	var stdout bytes.Buffer
 	if code := run(root, []string{"setup", "--backend", "podman", "--yes"}, &stdout, unavailableSetupOutput{}); code != 1 || stdout.Len() != 0 {
 		t.Errorf("setup = (%d, %q), want exit 1 and empty stdout", code, &stdout)

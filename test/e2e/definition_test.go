@@ -339,7 +339,9 @@ steps:
 	for _, format := range []string{"text", "json"} {
 		t.Run(format, func(t *testing.T) {
 			got := promptJail(t, "definition", "preview", file, "--output", format)
-
+			if format == "json" {
+				got = definitionFailure(t, got)
+			}
 			want := invocation{
 				stderr: `prompt-jail: "` + file + `" is not a valid definition (2 problems reported):` + "\n" +
 					`  line 6: unknown field "licence" in a definition; its fields are schema, kind, name, version, description, steps, services and hosts` + "\n" +
@@ -378,6 +380,9 @@ func TestPreviewKeepsRejectedDownloadCredentialsOffBothStreams(t *testing.T) {
 					if strings.Contains(got.stdout, secret) || strings.Contains(got.stderr, secret) {
 						t.Error("preview exposed an address credential")
 					}
+				}
+				if format == "json" {
+					got = definitionFailure(t, got)
 				}
 				if got.exitCode != 1 || got.stdout != "" || !strings.Contains(got.stderr, "line 11: "+tc.subject) {
 					t.Error("preview must exit 1, leave stdout empty and report the problem on the right line")
@@ -510,4 +515,19 @@ func TestPreviewWorksUnderTheAlias(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Compare the JSON summary and every detail with the text diagnostic.
+func definitionFailure(t *testing.T, got invocation) invocation {
+	t.Helper()
+	var doc struct {
+		Error struct {
+			Code, Message string
+			Details       []string
+		}
+	}
+	if got.stderr != "" || json.Unmarshal([]byte(got.stdout), &doc) != nil || doc.Error.Code != "definition_invalid" {
+		t.Fatalf("want one definition_invalid failure: %v", got)
+	}
+	return invocation{exitCode: got.exitCode, stderr: "prompt-jail: " + doc.Error.Message + "\n  " + strings.Join(doc.Error.Details, "\n  ") + "\n"}
 }

@@ -13,6 +13,15 @@ func TestCommandLineThatIsNotUnderstoodSaysWhatIsWrongAndWhereToLook(t *testing.
 		help    string
 	}{
 		{
+			args:    []string{"-test.v=true", "version"},
+			message: `unknown option "-test.v"`, help: "prompt-jail --help",
+		}, {
+			args:    []string{"version", "-test.run=x"},
+			message: `unknown option "-test.run"`, help: "prompt-jail version --help",
+		}, {
+			args:    []string{"version", "--", "-test.run=x"},
+			message: `unexpected argument "-test.run=x"`, help: "prompt-jail version --help",
+		}, {
 			args:    []string{"frobnicate"},
 			message: `unknown command "frobnicate"`,
 			help:    "prompt-jail --help",
@@ -203,6 +212,12 @@ func TestCommandThatCannotWriteItsOutputFails(t *testing.T) {
 
 			if got.exitCode != 1 {
 				t.Errorf("exit code = %d, want 1", got.exitCode)
+			}
+			if args[len(args)-1] == "json" {
+				if got.stderr != "" {
+					t.Errorf("JSON failure wrote stderr: %q", got.stderr)
+				}
+				return
 			}
 			if !strings.HasPrefix(got.stderr, "prompt-jail: write ") || strings.Count(got.stderr, "\n") != 1 {
 				t.Errorf("stderr = %q, want one line that reports the failed write", got.stderr)

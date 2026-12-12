@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -40,28 +42,26 @@ func TestBackendListShowsWhatEachBackendDeclares(t *testing.T) {
 				{Name: "here", Description: "Containers on the workstation", Capabilities: []backend.Capability{backend.CanShareFolders}},
 				{Name: "there", Description: "Containers on a server"},
 			},
-			text: `BACKEND  DESCRIPTION                    SHARED-FOLDERS
-here     Containers on the workstation  yes
-there    Containers on a server         no
+			text: `BACKEND  DESCRIPTION                    SHARED-FOLDERS  READINESS
+here     Containers on the workstation  yes             unknown
+there    Containers on a server         no              unknown
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This early version of prompt-jail cannot create a sandbox on any backend yet.
-The list does not say which backends you can use from your workstation.
+Run "prompt-jail doctor" to check prerequisites.
 `,
-			json: `{"backends":[{"name":"here","description":"Containers on the workstation","capabilities":["shared-folders"]},` +
-				`{"name":"there","description":"Containers on a server","capabilities":[]}]}` + "\n",
+			json: `{"backends":[{"name":"here","description":"Containers on the workstation","capabilities":["shared-folders"],"readiness":"unknown"},` +
+				`{"name":"there","description":"Containers on a server","capabilities":[],"readiness":"unknown"}]}` + "\n",
 		},
 		{
 			name: "no backend",
-			text: `BACKEND  DESCRIPTION  SHARED-FOLDERS
+			text: `BACKEND  DESCRIPTION  SHARED-FOLDERS  READINESS
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This early version of prompt-jail cannot create a sandbox on any backend yet.
-The list does not say which backends you can use from your workstation.
+Run "prompt-jail doctor" to check prerequisites.
 `,
 			json: `{"backends":[]}` + "\n",
 		},
@@ -70,20 +70,19 @@ The list does not say which backends you can use from your workstation.
 			backends: []backend.Declaration{
 				{Name: "odd", Description: "Something odd", Capabilities: []backend.Capability{"time-travel", backend.CanShareFolders, backend.CanShareFolders}},
 			},
-			text: `BACKEND  DESCRIPTION    SHARED-FOLDERS
-odd      Something odd  yes
+			text: `BACKEND  DESCRIPTION    SHARED-FOLDERS  READINESS
+odd      Something odd  yes             unknown
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This early version of prompt-jail cannot create a sandbox on any backend yet.
-The list does not say which backends you can use from your workstation.
+Run "prompt-jail doctor" to check prerequisites.
 `,
-			json: `{"backends":[{"name":"odd","description":"Something odd","capabilities":["shared-folders"]}]}` + "\n",
+			json: `{"backends":[{"name":"odd","description":"Something odd","capabilities":["shared-folders"],"readiness":"unknown"}]}` + "\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result := newBackendListResult(tc.backends)
+			result := uncheckedList(tc.backends)
 
 			if got := printed(t, formatText, result); got != tc.text {
 				t.Errorf("as text:\n%s\nwant:\n%s", got, tc.text)
@@ -105,21 +104,20 @@ func TestBackendListCannotSteerTheTerminalOrFakeALine(t *testing.T) {
 		Description:  "Nothing\nproxmox  LXC containers  yes\u202e\x7f",
 		Capabilities: []backend.Capability{backend.CanShareFolders},
 	}}
-	result := newBackendListResult(hostile)
+	result := uncheckedList(hostile)
 
-	wantText := `BACKEND      DESCRIPTION                                      SHARED-FOLDERS
-evil\x1b[2J  Nothing\nproxmox  LXC containers  yes\u202e\x7f  yes
+	wantText := `BACKEND      DESCRIPTION                                      SHARED-FOLDERS  READINESS
+evil\x1b[2J  Nothing\nproxmox  LXC containers  yes\u202e\x7f  yes             unknown
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This early version of prompt-jail cannot create a sandbox on any backend yet.
-The list does not say which backends you can use from your workstation.
+Run "prompt-jail doctor" to check prerequisites.
 `
 	if got := printed(t, formatText, result); got != wantText {
 		t.Errorf("as text:\n%q\nwant:\n%q", got, wantText)
 	}
-	wantJSON := `{"backends":[{"name":"evil\u001b[2J","description":"Nothing\nproxmox  LXC containers  yes\u202e\u007f","capabilities":["shared-folders"]}]}` + "\n"
+	wantJSON := `{"backends":[{"name":"evil\u001b[2J","description":"Nothing\nproxmox  LXC containers  yes\u202e\u007f","capabilities":["shared-folders"],"readiness":"unknown"}]}` + "\n"
 	if got := printed(t, formatJSON, result); got != wantJSON {
 		t.Errorf("as JSON:\n%q\nwant:\n%q", got, wantJSON)
 	}
@@ -151,7 +149,7 @@ func TestEveryKnownCapabilityIsExplainedInOneShortSentence(t *testing.T) {
 }
 
 // The help of the two backend commands explains the words a new user does
-// not know, and says what the list is not.
+// not know, and explains readiness.
 func TestHelpOfTheBackendCommandsExplainsItsWords(t *testing.T) {
 	for _, tc := range []struct {
 		args []string
@@ -162,8 +160,8 @@ func TestHelpOfTheBackendCommandsExplainsItsWords(t *testing.T) {
 			"A backend is a technology that runs sandboxes",
 			"A capability is something a backend can\ndo",
 			"Your\nworkstation is the machine you run prompt-jail on",
-			"cannot create a sandbox on any backend yet",
-			"does not say which backends you can use from your workstation",
+			"Readiness includes the shared workstation checks",
+			"the backend has no checks",
 		}},
 	} {
 		help := execute(tc.args)
@@ -173,4 +171,60 @@ func TestHelpOfTheBackendCommandsExplainsItsWords(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestBackendReadiness(t *testing.T) {
+	ok := checkResult("Tool", backend.PrerequisiteOK, "Present.", "")
+	missing := checkResult("Setting", backend.PrerequisiteMissing, "Missing.", "Enable it.")
+	outdated := checkResult("Version", backend.PrerequisiteOutdated, "Too old.", "Upgrade.")
+	broken := backend.PrerequisiteCheck{Name: "Broken"}
+	for _, tc := range []struct {
+		name          string
+		shared, local []backend.PrerequisiteCheck
+		want          string
+		hint          string
+	}{
+		{"ready", []backend.PrerequisiteCheck{ok}, []backend.PrerequisiteCheck{ok}, "ready", ""},
+		{"missing", nil, []backend.PrerequisiteCheck{missing}, "needs_setup", "prompt-jail setup --backend podman"},
+		{"shared", []backend.PrerequisiteCheck{outdated}, []backend.PrerequisiteCheck{ok}, "needs_setup", "prompt-jail setup --backend podman"},
+		{"shared error", []backend.PrerequisiteCheck{broken}, []backend.PrerequisiteCheck{missing}, "unknown", "prompt-jail setup --backend podman"},
+		{"backend error", []backend.PrerequisiteCheck{missing}, []backend.PrerequisiteCheck{broken}, "unknown", "prompt-jail setup --backend podman"},
+		{"no checks", []backend.PrerequisiteCheck{ok}, nil, "unknown", "prompt-jail doctor"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := knownBackends()
+			for i := range b {
+				b[i].DefaultSetupOn = setupDefault{}
+			}
+			if tc.local != nil {
+				b[0].DefaultSetupOn.goos = runtime.GOOS
+			}
+			b[0].Prerequisites = tc.local
+			runList := func(format string) string {
+				root := newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b, shared: tc.shared}, prepareSetupPrompt)
+				got := executeOn(root, []string{"backend", "list", "--output", format})
+				if got.exitCode != 0 || got.stderr != "" {
+					t.Fatalf("backend list: %+v", got)
+				}
+				return got.stdout
+			}
+			var result struct{ Backends []struct{ Readiness string } }
+			raw := runList("json")
+			if json.Unmarshal([]byte(raw), &result) != nil || len(result.Backends) != 3 || result.Backends[0].Readiness != tc.want || result.Backends[1].Readiness != "unknown" || strings.Contains(raw, "prompt-jail") {
+				t.Errorf("want %s and no hint: %s", tc.want, raw)
+			}
+			text := runList("text")
+			if !strings.Contains(text, "READINESS") || !strings.Contains(text, strings.ReplaceAll(tc.want, "_", " ")) || !strings.Contains(text, tc.hint) || (tc.hint == "" && strings.Contains(text, "prompt-jail")) {
+				t.Errorf("want %s, hint %q: %s", tc.want, tc.hint, text)
+			}
+		})
+	}
+}
+
+func uncheckedList(declarations []backend.Declaration) backendListResult {
+	var backends []backendRegistration
+	for _, d := range declarations {
+		backends = append(backends, backendRegistration{Declaration: d})
+	}
+	return newBackendListResult(backends, prerequisiteReport{Backends: make([]backendReport, len(backends))})
 }

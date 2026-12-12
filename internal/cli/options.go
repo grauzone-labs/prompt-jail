@@ -3,6 +3,9 @@ package cli
 import (
 	"fmt"
 	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
 )
 
 // outputFormat is a value of the --output option.
@@ -65,5 +68,41 @@ func (d dryRunOption) Set(value string) error {
 	}
 	d.options.dryRun = on
 	d.options.dryRunWordsRead++
+	return nil
+}
+
+// A parse error can stop cobra before it reaches --output. Only the format
+// of the diagnostic depends on this scan. Never use it to run a command.
+func wantsJSON(args []string) bool {
+	var value string
+	for i, word := range args {
+		if word == "--" {
+			break
+		}
+		if word == "--output" {
+			value = ""
+			if i+1 < len(args) {
+				value = args[i+1]
+			}
+		} else if v, ok := strings.CutPrefix(word, "--output="); ok {
+			value = v
+		}
+	}
+	return value == "json"
+}
+
+// pflag silently skips the Go test runner's single-dash options. They are
+// never options of prompt-jail, even when it runs under go test.
+func rejectTestOptions(root *cobra.Command, args []string) error {
+	for i, word := range args {
+		if word == "--" {
+			break
+		}
+		if strings.HasPrefix(word, "-test.") {
+			cmd, _, _ := root.Find(args[:i])
+			name, _, _ := strings.Cut(word, "=")
+			return newUsageError(cmd, "unknown option %q", name)
+		}
+	}
 	return nil
 }
