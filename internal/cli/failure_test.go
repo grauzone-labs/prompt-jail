@@ -235,25 +235,38 @@ func TestJSONFailureRejectsReservedReportField(t *testing.T) {
 		outsideText
 		Problem any `json:"error"`
 	}
-	command := readOnly(&cobra.Command{Use: "inspect", RunE: func(*cobra.Command, []string) error {
-		return &failedReport{errInspectionFailed, conflictingReport{}}
-	}})
-	got := execute([]string{"inspect", "--output=json"}, command)
-	doc := requireFailure(t, got, "internal", 1)
-	if len(doc) != 1 || !strings.Contains(got.stdout, "reserved") {
-		t.Errorf("want only a diagnostic about the reserved field: %s", got.stdout)
+	for _, tc := range []struct {
+		cause  error
+		code   string
+		status int
+	}{
+		{errInspectionFailed, "check_failed", 1},
+		{&interruption{130}, "interrupted", 130},
+		{&interruption{143}, "interrupted", 143},
+	} {
+		command := readOnly(&cobra.Command{Use: "inspect", RunE: func(*cobra.Command, []string) error {
+			return &failedReport{tc.cause, conflictingReport{}}
+		}})
+		got := execute([]string{"inspect", "--output=json"}, command)
+		doc := requireFailure(t, got, tc.code, tc.status)
+		if len(doc) != 1 || !strings.Contains(got.stdout, tc.cause.Error()) || !strings.Contains(got.stdout, "reserved") {
+			t.Errorf("want the original error with a reserved field diagnostic: %s", got.stdout)
+		}
 	}
 }
 
 func TestJSONResultsReserveErrorForFailures(t *testing.T) {
-	for _, report := range []result{versionResult{}, backendListResult{}, doctorResult{}, setupPlan{}, setupResult{}, interruptedSetupReport{}, definitionPreview{}} {
-		b, err := encodeJSON(report)
-		if err != nil {
-			t.Fatalf("encode %T: %v", report, err)
-		}
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(b, &fields); err != nil || fields == nil || fields["error"] != nil {
-			t.Errorf("%T must be an object without a top-level error: %s", report, b)
-		}
+	type futureResult struct {
+		outsideText
+		Problem string `json:"error,omitempty"`
+	}
+	cmd := readOnly(&cobra.Command{Use: "sample", RunE: func(cmd *cobra.Command, args []string) error {
+		options := globalOptions{output: formatJSON}
+		return options.print(cmd.OutOrStdout(), futureResult{Problem: "conflict"})
+	}})
+	got := execute([]string{"sample", "--output=json"}, cmd)
+	doc := requireFailure(t, got, "internal", 1)
+	if len(doc) != 1 || !strings.Contains(got.stdout, "reserved") || strings.Contains(got.stdout, "conflict") {
+		t.Errorf("want only a diagnostic about the reserved field: %s", got.stdout)
 	}
 }

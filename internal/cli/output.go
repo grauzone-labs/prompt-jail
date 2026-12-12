@@ -30,11 +30,7 @@ func (o *globalOptions) print(w io.Writer, r result) error {
 		_, err := fmt.Fprintln(w, terminal.Text(r.text()))
 		return err
 	}
-	return printJSON(w, r)
-}
-
-func printJSON(w io.Writer, r any) error {
-	encoded, err := encodeJSON(r)
+	encoded, _, err := encodeResult(r)
 	if err != nil {
 		return err
 	}
@@ -69,39 +65,47 @@ type failedReport struct {
 
 func (r *failedReport) Unwrap() error { return r.error }
 
-// failureFields keeps nested objects and large numbers intact. The top-level
-// error field belongs to the CLI, even when a report also contains errors.
-func failureFields(err error) (map[string]json.RawMessage, error) {
-	fields := make(map[string]json.RawMessage)
-	var failed *failedReport
-	if !errors.As(err, &failed) {
-		return fields, nil
-	}
-	encoded, encodeErr := encodeJSON(failed.report)
-	if encodeErr != nil || json.Unmarshal(encoded, &fields) != nil || fields == nil {
-		return nil, errors.New("internal error. The report could not be encoded as a JSON object. " + commandline.BugReport)
+// encodeResult checks the shape of every command's JSON object. Preserve
+// the original encoding for success and the individual fields for a failed
+// report. Raw messages keep large numbers and nested values intact.
+func encodeResult(r result) ([]byte, map[string]json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	encoded, err := encodeJSON(r)
+	if err != nil || json.Unmarshal(encoded, &fields) != nil || fields == nil {
+		return nil, nil, errors.New("internal error. The report could not be encoded as a JSON object. " + commandline.BugReport)
 	}
 	if _, found := fields["error"]; found {
-		return nil, errors.New(`internal error. The report uses the reserved "error" field. ` + commandline.BugReport)
+		return nil, nil, errors.New(`internal error. The report uses the reserved "error" field. ` + commandline.BugReport)
 	}
-	return fields, nil
+	return encoded, fields, nil
 }
 
-// printJSONFailure returns the status of the failure it actually prints.
-// Handle an invalid report before writing any part of the document.
-func printJSONFailure(stdout io.Writer, err error) int {
-	document, reportErr := failureFields(err)
-	if reportErr != nil {
-		document = make(map[string]json.RawMessage)
-		err = reportErr
-	}
+// publishJSONFailure writes one failure document and returns its exit status.
+// If a malformed report cannot be included, keep the original diagnostic
+// and status and explain the missing report in the error details.
+func publishJSONFailure(stdout io.Writer, err error) int {
 	code, status := classifyFailure(err)
-	problem, encodeErr := encodeJSON(describeFailure(code, err))
-	if encodeErr != nil {
+	problem := describeFailure(code, err)
+	document := make(map[string]json.RawMessage)
+	var failed *failedReport
+	if errors.As(err, &failed) {
+		_, fields, reportErr := encodeResult(failed.report)
+		if reportErr != nil {
+			problem.Details = append(problem.Details, reportErr.Error())
+		} else {
+			document = fields
+		}
+	}
+	encoded, err := encodeJSON(problem)
+	if err != nil {
 		return commandline.ExitFailure
 	}
-	document["error"] = problem
-	if printJSON(stdout, document) != nil {
+	document["error"] = encoded
+	encoded, err = encodeJSON(document)
+	if err != nil {
+		return commandline.ExitFailure
+	}
+	if _, err := stdout.Write(harmlessJSON(encoded)); err != nil {
 		return commandline.ExitFailure
 	}
 	return status

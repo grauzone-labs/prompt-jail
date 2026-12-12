@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `No checks in this version. "prompt-jail doctor" cannot determine readiness.
+const noDoctorChecksHint = `No checks for any backend. Run "prompt-jail doctor" with --help.
 `
 
 // These backends are made up, so that the list also shows what the

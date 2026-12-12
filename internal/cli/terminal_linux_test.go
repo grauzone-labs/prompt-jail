@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -32,7 +33,8 @@ func TestSetupDiscardsInputBeforeAsking(t *testing.T) {
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
 		// Hosted Linux runners provide a PTY. Fail if that coverage disappears.
-		if _, ci := os.LookupEnv("CI"); ci {
+		ci, _ := strconv.ParseBool(os.Getenv("CI"))
+		if ci || os.Getenv("GITHUB_ACTIONS") == "true" {
 			t.Fatal(err)
 		}
 		t.Skip(err)
