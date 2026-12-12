@@ -55,7 +55,7 @@ Find the message after `catalogue download failed:` in the table. Retry later fo
 | `could not verify the TLS certificate for the catalogue connection` | Sign in to your network if required. If the error persists, ask network support (whoever manages your network) to check the certificate. |
 | `proxy returned HTTP` | For 407, check [proxy sign-in](#proxy-settings-and-time-limits). For 403, ask network support whether the proxy allows HTTPS to the server. |
 | `catalogue server returned HTTP` | For redirects, 401, 403 or 404, ask the [publisher](#rejected-catalogues) to check the URL and allow direct, anonymous downloads. |
-| `could not finish the request to the catalogue server or proxy` | Check with network support, then the [publisher](#rejected-catalogues). |
+| `could not finish the request to the catalogue server or proxy` | Check your network and proxy settings. If the error persists, ask network support, then the [publisher](#rejected-catalogues). |
 | `could not read the complete catalogue response` | The download stopped partway through or exceeded a [time limit](#proxy-settings-and-time-limits). Retry on a stable connection or use `--offline`. |
 
 ### Rejected catalogues

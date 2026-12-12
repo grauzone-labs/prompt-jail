@@ -3,7 +3,7 @@
 For list commands and download errors, see the [catalogue guide](catalogue.md).
 
 - To publish a revision or configure a new CLI, [start with the signing instructions](#sign-a-catalogue-and-build-the-cli).
-- To diagnose a configured build, [verify the baseline offline](#check-the-signed-catalogue-offline), then [check the download](#check-the-download).
+- To diagnose a configured build, [check the baseline and server settings](#check-the-baseline-and-server-settings), then [check the download](#check-the-download).
 - For source builds, [sign the catalogue](#sign-a-catalogue-and-build-the-cli), then [replace the embedded baseline](#replace-the-embedded-baseline-for-source-builds).
 - To try a nonempty catalogue in a repository checkout, [run the local Go test](#try-a-download-with-go).
 
@@ -68,11 +68,13 @@ Applying `@base64` to the whole document encodes file contents twice. The 16 MiB
 
 For source builds, [replace and verify the embedded baseline](#replace-the-embedded-baseline-for-source-builds) now. That procedure needs no server URL or overlay.
 
-### Check the signed catalogue offline
+### Check the baseline and server settings
 
 For publication or a configured build, set `catalogue_url` to the direct HTTPS URL for `catalogue.json` (HTTP 200, no redirects).
 
-Run this check on every revision before publishing. It verifies the signature and reports the signed size and bytes remaining under the 16 MiB limit. The Go overlay (`overlay.json`) substitutes your baseline and settings without editing repository files. `-require-catalogue-server` rejects `null` in `server.json`.
+Before publishing each revision, run the check below. It checks the URL format and verifies the signed embedded baseline without contacting the catalogue server. It reports the signed size and bytes remaining under the 16 MiB limit.
+
+The Go overlay (`overlay.json`) substitutes your baseline and settings without editing repository files. `-require-catalogue-server` rejects `null` in `server.json`.
 
 ```bash
 (

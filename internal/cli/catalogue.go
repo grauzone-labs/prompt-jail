@@ -78,7 +78,7 @@ The command stops on HTTP errors, redirects, certificate failures, other
 request errors and invalid or incomplete downloads. Retry with --offline.
 For "could not finish the request", check your network and proxy settings.
 
-Troubleshooting
+Troubleshooting and who to contact
 %s`, kind, catalogueGuide),
 		Example: example + "\n" + example + " --output json\n" + example + " --offline",
 		RunE: func(cmd *cobra.Command, args []string) error {
