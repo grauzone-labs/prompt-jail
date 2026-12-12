@@ -97,6 +97,9 @@ func TestGatewayEgressRunsWithoutTheAccessFile(t *testing.T) {
 	}
 	path := filepath.Join(t.TempDir(), "access.json")
 	g := startGatewayWithOptions(t, []string{"allowed.example"}, 3, "--access-config", path)
+	if stderr := g.diagnostics(t); !strings.Contains(stderr, "Egress is running. Resolve the error and send SIGHUP to retry inbound access.") {
+		t.Errorf("the gateway did not explain how to open inbound access; stderr: %s", stderr)
+	}
 	addresses, err := g.resolver().LookupNetIP(t.Context(), "ip4", "allowed.example.")
 	if err != nil || len(addresses) != 1 || addresses[0] != netip.MustParseAddr("127.0.0.1") {
 		t.Fatalf("DNS answer with a missing access file = %v, %v", addresses, err)
@@ -161,7 +164,7 @@ func TestGatewayAccessRoutesChangeWhileRunning(t *testing.T) {
 	deadline := time.Now().Add(patience)
 	for {
 		stderr := g.diagnostics(t)
-		if strings.Contains(stderr, "cannot reload inbound access: the access configuration ends before the JSON object is complete\n") {
+		if strings.Contains(stderr, "cannot reload inbound access: the access configuration ends before the JSON object is complete. The previous access policy remains in effect.\n") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -222,7 +225,11 @@ func TestGatewayRelaysUserFacingSSHOnTheAccessPortOnlyWhileEnabled(t *testing.T)
 		conn.Close()
 		t.Fatalf("disabled user-facing SSH returned %d, want 404", status)
 	} else {
+		body, err := io.ReadAll(conn)
 		conn.Close()
+		if err != nil || !strings.Contains(string(body), "User-facing SSH is off for this sandbox.") {
+			t.Errorf("disabled user-facing SSH response = %q, %v; want an explanation that user-facing SSH is off", body, err)
+		}
 	}
 	config.UserFacingSSH = true
 	reloadGatewayAccess(t, g, path, config)
