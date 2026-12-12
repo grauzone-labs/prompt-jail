@@ -51,8 +51,9 @@ What the gateway does:
     that the connection names when it begins, and a plain HTTP connection to
     port 80 of the host in its Host header, if the allow-list holds that
     host. It refuses every other connection.
-  - It passes TLS through unchanged. The optional credential broker accepts
-    Git requests on its own endpoint and opens HTTPS to the connected provider.
+  - It passes TLS through unchanged.
+  - The optional credential broker accepts requests at the Git endpoint and
+    opens HTTPS to the connected Git provider.
 
 The allow-list is a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:
@@ -109,7 +110,7 @@ The default ports are 53 for DNS, 443 for TLS, 80 for plain HTTP and 8081 for
 the optional Git endpoint. With a port of 0 the system chooses a free one for
 each address.
 
-On Linux, enable the credential broker with --broker-providers, --broker-socket,
+On Linux, enable the credential broker with --broker-providers, --broker-socket
 and --broker-audit together. Run "prompt-jail-gateway broker --help" for
 management usage. For the provider file format and examples, see
 https://github.com/grauzone-labs/prompt-jail/blob/main/docs/credential-broker.md

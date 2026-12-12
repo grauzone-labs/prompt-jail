@@ -27,7 +27,7 @@ func (o *brokerOptions) flags(flags *pflag.FlagSet) {
 	flags.StringVar(&o.providers, "broker-providers", "", "Read connected Git providers from a JSON `file`")
 	flags.StringVar(&o.socket, "broker-socket", "", "Listen for credential management at a private Unix socket `path`")
 	flags.StringVar(&o.audit, "broker-audit", "", "Append credential broker events to a private JSON lines `file`")
-	flags.Var((*port)(&o.port), "broker-port", "Accept requests for the credential broker on `port`")
+	flags.Var((*port)(&o.port), "broker-port", "Listen on `port` for the Git endpoint")
 }
 
 func (o brokerOptions) configured() bool { return o.providers != "" }
@@ -70,7 +70,7 @@ const brokerUsage = `Usage:
 
 Run these commands as the gateway user on Linux. Use an absolute socket path.
 put hands over or replaces a token from standard input, with 1 to 4096
-visible ASCII characters. It refuses terminal input.
+visible ASCII characters. It refuses terminals and other character devices.
 delete withdraws the token for a connected Git provider.
 status prints provider and audit status as JSON and warnings on standard error.
 rotate-audit keeps the current file as the .previous archive, starts a new audit
@@ -139,7 +139,7 @@ func putBrokerToken(client *credentialbroker.ManagementClient, id string, stdin 
 	if file, ok := stdin.(*os.File); ok {
 		info, err := file.Stat()
 		if err != nil || info.Mode()&os.ModeCharDevice != 0 {
-			return errors.New("pipe the token on standard input through the management channel")
+			return errors.New("standard input must not be a terminal or device. Pipe the token through the management channel")
 		}
 	}
 	// The channel may append one line ending. Count it separately from the token.

@@ -199,8 +199,8 @@ The gateway reads the allow-list once, when it starts. If a line holds no host n
 - **It does not choose the address of an allowed host.** The name server of the host does: the DNS server that its owner runs, and that says which address belongs to the name. The gateway refuses a few kinds of address that never belong to a host outside: the addresses of its own machine, loopback addresses such as `127.0.0.1`, with which a machine reaches itself, link-local addresses such as `169.254.1.1`, which reach only neighbours on the same network, and the like. The gateway reads the addresses its machine currently has before each connection attempt and again before forwarding any bytes. It tries other candidates if an address has become local. If it cannot read the addresses, it refuses to forward. It does not refuse private addresses such as `10.0.0.1`, because a host in a company network is one you may want to allow. So whoever controls the name server of an allowed host can point its name at a machine in your network. Keeping your workstation and other sandboxes out of an agent's reach is the task of the network around the gateway, which later versions of prompt-jail build.
 - **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
 - **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation in [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md) relies on the surrounding network stopping that traffic.
-- **DNS and forwarding services do not yet record runtime events.** The credential broker writes its Git events to a separate file. [Credential broker audit file](docs/credential-broker.md#audit-file)
-- **Git needs space for its audit records.** The gateway warns before an audit allowance fills and returns 503 for affected requests once it is full. Rotate the audit file to resume. [Credential broker audit file](docs/credential-broker.md#audit-file)
+- **DNS and forwarding services do not yet record runtime events.** The credential broker writes its Git events to a separate file. [Credential broker audit file](docs/credential-broker-audit.md)
+- **Git needs space for its audit records.** The gateway warns before an audit allowance fills and returns 503 for affected requests once it is full. Rotate the audit file to resume. [Credential broker audit file](docs/credential-broker-audit.md)
 
 ## Test
 
@@ -209,9 +209,9 @@ go mod download
 go test ./...
 ```
 
-The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go, Git, and loopback networking on machines without a container runtime or an internet connection.
+The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go, Git and loopback networking on machines without a container runtime or an internet connection.
 
-The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, connection refusals, and the credential broker.
+The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, connection refusals and the credential broker.
 
 The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands. They exercise `doctor` and `setup` with example prerequisite checks, including checks that use temporary folders. Some preview tests construct definitions that the parser would reject and check that the preview escapes their values.
 
@@ -221,7 +221,7 @@ The tests in and below `internal/backend` need none of the real backends. They r
 
 The tests in `internal/gateway` send DNS queries, TLS handshakes and HTTP requests to a gateway listening on loopback with ports chosen by the system. The DNS and forwarding tests use local fakes to record lookups and connection attempts. A loopback DNS server also exercises the gateway's default resolver.
 
-The credential broker tests run Git clone, fetch and push against local HTTPS fixtures with generated tokens. The broker tests in `test/e2e` check refusal events, token status after a restart, and warnings and refusal to forward when audit allowances are exhausted. They also verify that rotating the audit file restores logging while the gateway keeps its tokens in memory.
+The credential broker tests run Git clone, fetch and push against local HTTPS fixtures with generated tokens. The broker tests in `test/e2e` check refusal events, token status after a restart and warnings and refusal to forward when audit allowances are exhausted. They also verify that rotating the audit file restores logging while the gateway keeps its tokens in memory.
 
 The tests in `internal/helper` start the helper as a process of its own, with small test programs as its services, and a few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
 
@@ -245,6 +245,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `internal/commandline` | Exit codes and command-line diagnostics shared by `prompt-jail` and `prompt-jail-gateway`. |
 | `internal/definition` | Definitions: reads one from YAML, checks it against the schema and derives the hosts it needs. |
 | `internal/gateway` | The gateway: DNS answers from the allow-list, and forwarding of TLS and plain HTTP by host name. Its package comment in `doc.go` says what it does and what it does not. |
+| `internal/gateway/audit` | Private audit files, recovery and rotation on the gateway. |
 | `internal/gateway/credentialbroker` | Git requests to connected providers and management of brokered secrets. |
 | `internal/helper` | The helper: it supervises services, acts as the first process of the agent container and serves the management endpoint. |
 | `internal/terminal` | Escaping for text shown in a terminal. |
@@ -253,7 +254,8 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `CONTEXT.md` | The glossary: the words the project uses for its parts. |
 | `docs/adr` | Architecture decision records. |
 | `docs/concept` | The concept document. |
-| `docs/credential-broker.md` | Git provider configuration, remote URLs, live token management and audit file rotation. |
+| `docs/credential-broker.md` | Git provider configuration, remote URLs, live token management and troubleshooting. |
+| `docs/credential-broker-audit.md` | Audit events, capacity, recovery and rotation. |
 | `docs/definitions.md` | The format of a definition and its preview. |
 | `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |
 

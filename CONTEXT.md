@@ -153,7 +153,7 @@ A Git host and organisation that the credential broker is configured to serve. T
 The HTTP address on the gateway that Git in the agent container uses to reach the credential broker.
 
 **Management socket**:
-The private Unix socket inside the gateway through which the gateway commands manage the credential broker.
+The private Unix socket inside the gateway through which the `prompt-jail-gateway broker` commands manage the credential broker.
 
 **Management channel**:
 The path the CLI uses to run commands in a sandbox, copy files in and hand over secrets: the runtime's native exec on the local backends, and SSH through the gateway on Proxmox.
