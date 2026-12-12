@@ -7,11 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/audit"
 )
 
 const (
@@ -79,11 +80,53 @@ type AuditFile struct {
 	warned               auditFaults
 }
 
+// OpenAudit opens one gateway's private audit file for append. The writer
+// refuses events that would exceed AuditFileLimit and retains existing records.
+func OpenAudit(path string, warnings io.Writer) (*AuditFile, error) {
+	file, err := audit.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, errAuditUnreadable
+	}
+	writer := &AuditFile{
+		file:     file,
+		path:     path,
+		warnings: warnings,
+		usage:    newAuditUsage(),
+	}
+	if info.Size() > AuditFileLimit || writer.readUsage() != nil {
+		writer.problem = errAuditUnreadable
+	} else if err := audit.SyncDirectory(path); err != nil {
+		writer.directorySyncPending = true
+	}
+	if writer.problem == nil {
+		for _, allowance := range writer.usage.allowances() {
+			if allowance.Exhausted || allowance.Bytes > allowance.Limit-auditMarkerReserve {
+				count, err := audit.LoadCount(file, allowance.name, allowance.Bytes)
+				allowance.Exhausted = allowance.Exhausted || count > 0
+				allowance.BlockedRequests = count
+				allowance.CountSyncFailed = err != nil
+			}
+		}
+	}
+	if warnings != nil {
+		status := writer.status()
+		status.WriteWarnings(warnings)
+		writer.warned = writer.faults(status.Moved)
+	}
+	return writer, nil
+}
+
 // AuditStatus reports the allowances for each class of Git events.
 type AuditStatus struct {
 	DirectorySyncPending bool                 `json:"directorySyncPending,omitempty"`
 	Moved                bool                 `json:"moved"`
 	ArchivePending       bool                 `json:"archivePending"`
+	ArchiveCheckFailed   bool                 `json:"archiveCheckFailed,omitempty"`
 	Problem              string               `json:"problem,omitempty"`
 	CredentialUse        AuditAllowanceStatus `json:"credentialUse"`
 	DestinationRefusals  AuditAllowanceStatus `json:"destinationRefusals"`
@@ -93,9 +136,10 @@ type AuditStatus struct {
 // AuditAllowanceStatus reports space used, its limit and whether a record
 // failed to fit. An exhausted allowance requires rotation before use resumes.
 type AuditAllowanceStatus struct {
-	Bytes     int64 `json:"bytes"`
-	Limit     int64 `json:"limit"`
-	Exhausted bool  `json:"exhausted"`
+	Bytes           int64 `json:"bytes"`
+	Limit           int64 `json:"limit"`
+	Exhausted       bool  `json:"exhausted"`
+	CountSyncFailed bool  `json:"countSyncFailed,omitempty"`
 	blockedAudit
 }
 
@@ -139,13 +183,32 @@ func (s *AuditStatus) allowances() [3]auditAllowance {
 	}
 }
 
+func (s *AuditStatus) checkArchive(path string) {
+	_, err := os.Lstat(audit.ArchivePath(path))
+	s.ArchivePending = err == nil
+	s.ArchiveCheckFailed = err != nil && !errors.Is(err, os.ErrNotExist)
+}
+
+func (s AuditStatus) rotationHint() string {
+	if s.ArchiveCheckFailed {
+		return "Check access to the audit directory before rotating."
+	}
+	if s.ArchivePending {
+		return "Collect and move the .previous archive aside, then run broker rotate-audit."
+	}
+	return "Run broker rotate-audit to resume."
+}
+
 // WriteWarnings gives the same recovery guidance at startup and on status.
 func (s AuditStatus) WriteWarnings(w io.Writer) {
 	warn := func(message string) {
 		fmt.Fprintf(w, "prompt-jail-gateway: warning: %s\n", message)
 	}
+	if s.ArchiveCheckFailed {
+		warn("Cannot check for an audit archive. Check the audit directory permissions.")
+	}
 	if s.Problem != "" {
-		warn(s.Problem + ". Run broker rotate-audit to preserve the file and resume.")
+		warn(s.Problem + ". " + s.rotationHint())
 	}
 	if s.DirectorySyncPending {
 		warn("Git is unavailable until the audit directory can be synced to disk.")
@@ -154,19 +217,22 @@ func (s AuditStatus) WriteWarnings(w io.Writer) {
 		warn(errAuditMoved.Error())
 	}
 	for _, allowance := range s.allowances() {
-		if warning := allowance.warning(); warning != "" {
+		if allowance.CountSyncFailed {
+			warn(allowance.countWarning())
+		}
+		if warning := allowance.warning(s); warning != "" {
 			warn(warning)
 		}
 	}
 }
 
-func (a auditAllowance) warning() string {
+func (a auditAllowance) warning(s AuditStatus) string {
 	name := strings.ReplaceAll(a.name, "-", " ")
 	switch a.capacity() {
 	case auditNearlyFull:
 		return fmt.Sprintf("the audit allowance for %s is at least 80%% used. Plan a rotation before it fills.", name)
 	case auditFull:
-		return fmt.Sprintf("the audit allowance for %s is full. Run broker rotate-audit to resume.", name)
+		return fmt.Sprintf("the audit allowance for %s is full. %s", name, s.rotationHint())
 	default:
 		return ""
 	}
@@ -208,9 +274,8 @@ func (a *AuditFile) status() AuditStatus {
 		allowance.RecentDestinations = slices.Clone(allowance.RecentDestinations)
 	}
 	status.DirectorySyncPending = a.directorySyncPending
-	status.Moved = a.file != nil && !auditPathMatches(a.file, a.path)
-	_, archiveErr := os.Lstat(a.path + ".previous")
-	status.ArchivePending = !errors.Is(archiveErr, os.ErrNotExist)
+	status.Moved = a.file != nil && !audit.Matches(a.file, a.path)
+	status.checkArchive(a.path)
 	if a.problem != nil {
 		status.Problem = a.problem.Error()
 	}
@@ -253,12 +318,16 @@ type auditFaults struct {
 	moved, pending bool
 }
 
+func (a *AuditFile) faults(moved bool) auditFaults {
+	return auditFaults{a.problem, moved, a.directorySyncPending}
+}
+
 // Call under the writer lock. Emit only new faults, never request details.
 func (a *AuditFile) warnChanges(moved bool) {
 	if a.warnings == nil {
 		return
 	}
-	current := auditFaults{a.problem, moved, a.directorySyncPending}
+	current := a.faults(moved)
 	if current == a.warned {
 		return
 	}
@@ -269,8 +338,19 @@ func (a *AuditFile) warnChanges(moved bool) {
 	if a.problem != nil && a.problem != a.warned.problem {
 		warnings.Problem = a.problem.Error()
 	}
+	warnings.checkArchive(a.path)
 	a.warned = current
 	warnings.WriteWarnings(a.warnings)
+}
+
+func (a *AuditFile) ready(moved bool) error {
+	if a.problem != nil {
+		return a.problem
+	}
+	if moved {
+		return errAuditMoved
+	}
+	return a.retryDirectorySync(audit.SyncDirectory)
 }
 
 func (a *AuditFile) record(event auditEvent) error {
@@ -279,15 +359,9 @@ func (a *AuditFile) record(event auditEvent) error {
 	if a.file == nil {
 		return os.ErrClosed
 	}
-	moved := !auditPathMatches(a.file, a.path)
+	moved := !audit.Matches(a.file, a.path)
 	defer a.warnChanges(moved)
-	if a.problem != nil {
-		return a.problem
-	}
-	if moved {
-		return errAuditMoved
-	}
-	if err := a.retryDirectorySync(syncAuditDirectory); err != nil {
+	if err := a.ready(moved); err != nil {
 		return err
 	}
 	allowance, ok := a.allowance(event)
@@ -295,14 +369,15 @@ func (a *AuditFile) record(event auditEvent) error {
 		return errors.New("unrecognised credential broker audit event")
 	}
 	if allowance.Exhausted {
-		allowance.blockedAudit.add(event)
-		return errAuditAllowanceFull
+		return a.blocked(allowance, event)
 	}
 	if a.warnings != nil {
 		capacity := allowance.capacity()
 		defer func() {
 			if allowance.capacity() != capacity {
-				fmt.Fprintf(a.warnings, "prompt-jail-gateway: warning: %s\n", allowance.warning())
+				var status AuditStatus
+				status.checkArchive(a.path)
+				fmt.Fprintf(a.warnings, "prompt-jail-gateway: warning: %s\n", allowance.warning(status))
 			}
 		}()
 	}
@@ -317,15 +392,17 @@ func (a *AuditFile) record(event auditEvent) error {
 		return a.appendLine(a.file, line, allowance.AuditAllowanceStatus)
 	}
 
-	allowance.Exhausted = true
-	allowance.blockedAudit.add(event)
 	marker, err := auditLine(auditEvent{
 		Version: auditVersion, At: event.At, Event: auditAllowanceFull, Allowance: allowance.name,
 	})
 	if err != nil {
 		return errors.Join(errAuditAllowanceFull, err)
 	}
-	return errors.Join(errAuditAllowanceFull, a.appendLine(a.file, marker, allowance.AuditAllowanceStatus))
+	if err := a.appendLine(a.file, marker, allowance.AuditAllowanceStatus); err != nil && !errors.Is(err, errAuditAllowanceFull) {
+		return errors.Join(errAuditAllowanceFull, err)
+	}
+	allowance.Exhausted = true
+	return a.blocked(allowance, event)
 }
 
 func (a *AuditFile) rotate() (string, error) {
@@ -338,9 +415,17 @@ func (a *AuditFile) rotate() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	next, archive, err := rotateAuditFile(a.file, a.path, summary)
+	next, archive, err := audit.Rotate(a.file, a.path, summary, AuditFileLimit)
 	if next == nil {
-		a.warnChanges(!auditPathMatches(a.file, a.path))
+		a.warnChanges(!audit.Matches(a.file, a.path))
+		switch {
+		case errors.Is(err, audit.ErrMoved):
+			err = errAuditMoved
+		case errors.Is(err, audit.ErrReadOnly):
+			err = errAuditDirectoryReadOnly
+		case errors.Is(err, audit.ErrArchiveExists):
+			err = errAuditArchiveExists
+		}
 		return "", err
 	}
 	a.file.Close()
@@ -363,27 +448,12 @@ func (a *AuditFile) retryDirectorySync(syncDirectory func(string) error) error {
 	return nil
 }
 
-func syncAuditDirectory(path string) error {
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
-}
-
 func auditLine(event auditEvent) ([]byte, error) {
 	data, err := json.Marshal(event)
 	if err != nil {
 		return nil, err
 	}
 	return append(data, '\n'), nil
-}
-
-func auditPathMatches(current *os.File, path string) bool {
-	info, err := os.Lstat(path)
-	opened, statErr := current.Stat()
-	return err == nil && statErr == nil && os.SameFile(info, opened)
 }
 
 type auditAppender interface {

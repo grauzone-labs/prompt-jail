@@ -400,3 +400,82 @@ func TestAuditRotationPreservesBoundedCapacitySummary(t *testing.T) {
 	defer reopened.Close()
 	checkFresh(reopened)
 }
+
+func TestFullAllowanceWarningChecksArchiveSlot(t *testing.T) {
+	var warnings bytes.Buffer
+	path := filepath.Join(t.TempDir(), "events")
+	a, err := OpenAudit(path, &warnings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err := a.rotate(); err != nil {
+		t.Fatal(err)
+	}
+	a.usage.OtherRefusals.Limit = auditMarkerReserve
+	if err := a.record(auditEvent{Event: auditInvalidRequest}); !errors.Is(err, errAuditAllowanceFull) {
+		t.Fatal(err)
+	}
+	var status bytes.Buffer
+	a.status().WriteWarnings(&status)
+	if warnings.String() != status.String() || !strings.Contains(status.String(), "move the .previous archive aside, then run broker rotate-audit") {
+		t.Fatalf("runtime warning %q and status %q must explain collection first", warnings.String(), status.String())
+	}
+}
+
+func TestAuditRestoresBlockedCountAfterAbruptStop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events")
+	a, err := OpenAudit(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.usage.DestinationRefusals.Limit = auditMarkerReserve
+	for range 5 {
+		if err := a.record(auditEvent{Event: auditDestinationRefusal}); !errors.Is(err, errAuditAllowanceFull) {
+			t.Fatal(err)
+		}
+	}
+	if err := a.record(auditEvent{Event: auditMissingToken}); err != nil {
+		t.Fatal(err)
+	}
+	// Lose the process without calling AuditFile.Close or saving a summary.
+	if err := a.file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := OpenAudit(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	if got := restarted.status().DestinationRefusals; got.BlockedRequests != 5 || got.CountSyncFailed {
+		t.Fatalf("count after abrupt stop: %+v", got)
+	}
+	if _, err := restarted.rotate(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !bytes.Contains(data, []byte(`"blockedRequests":5`)) || restarted.status().DestinationRefusals.BlockedRequests != 0 {
+		t.Fatalf("rotation did not consume the checkpoint once: %q, %v", data, err)
+	}
+}
+
+func TestAuditReportsUnavailableCountStorage(t *testing.T) {
+	var warnings bytes.Buffer
+	a, err := OpenAudit(filepath.Join(t.TempDir(), "events"), &warnings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Inject a checkpoint failure without affecting the host filesystem.
+	allowance, _ := a.allowance(auditEvent{Event: auditInvalidRequest})
+	for range 2 {
+		if err := a.blocked(allowance, auditEvent{}); !errors.Is(err, errAuditAllowanceFull) {
+			t.Fatal("checkpoint failure must not admit a request")
+		}
+	}
+	if !a.status().OtherRefusals.CountSyncFailed || strings.Count(warnings.String(), "extended attribute") != 1 {
+		t.Fatalf("missing or repeated count warning: %q", warnings.String())
+	}
+}

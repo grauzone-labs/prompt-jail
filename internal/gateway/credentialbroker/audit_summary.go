@@ -2,7 +2,11 @@ package credentialbroker
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"time"
+
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/audit"
 )
 
 // Only keep validated destinations, bounded even when every request is unique.
@@ -46,6 +50,22 @@ func (s *blockedAudit) add(event auditEvent) {
 	s.RecentDestinations = recent
 }
 
+func (a auditAllowance) countWarning() string {
+	return fmt.Sprintf("the blocked request count for %s may be incomplete after a crash. Check disk space and user extended attribute support.", strings.ReplaceAll(a.name, "-", " "))
+}
+
+// Only the total needs to survive an abrupt stop. A single fixed-size
+// checkpoint per allowance keeps the storage cost independent of traffic.
+func (a *AuditFile) blocked(allowance auditAllowance, event auditEvent) error {
+	allowance.blockedAudit.add(event)
+	err := audit.SaveCount(a.file, allowance.name, allowance.Bytes, allowance.BlockedRequests)
+	if err != nil && !allowance.CountSyncFailed && a.warnings != nil {
+		fmt.Fprintf(a.warnings, "prompt-jail-gateway: warning: %s\n", allowance.countWarning())
+	}
+	allowance.CountSyncFailed = err != nil
+	return errors.Join(errAuditAllowanceFull, err)
+}
+
 // rotationSummary prepares the new file's initial records and byte counts
 // under the writer lock. Only a successful rotation resets the live counts.
 func (a *AuditFile) rotationSummary() ([]byte, AuditStatus, error) {
@@ -84,11 +104,8 @@ func (a *AuditFile) saveBlockedCounts() error {
 		if allowance.BlockedRequests == 0 {
 			continue
 		}
-		if a.problem != nil {
-			return errors.Join(result, a.problem)
-		}
-		if !auditPathMatches(a.file, a.path) {
-			return errors.Join(result, errAuditMoved)
+		if err := a.ready(!audit.Matches(a.file, a.path)); err != nil {
+			return errors.Join(result, err)
 		}
 		line, err := allowance.summaryLine()
 		if err == nil {
