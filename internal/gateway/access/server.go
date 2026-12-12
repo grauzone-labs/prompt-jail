@@ -258,7 +258,7 @@ var (
 // inside a longer label. This covers both tokens during a rejected rotation
 // without keeping the active token in plaintext or relying on letter case.
 func diagnosticHost(host string) string {
-	return possibleToken.ReplaceAllString(host, "<access token>")
+	return possibleToken.ReplaceAllString(host, "<possible access token>")
 }
 
 // Update applies a complete access policy, leaving the previous policy in

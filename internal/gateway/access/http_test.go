@@ -493,9 +493,23 @@ func TestAccessRetargetDiagnosticNamesTheHostButHidesTheToken(t *testing.T) {
 	server := listenAccess(t, config)
 	config.Routes[name] = 9000
 	err := server.Update(config)
-	if err == nil || !strings.Contains(err.Error(), `"<access token>.sandbox.localhost"`) ||
+	if err == nil || !strings.Contains(err.Error(), `"<possible access token>.sandbox.localhost"`) ||
 		strings.Contains(strings.ToLower(err.Error()), strings.ToLower(config.Token)) {
 		t.Error("retarget error should identify the rejected host and redact the token")
+	}
+}
+
+func TestAccessDiagnosticMasksLongLabelsWithoutIdentifyingThemAsTokens(t *testing.T) {
+	for _, tc := range []struct{ host, want string }{
+		{"", ""},
+		{"editor.localhost", "editor.localhost"},
+		{strings.Repeat("a", 31) + ".localhost", strings.Repeat("a", 31) + ".localhost"},
+		{strings.Repeat("a", 32) + ".localhost", "<possible access token>.localhost"},
+		{"prefix-" + testToken + "-suffix.localhost", "<possible access token>.localhost"},
+	} {
+		if diagnosticHost(tc.host) != tc.want {
+			t.Errorf("unexpected diagnostic for a host name of length %d", len(tc.host))
+		}
 	}
 }
 
@@ -509,7 +523,7 @@ func TestAccessRejectedRotationHidesBothTokens(t *testing.T) {
 	for _, port := range []uint16{9090, 0} {
 		config.Routes[name] = port
 		err := server.Update(config)
-		if err == nil || !strings.Contains(err.Error(), `"<access token>.<access token>.localhost"`) ||
+		if err == nil || !strings.Contains(err.Error(), `"<possible access token>.<possible access token>.localhost"`) ||
 			strings.Contains(strings.ToLower(err.Error()), testToken) ||
 			strings.Contains(strings.ToLower(err.Error()), strings.ToLower(replacement)) {
 			t.Errorf("rejected rotation to port %d should hide both tokens in the route diagnostic", port)
