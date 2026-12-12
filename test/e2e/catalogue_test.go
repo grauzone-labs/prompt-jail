@@ -82,10 +82,23 @@ func TestAgentListRequiresAvailable(t *testing.T) {
 	}
 }
 
+func TestCatalogueBuildGuideVerifiesOffline(t *testing.T) {
+	blocks := guideBlocks(t, filepath.Join(repositoryRoot, "docs", "catalogue-build.md"), "json")
+	if len(blocks) != 1 {
+		t.Fatalf("got %d JSON examples in the catalogue build guide, want one", len(blocks))
+	}
+	fixture := newCatalogueFixture(t, []byte(blocks[0]))
+	out := run(t, fixture.buildDir, "prompt-jail", "module", "list", "--offline")
+	if out.exitCode != 0 || out.stderr != "" {
+		t.Errorf("signed example from the catalogue build guide = %v", out)
+	}
+}
+
 func TestConfiguredCatalogueListsOnlyVerifiedDefinitions(t *testing.T) {
-	// These tests use run with a configured binary because promptJail
-	// uses the source baseline and has no catalogue server.
-	fixture := newCatalogueFixture(t)
+	embedded := []byte(`{"purpose":"prompt-jail/catalogue","schema":1,"version":2,"definitions":[` +
+		`{"yaml":"schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\n"},` +
+		`{"yaml":"schema: 1\nkind: agent\nname: offline-agent\nversion: '1'\ndescription: Offline agent\n"}]}`)
+	fixture := newCatalogueFixture(t, embedded)
 	t.Run("verified definitions", fixture.listVerified)
 	t.Run("explicit offline", func(t *testing.T) {
 		before := fixture.requests.Load()
@@ -95,7 +108,7 @@ func TestConfiguredCatalogueListsOnlyVerifiedDefinitions(t *testing.T) {
 		}
 	})
 	t.Run("same version and document", func(t *testing.T) {
-		body := signedResponse(t, fixture.embedded, fixture.embedded, fixture.key)
+		body := signedResponse(t, embedded, embedded, fixture.key)
 		fixture.response.Store(&body)
 		out := run(t, fixture.buildDir, "prompt-jail", "module", "list")
 		if out.exitCode != 0 || !strings.Contains(out.stdout, "Catalogue version 2 (verified download from the catalogue server)") {
@@ -149,14 +162,15 @@ func (fixture *catalogueFixture) listVerified(t *testing.T) {
 type catalogueFixture struct {
 	key      *ecdsa.PrivateKey
 	document []byte
-	embedded []byte
 	response atomic.Pointer[[]byte]
 	requests atomic.Int32
 	buildDir string
 	server   *httptest.Server
 }
 
-func newCatalogueFixture(t *testing.T) *catalogueFixture {
+// Tests using this fixture call run with its configured binary because
+// promptJail uses the source baseline and has no catalogue server.
+func newCatalogueFixture(t *testing.T, embedded []byte) *catalogueFixture {
 	t.Helper()
 	fixture := &catalogueFixture{
 		key: fixtureSigningKey(t),
@@ -207,20 +221,13 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Sign the build guide's example as the baseline. Its entries differ
-	// from the server's so a fallback is visible in the list output.
-	blocks := guideBlocks(t, filepath.Join(repositoryRoot, "docs", "catalogue-build.md"), "json")
-	if len(blocks) != 1 {
-		t.Fatalf("got %d JSON examples in the catalogue build guide, want one", len(blocks))
-	}
-	fixture.embedded = []byte(blocks[0])
 	dir := t.TempDir()
 	server := filepath.Join(dir, "server.json")
 	if err := os.WriteFile(server, settings, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	baseline := filepath.Join(dir, "baseline.json")
-	if err := os.WriteFile(baseline, signedResponse(t, fixture.embedded, fixture.embedded, fixture.key), 0o600); err != nil {
+	if err := os.WriteFile(baseline, signedResponse(t, embedded, embedded, fixture.key), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	roots, err := filepath.Abs(filepath.Join("testdata", "catalogue_roots.go"))

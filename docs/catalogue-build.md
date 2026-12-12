@@ -175,7 +175,7 @@ with [Go and the project dependencies](../README.md#build).
 go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
 ```
 
-Compare the log with the [example document](#catalogue-document).
+The test uses its own catalogue and signing key. Look for these results in the log.
 
 | Test | Result |
 | --- | --- |
