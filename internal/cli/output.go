@@ -65,6 +65,13 @@ type failedReport struct {
 
 func (r *failedReport) Unwrap() error { return r.error }
 
+// A reportWithNextStep adds guidance to the failure message after any
+// reference to the text report. Return "" when no further action is needed.
+type reportWithNextStep interface {
+	result
+	nextStep() string
+}
+
 // encodeResult checks the shape of every command's JSON object. Preserve
 // the original encoding for success and the individual fields for a failed
 // report. Raw messages keep large numbers and nested values intact.

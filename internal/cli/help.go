@@ -2,11 +2,16 @@ package cli
 
 import "github.com/spf13/cobra"
 
+const forcedExitStatus = "The first signal determines the exit code even on a forced exit."
+
 func helpCommand(command string) string { return command + " --help" }
 
 // Keep backend descriptions and URLs as data, never template source.
 // Doctor and setup show installation links after the command options.
 func setPrerequisiteHelp(cmd *cobra.Command, installation, reference string) {
+	if cmd.Annotations == nil {
+		cmd.Annotations = make(map[string]string)
+	}
 	cmd.Annotations["installationHelp"] = installation
 	cmd.SetUsageTemplate(usageTemplate + `{{- .Annotations.installationHelp }}` + "\n" + reference)
 }

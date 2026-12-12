@@ -20,6 +20,7 @@ Exit codes:
     2  the command line was not understood
   130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
   143  interrupted by SIGTERM
+  ` + forcedExitStatus + `
 
 JSON fields for scripts:
   If "backend_checks_available" is false, only shared checks ran. A report

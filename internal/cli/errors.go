@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
-	"github.com/grauzone-labs/prompt-jail/internal/definition"
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
@@ -150,14 +149,14 @@ const (
 var errorCodes = [errorCodeCount]struct{ name, meaning string }{
 	codeUsage:                {"usage", "The command line was not understood."},
 	codeCheckFailed:          {"check_failed", "A check could not determine a prerequisite's status."},
-	codeNoChecks:             {"no_checks", "The workstation and selected backends have no checks."},
+	codeNoChecks:             {"no_checks", "No checks are available for this selection."},
 	codeRepairFailed:         {"repair_failed", "An automatic fix failed."},
 	codePrerequisitesUnmet:   {"prerequisites_unmet", "A prerequisite still needs attention after setup."},
 	codeConfirmationRequired: {"confirmation_required", "Setup needs approval before it can apply fixes."},
 	codeCancelled:            {"cancelled", "Setup was declined or the answer was unusable."},
 	codeInterrupted:          {"interrupted", "A signal stopped the command."},
 	codeDefinitionInvalid:    {"definition_invalid", "The definition has errors."},
-	codeFileUnreadable:       {"file_unreadable", "The definition file could not be read."},
+	codeFileUnreadable:       {"file_unreadable", "The definition could not be read."},
 	codeDryRunUnsupported:    {"dry_run_unsupported", "The command could not honor or verify --dry-run."},
 	codeInternal:             {"internal", "An unexpected error occurred or output failed."},
 }
@@ -212,8 +211,14 @@ func classifyFailure(err error) (errorCode, int) {
 	}
 }
 
-// describeFailure makes all format-specific wording decisions together.
-// Only text can refer to an earlier report or introduce a list with a colon.
+// diagnosticExtras lets an error add format-specific punctuation or
+// guidance without changing its code, message or shared detail lines.
+type diagnosticExtras interface {
+	error
+	extras(outputFormat) (suffix string, details []string)
+}
+
+// describeFailure assembles the diagnostic for either output format.
 func describeFailure(format outputFormat, err error) (diagnostic, int) {
 	code, status := classifyFailure(err)
 	problem := diagnostic{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
@@ -227,7 +232,7 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 				problem.Message += ". See the report above for fixes"
 			}
 		}
-		if report, ok := failed.report.(interface{ nextStep() string }); ok {
+		if report, ok := failed.report.(reportWithNextStep); ok {
 			if next := report.nextStep(); next != "" {
 				problem.Message += ". " + next
 			}
@@ -236,14 +241,12 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 	var detailed *detailedError
 	if errors.As(err, &detailed) {
 		problem.Details = append(problem.Details, detailed.details...)
-		var invalid *definition.InvalidError
-		if format == formatText && len(detailed.details) > 0 && errors.As(detailed.cause, &invalid) {
-			problem.Message += ":"
-		}
 	}
-	var missing *noChecksError
-	if format == formatJSON && errors.As(err, &missing) {
-		problem.Details = append(problem.Details, missing.helpHint())
+	var extra diagnosticExtras
+	if errors.As(err, &extra) {
+		suffix, details := extra.extras(format)
+		problem.Message += suffix
+		problem.Details = append(problem.Details, details...)
 	}
 	var usage *usageError
 	if format == formatText && errors.As(err, &usage) {

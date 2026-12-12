@@ -57,6 +57,15 @@ func (e *noChecksError) helpHint() string {
 	return fmt.Sprintf("See %q.", helpCommand(backendCommand(e.command, e.backend)))
 }
 
+var _ diagnosticExtras = (*noChecksError)(nil)
+
+func (e *noChecksError) extras(format outputFormat) (string, []string) {
+	if format == formatJSON {
+		return "", []string{e.helpHint()}
+	}
+	return "", nil
+}
+
 func (e *noChecksError) confirmationFailure() error {
 	return confirmationRequired(e.Error()+" and setup cannot ask for confirmation in JSON mode",
 		"There is no plan to preview with --dry-run or apply with --yes.", e.helpHint())

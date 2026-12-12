@@ -19,13 +19,14 @@
 //     stderr. In JSON mode, never prompt or write to stderr.
 //   - Return a failedReport to keep an inspection or repair report with
 //     its error. Text reports go to stderr. JSON reports share one object
-//     with the error on stdout (ADR 0024).
+//     with the error on stdout (ADR 0024). Implement reportWithNextStep
+//     on a report to add guidance in both formats.
 //   - Return newUsageError for a command line that was not understood
 //     (exit 2). For other failures use withCode and a code documented in
 //     the root help (exit 1). Uncoded errors such as output failures map
 //     to internal. A detailedError adds one line per detail in both
-//     formats. For noChecksError, JSON also includes a hint in error.details
-//     while text keeps the original one-line diagnostic.
+//     formats. Implement diagnosticExtras for format-specific additions
+//     such as the JSON help hint for missing checks.
 //     Explain what went wrong and name a command that can fix it.
 //   - Honor cancellation of cmd.Context(). An interrupt exits with 130
 //     or 143 and supersedes the command's result (ADR 0025). A command

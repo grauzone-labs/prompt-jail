@@ -105,7 +105,7 @@ func TestInterrupt(t *testing.T) {
 				}
 				if tc.text {
 					_, warning, found := strings.Cut(stderr.String(), "prompt-jail: interrupted again.")
-					if !found || strings.HasSuffix(warning, ".\n") || strings.Count(warning, "\n") != 1 || !strings.Contains(warning, "A fix may be incomplete") ||
+					if !found || !strings.HasSuffix(warning, ".\n") || strings.Count(warning, "\n") != 1 || !strings.Contains(warning, "A fix may be incomplete") ||
 						!strings.Contains(warning, "Wait for any installer") || !strings.Contains(warning, "prompt-jail setup --backend podman --dry-run") {
 						t.Errorf("missing forced exit guidance: %s", &stderr)
 					}
@@ -116,6 +116,9 @@ func TestInterrupt(t *testing.T) {
 			if tc.text {
 				if stdout.Len() != 0 {
 					t.Errorf("unexpected stdout %s", &stdout)
+				}
+				if !strings.Contains(stderr.String(), preview+"\".\n") {
+					t.Errorf("expected a complete sentence for preview advice: %s", &stderr)
 				}
 				if tc.point == duringPrompt {
 					if !strings.Contains(stderr.String(), "[y/N]") || !strings.Contains(stderr.String(), "No fixes were applied") ||

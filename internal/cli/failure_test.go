@@ -119,6 +119,13 @@ func TestJSONFailures(t *testing.T) {
 		if len(fields) < 2 {
 			t.Fatalf("missing code or meaning in help: %q", line)
 		}
+		// The definition file is sandbox.yaml. Preview reads a component definition.
+		if fields[0] == "file_unreadable" && strings.Join(fields[1:], " ") != "The definition could not be read." {
+			t.Errorf("want the preview error to refer to a definition: %s", line)
+		}
+		if fields[0] == "no_checks" && !strings.Contains(line, "No checks are available") {
+			t.Errorf("want the availability of checks explained: %s", line)
+		}
 		listed = append(listed, fields[0])
 	}
 	slices.Sort(listed)
@@ -133,6 +140,15 @@ func TestJSONFailures(t *testing.T) {
 	slices.Sort(defined)
 	if !slices.Equal(defined, codes) || !slices.Equal(defined, listed) {
 		t.Errorf("help lists %q and tests cover %q, want %q", listed, codes, defined)
+	}
+}
+
+func TestHelpExplainsForcedExitStatus(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"setup", "--help"}} {
+		help := strings.Join(strings.Fields(execute(args).stdout), " ")
+		if !strings.Contains(help, "The first signal determines the exit code") {
+			t.Errorf("%v does not explain which signal determines the exit code", args)
+		}
 	}
 }
 

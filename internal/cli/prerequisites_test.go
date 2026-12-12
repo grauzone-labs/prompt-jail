@@ -774,3 +774,13 @@ func TestSetupAssignsAnOutcomeWhenTheRepairStops(t *testing.T) {
 		t.Errorf("finished repair has outcome %q", got)
 	}
 }
+
+func TestPrerequisiteHelpDoesNotDependOnDryRunRegistration(t *testing.T) {
+	for _, cmd := range []*cobra.Command{{}, readOnly(&cobra.Command{})} {
+		hadDeclaration := declared(cmd, readOnlyAnnotation)
+		setPrerequisiteHelp(cmd, "links", "")
+		if cmd.Annotations["installationHelp"] != "links" || declared(cmd, readOnlyAnnotation) != hadDeclaration {
+			t.Errorf("installation help lost or changed the command declaration: %v", cmd.Annotations)
+		}
+	}
+}

@@ -157,9 +157,24 @@ func unreadableDefinition(path string, err error) error {
 	return withCode(codeFileUnreadable, fmt.Errorf("cannot read the definition %q: %w", path, err))
 }
 
+// definitionProblems introduces the list of validation problems in text.
+// In JSON the message stands alone beside the details array.
+type definitionProblems struct{ *detailedError }
+
+var _ diagnosticExtras = (*definitionProblems)(nil)
+
+func (e *definitionProblems) Unwrap() error { return e.detailedError }
+
+func (e *definitionProblems) extras(format outputFormat) (string, []string) {
+	if format == formatText && len(e.details) > 0 {
+		return ":", nil
+	}
+	return "", nil
+}
+
 // invalidDefinition reports the problems of the file at path, the first
 // problemsShown of them line by line.
-func invalidDefinition(path string, invalid *definition.InvalidError) *detailedError {
+func invalidDefinition(path string, invalid *definition.InvalidError) *definitionProblems {
 	problems := invalid.Problems
 	summary := fmt.Sprintf("%q is not a valid definition (%s reported)", path, counted(len(problems), "problem"))
 	var details []string
@@ -170,7 +185,7 @@ func invalidDefinition(path string, invalid *definition.InvalidError) *detailedE
 		}
 		details = append(details, problem.String())
 	}
-	return &detailedError{summary: summary, details: details, cause: invalid}
+	return &definitionProblems{&detailedError{summary: summary, details: details, cause: invalid}}
 }
 
 // counted writes a number of things: "1 problem", "2 problems".

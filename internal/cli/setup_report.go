@@ -28,7 +28,7 @@ type interruptedSetupReport struct {
 }
 
 func remainingFixes(name string) string {
-	return fmt.Sprintf("See what remains with %q", setupPreviewCommand(name))
+	return fmt.Sprintf("See what remains with %q.", setupPreviewCommand(name))
 }
 
 func (r *setupRun) interruptFailure(cause error) error {
@@ -72,6 +72,8 @@ func (r *setupRun) complete(observed setupInspection) (setupResult, error) {
 	}
 	return report, nil
 }
+
+var _ reportWithNextStep = setupResult{}
 
 func (r setupResult) nextStep() string {
 	if !r.newRepair {

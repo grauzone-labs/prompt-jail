@@ -116,8 +116,8 @@ Every command follows the same rules:
 | Options starting with `-test.` | The CLI rejects words such as `-test.v` anywhere before the `--` separator so a copied or mistyped option cannot go unnoticed. For a file whose name starts with `-test.`, prefix it with `./` or use the separator, as in `prompt-jail definition preview -- -test.yaml`. |
 | Help with examples | `prompt-jail help [command]` and `prompt-jail [command] --help` show what a command does, examples and its options. Help is always plain text. |
 | Errors | In text mode, errors and failure reports go to stderr and stdout stays empty. An error explains what went wrong and names a command that can fix it when one is available. An invalid command line points to the relevant help. JSON failures include an `error` object alongside any report fields, with a stable `code`, a `message` and a `details` array of strings (empty if none). See `prompt-jail --help` for all codes. |
-| Ctrl-C | Press Ctrl-C to stop the command. In JSON mode, the error code is `interrupted`. Press Ctrl-C again to force an immediate exit, which can leave output empty or incomplete in either mode. SIGTERM works the same way, as does Ctrl-Break on Windows. |
-| Exit codes | `0` means success and `1` means failure. `2` means the command line was not understood and nothing ran. Ctrl-C (SIGINT) gives `130`. On Windows, Ctrl-Break also gives `130`. SIGTERM gives `143`. |
+| Ctrl-C | Press Ctrl-C to stop the command. In JSON mode, the error code is `interrupted`. Press Ctrl-C again to force an immediate exit, which can leave output empty or incomplete in either mode. A forced exit keeps the exit code of the first signal. SIGTERM works the same way, as does Ctrl-Break on Windows. |
+| Exit codes | `0` means success and `1` means failure. `2` means the command line was not understood and nothing ran. Ctrl-C (SIGINT) gives `130`. On Windows, Ctrl-Break also gives `130`. SIGTERM gives `143`. If two signals arrive, the first determines the exit code. |
 
 In these examples, `version` succeeds with exit code 0, `doctor` reports `no_checks` and exits 1, and the mistyped `versio` exits 2.
 
@@ -177,7 +177,7 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --allow-list bin/allow-list.txt \
     --dns-port 1053 --tls-port 8443 --http-port 8080
 ```
 
-The gateway prints what it allows and where it listens, and runs until you stop it with Ctrl+C. In this example it prints nothing for the connections it forwards or refuses.
+The gateway prints what it allows and where it listens, and runs until you stop it with Ctrl-C. In this example it prints nothing for the connections it forwards or refuses.
 
 ```text
 Allowing 1 host name.
@@ -418,7 +418,7 @@ curl --noproxy '*' -i --user prompt-jail http://editor.sandbox.localhost:7000/
 curl --noproxy '*' -i --user prompt-jail http://editor-next.sandbox.localhost:7000/
 ```
 
-In the second terminal, run `kill -TERM "$gateway_pid"` and `wait "$gateway_pid"`, then remove the private access configuration with `rm -r -- "$demo_access"`. In the first terminal, stop the sample service with Ctrl+C and run `rm -r -- "$demo_site"`.
+In the second terminal, run `kill -TERM "$gateway_pid"` and `wait "$gateway_pid"`, then remove the private access configuration with `rm -r -- "$demo_access"`. In the first terminal, stop the sample service with Ctrl-C and run `rm -r -- "$demo_site"`.
 
 #### Tailscale access
 
@@ -546,7 +546,7 @@ The tests in `internal/gateway/access` check the workstation listener, resource 
 
 Most tests in `internal/helper` start the helper as a separate process with small test programs as its services. Some run the helper's code inside an isolated test process so they can control when a check finishes or when the helper reads a child's exit status. A few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
 
-Three tests in `internal/gateway` are fuzz tests of the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, let Go search for new inputs that break it, until you stop it with Ctrl+C.
+Three tests in `internal/gateway` are fuzz tests of the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, let Go search for new inputs that break it, until you stop it with Ctrl-C.
 
 Two fuzz tests in `internal/gateway/access` cover requests from the workstation. Run `go test -run '^$' -fuzz '^FuzzAccessRequestTarget$' ./internal/gateway/access` for request targets, or replace `FuzzAccessRequestTarget` with `FuzzAccessBrowserOrigin` for browser origins.
 
