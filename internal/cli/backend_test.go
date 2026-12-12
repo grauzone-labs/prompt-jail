@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `See "prompt-jail doctor --help" for "prompt-jail doctor" options.
+const noDoctorChecksHint = `With no prerequisite checks, "prompt-jail doctor" exits 1.
 `
 
 // These backends are made up, so that the list also shows what the
@@ -170,6 +170,8 @@ func TestHelpOfTheBackendCommandsExplainsItsWords(t *testing.T) {
 			"Your\nworkstation is the machine you run prompt-jail on",
 			"Readiness includes the shared workstation checks",
 			"the backend has no checks of its own",
+			"Both reasons for unknown take precedence over needs setup.",
+			"even if a shared prerequisite is missing",
 		}},
 	} {
 		help := execute(tc.args)
@@ -198,6 +200,7 @@ func TestBackendReadiness(t *testing.T) {
 		{"shared error", []backend.PrerequisiteCheck{broken}, []backend.PrerequisiteCheck{missing}, "unknown", "prompt-jail setup --backend podman"},
 		{"backend error", []backend.PrerequisiteCheck{missing}, []backend.PrerequisiteCheck{broken}, "unknown", "prompt-jail setup --backend podman"},
 		{"no checks", []backend.PrerequisiteCheck{ok}, nil, "unknown", "prompt-jail doctor"},
+		{"missing shared prerequisite without backend checks", []backend.PrerequisiteCheck{missing}, nil, "unknown", "prompt-jail doctor"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := knownBackends()
@@ -246,12 +249,12 @@ func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
 	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
 	if got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") ||
-		!strings.HasSuffix(got.stdout, "See \"prompt-jail setup --help\" for \"prompt-jail setup --backend podman\" options.\n") {
+		!strings.HasSuffix(got.stdout, "With no prerequisite checks, \"prompt-jail setup --backend podman\" exits 1.\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 	help := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"setup", "--help"})
 	if help.exitCode != 0 || !strings.Contains(help.stdout, "No prerequisite checks are available for podman, proxmox.") {
-		t.Error("the suggested command should identify only the backends with no checks")
+		t.Error("setup help should name only the backends with no checks")
 	}
 }
 
@@ -274,14 +277,14 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 
 func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	registry := prerequisiteRegistry{backends: knownBackends()}
-	for _, tc := range []struct{ system, command, help string }{
-		{"linux", "prompt-jail setup --backend podman", "prompt-jail setup --help"},
-		{"windows", "prompt-jail setup --backend wslc", "prompt-jail setup --help"},
-		{"darwin", "prompt-jail doctor", "prompt-jail doctor --help"},
+	for _, tc := range []struct{ system, command string }{
+		{"linux", "prompt-jail setup --backend podman"},
+		{"windows", "prompt-jail setup --backend wslc"},
+		{"darwin", "prompt-jail doctor"},
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `See "` + tc.help + `" for "` + tc.command + `" options.`
+			hint := `With no prerequisite checks, "` + tc.command + `" exits 1.`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])

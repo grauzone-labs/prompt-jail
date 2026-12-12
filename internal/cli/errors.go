@@ -34,14 +34,14 @@ func newUsageError(cmd *cobra.Command, format string, args ...any) *usageError {
 	}
 }
 
-// detailedError carries a failure code, its explanation and an optional
-// command for further help. A zero code inherits the cause's classification.
+// detailedError carries a failure code, a summary and its detail lines.
+// A zero code inherits the cause's classification.
 type detailedError struct {
-	code        errorCode
-	summary     string
-	details     []string
-	helpCommand string
-	cause       error
+	code           errorCode
+	summary        string
+	details        []string
+	introducesList bool
+	cause          error
 }
 
 func (e *detailedError) Error() string { return e.summary }
@@ -152,8 +152,6 @@ const (
 // is reserved for an error that inherits its classification from its cause.
 var errorCodes = [errorCodeCount]struct {
 	name, meaning string
-	// Text mode introduces a definition's list of problems with a colon.
-	detailSuffix string
 }{
 	codeUsage:                {name: "usage", meaning: "The command line was not understood."},
 	codeCheckFailed:          {name: "check_failed", meaning: "A check could not determine a prerequisite's status."},
@@ -163,7 +161,7 @@ var errorCodes = [errorCodeCount]struct {
 	codeConfirmationRequired: {name: "confirmation_required", meaning: "Setup cannot ask for confirmation."},
 	codeCancelled:            {name: "cancelled", meaning: "Setup was declined or the answer was unusable."},
 	codeInterrupted:          {name: "interrupted", meaning: "A signal stopped the command."},
-	codeDefinitionInvalid:    {name: "definition_invalid", meaning: "The definition has errors.", detailSuffix: ":"},
+	codeDefinitionInvalid:    {name: "definition_invalid", meaning: "The definition has errors."},
 	codeFileUnreadable:       {name: "file_unreadable", meaning: "The definition could not be read."},
 	codeDryRunUnsupported:    {name: "dry_run_unsupported", meaning: "The command could not honor or verify --dry-run."},
 	codeInternal:             {name: "internal", meaning: "An unexpected error occurred or output failed."},
@@ -196,7 +194,7 @@ func withCode(code errorCode, err error) error {
 	var detail *detailedError
 	if errors.As(err, &detail) {
 		failure.details = detail.details
-		failure.helpCommand = detail.helpCommand
+		failure.introducesList = detail.introducesList
 	}
 	return failure
 }
@@ -238,12 +236,9 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 		problem.Details = append(problem.Details, detail.details...)
 	}
 
-	if format == formatJSON && detail != nil && detail.helpCommand != "" {
-		problem.Details = append(problem.Details, fmt.Sprintf("See %q.", detail.helpCommand))
-	}
 	if format == formatText {
-		if len(problem.Details) != 0 {
-			problem.Message += errorCodes[code].detailSuffix
+		if detail != nil && detail.introducesList && len(detail.details) != 0 {
+			problem.Message += ":"
 		}
 		if guidance.textReference != "" {
 			problem.Message += ". " + guidance.textReference

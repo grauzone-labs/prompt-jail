@@ -98,9 +98,6 @@ func TestClassifyingAnErrorPreservesItsDetails(t *testing.T) {
 		err := withCode(code, &detailedError{summary: "failed", details: []string{"first", "second"}})
 		printError(&stderr, err)
 		want := "prompt-jail: failed"
-		if code == codeDefinitionInvalid {
-			want += ":"
-		}
 		if stderr.String() != want+"\n  first\n  second\n" {
 			t.Errorf("%s changed the diagnostic: %q", errorCodes[code].name, stderr.String())
 		}

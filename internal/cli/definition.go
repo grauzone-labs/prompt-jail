@@ -166,7 +166,8 @@ func invalidDefinition(path string, invalid *definition.InvalidError) error {
 		details = append(details, issue.String())
 	}
 	return &detailedError{
-		code: codeDefinitionInvalid, summary: summary, details: details, cause: invalid,
+		code: codeDefinitionInvalid, summary: summary, cause: invalid,
+		introducesList: true, details: details,
 	}
 }
 

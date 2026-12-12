@@ -313,13 +313,13 @@ func TestJSONSetupExplainsWhenNoPlanCanBePreviewed(t *testing.T) {
 	}
 }
 
-func TestNoChecksGuidanceOnlyInJSON(t *testing.T) {
+func TestNoChecksKeepsTheSameDiagnosticInBothFormats(t *testing.T) {
 	for _, tc := range []struct {
-		args          []string
-		help, message string
+		args    []string
+		message string
 	}{
-		{[]string{"doctor"}, "prompt-jail doctor --help", "this version has no prerequisite checks"},
-		{[]string{"setup", "--backend", "wslc", "--yes"}, "prompt-jail setup --help", "this version has no prerequisite checks for wslc"},
+		{[]string{"doctor"}, "this version has no prerequisite checks"},
+		{[]string{"setup", "--backend", "wslc", "--yes"}, "this version has no prerequisite checks for wslc"},
 	} {
 		got := executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), tc.args)
 		if got.exitCode != 1 || got.stderr != "prompt-jail: "+tc.message+"\n" || got.stdout != "" {
@@ -329,8 +329,8 @@ func TestNoChecksGuidanceOnlyInJSON(t *testing.T) {
 		doc := requireFailure(t, got, "no_checks", 1)
 		var problem diagnostic
 		if err := json.Unmarshal(doc["error"], &problem); err != nil || problem.Message != tc.message ||
-			len(problem.Details) != 1 || !strings.Contains(problem.Details[0], tc.help) {
-			t.Errorf("want the same message plus %q in details: %s", tc.help, got.stdout)
+			problem.Details == nil || len(problem.Details) != 0 {
+			t.Errorf("want the same message and an empty details array: %s", got.stdout)
 		}
 	}
 }
@@ -484,7 +484,7 @@ func TestEarlyScanHasNoShortOptionsThatConsumeValues(t *testing.T) {
 }
 
 func TestOnlyOutermostDiagnosticSuppliesDetails(t *testing.T) {
-	inner := newNoChecksError("doctor", "")
+	inner := &detailedError{code: codeNoChecks, summary: noChecksMessage, details: []string{"inner detail"}}
 	err := fmt.Errorf("setup: %w", &detailedError{
 		summary: "inspection failed",
 		details: []string{"see the setup plan"},
@@ -539,11 +539,15 @@ func TestFailurePreservesReportFields(t *testing.T) {
 	}
 }
 
-func TestNoChecksCanBeRenderedInBothFormats(t *testing.T) {
-	err := newNoChecksError("doctor", "podman")
-	text, _ := describeFailure(formatText, err)
-	doc, _ := describeFailure(formatJSON, err)
-	if len(text.Details) != 0 || !slices.Equal(doc.Details, []string{`See "prompt-jail doctor --help".`}) || text.Message != doc.Message {
-		t.Errorf("want only JSON to add the help command: text %+v, JSON %+v", text, doc)
+func TestJSONDetailsMatchRecordedDetailLines(t *testing.T) {
+	for _, err := range []error{newNoChecksError("podman"), noPlanToApprove("podman")} {
+		var detail *detailedError
+		if !errors.As(err, &detail) {
+			t.Fatalf("expected a detailed failure for %v", err)
+		}
+		doc, _ := describeFailure(formatJSON, err)
+		if doc.Details == nil || !slices.Equal(doc.Details, detail.details) {
+			t.Errorf("%s: got %q, want exactly %q", doc.Code, doc.Details, detail.details)
+		}
 	}
 }

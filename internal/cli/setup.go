@@ -133,7 +133,7 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 
 // checkRequest enforces JSON approval first, even if no checks apply.
 // Neither decision runs a check or constructs a plan.
-func (setup setupCommand) checkRequest(command string, selected backendRegistration) error {
+func (setup setupCommand) checkRequest(selected backendRegistration) error {
 	available := setup.registry.hasChecks(selected)
 	if setup.options.output == formatJSON && !setup.options.dryRun && !setup.yes {
 		if !available {
@@ -142,7 +142,7 @@ func (setup setupCommand) checkRequest(command string, selected backendRegistrat
 		return missingSetupApproval()
 	}
 	if !available {
-		return newNoChecksError(command, selected.Name)
+		return newNoChecksError(selected.Name)
 	}
 	return nil
 }
@@ -153,13 +153,10 @@ func missingSetupApproval() error {
 
 // Avoid recommending --yes or --dry-run when neither can produce a plan.
 func noPlanToApprove(name string) error {
-	return &detailedError{
-		code:    codeConfirmationRequired,
-		summary: "setup cannot ask for confirmation in JSON mode",
-		details: []string{fmt.Sprintf("%s for %s, so --dry-run and --yes would both return %s.",
-			capitalised(noChecksMessage), name, errorCodes[codeNoChecks].name)},
-		helpCommand: helpCommand("prompt-jail setup"),
-	}
+	return confirmationRequired("setup cannot ask for confirmation in JSON mode",
+		fmt.Sprintf("%s for %s, so --dry-run and --yes would both return %s.",
+			capitalised(noChecksMessage), name, errorCodes[codeNoChecks].name),
+		fmt.Sprintf("See %q.", helpCommand(backendCommand("setup", ""))))
 }
 
 // approve shows the plan before asking. JSON mode cannot prompt, even
@@ -182,7 +179,7 @@ func (setup setupCommand) approve(cmd *cobra.Command, plan setupPlan) error {
 
 func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration, state *interruptState) error {
 	ctx := cmd.Context()
-	if err := setup.checkRequest(cmd.Name(), selected); err != nil {
+	if err := setup.checkRequest(selected); err != nil {
 		return err
 	}
 	changes := newSetupRun(selected.Name)

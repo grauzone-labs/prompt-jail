@@ -136,11 +136,12 @@ Readiness includes the shared workstation checks and the backend's checks.
   needs setup  A prerequisite is missing or outdated.
   unknown      A check reported ERROR or the backend has no checks of its own.
 
-An ERROR result takes precedence over missing or outdated prerequisites.
+Both reasons for unknown take precedence over needs setup. A backend with
+no checks of its own stays unknown even if a shared prerequisite is missing.
 The command exits 0 for all three results. When no backend is ready,
 the last line in text mode points to setup for the default backend, or
 to doctor on systems without a default. If no prerequisite checks apply
-to that selection, the line also shows how to look up the command options.
+to that selection, the line explains why the command exits 1.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -230,19 +231,19 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 }
 
 // readinessHint gives the last line to show when no backend is ready.
-// Point to help when the suggested command cannot run any checks.
+// Do not recommend running a command that has no checks for this selection.
 func readinessHint(registry prerequisiteRegistry, operatingSystem string) string {
-	name, backendName, purpose := "doctor", "", "check prerequisites"
+	command, backendName, purpose := "doctor", "", "check prerequisites"
 	backends := registry.backends
 	if selected, ok := defaultSetupBackend(backends, operatingSystem); ok {
-		name, backendName, purpose = "setup", selected.Name, "review available fixes"
+		command, backendName, purpose = "setup", selected.Name, "review available fixes"
 		backends = []backendRegistration{selected}
 	}
-	command := backendCommand(name, backendName)
+	line := backendCommand(command, backendName)
 	if !registry.hasChecks(backends...) {
-		return fmt.Sprintf("See %q for %q options.", helpCommand("prompt-jail "+name), command)
+		return fmt.Sprintf("With no prerequisite checks, %q exits 1.", line)
 	}
-	return fmt.Sprintf("Run %q to %s.", command, purpose)
+	return fmt.Sprintf("Run %q to %s.", line, purpose)
 }
 
 // text lays out a table with one line for every backend and one column for

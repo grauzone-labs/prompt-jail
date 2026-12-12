@@ -49,16 +49,11 @@ func backendCommand(command, name string) string {
 	return line
 }
 
-// newNoChecksError identifies the help page for the requested selection.
-func newNoChecksError(command, name string) error {
-	message := noChecksMessage
-	if name != "" {
-		message += " for " + name
+func newNoChecksError(name string) error {
+	if name == "" {
+		return errNoPrerequisiteChecks
 	}
-	return &detailedError{
-		summary: message, cause: errNoPrerequisiteChecks,
-		helpCommand: helpCommand("prompt-jail " + command),
-	}
+	return fmt.Errorf("%w for %s", errNoPrerequisiteChecks, name)
 }
 
 // hasChecks reports whether the selection includes any checks, without
