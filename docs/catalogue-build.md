@@ -15,10 +15,14 @@ With [Go and project dependencies](../README.md#build), run this local HTTPS tes
 go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
 ```
 
-| Test | Result |
+| Subtest | Expected result |
 | --- | --- |
 | `verified_definitions` | Downloaded version 3 lists `test-agent`. |
 | `explicit_offline` | Version 2 lists `offline-agent` and `offline-module` without a request. |
+| `same_version_and_document` | The CLI accepts a new signature on the unchanged version 2 document. |
+| `reject_tampering` | Changing the YAML, a lockfile or a file named by a step invalidates the signature. |
+| `reject_invalid_responses` | The CLI rejects invalid definitions, missing or extra files and older revisions. |
+| `reject_untrusted_TLS` | An untrusted certificate stops the download. An explicit `--offline` retry succeeds. |
 | `fallback` | After the server stops, version 2 appears with a warning and `"fallback":true`. |
 
 ## Sign a catalogue and build the CLI
@@ -156,7 +160,7 @@ Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build
 
 Use the signed `catalogue.json` and independently trusted `cosign.pub` in `catalogue_dir` from [the signing instructions](#sign-a-catalogue-and-build-the-cli). Run the commands from the repository root.
 
-Leave `internal/catalogue/server.json` set to `null`. Copy the signed `catalogue.json` to `internal/catalogue/baseline.json`. To change keys, print the independently trusted public key as base64-encoded DER.
+Leave `internal/catalogue/server.json` set to `null`. Replace the baseline with `cp "${catalogue_dir:?}/catalogue.json" internal/catalogue/baseline.json`. To change keys, print the independently trusted public key as base64-encoded DER.
 
 ```bash
 (
