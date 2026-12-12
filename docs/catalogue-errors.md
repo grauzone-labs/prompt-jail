@@ -1,6 +1,6 @@
 # Catalogue errors and warnings
 
-A [list command](catalogue.md) with a [warning](#connection-warnings) already shows the baseline. For [download errors](#download-errors), retry with `--offline`. If that fails, see [build errors](#build-errors).
+A [list command](catalogue.md) with a [warning](#connection-warnings) already shows the baseline. For [download errors](#download-errors) or [rejected catalogues](#rejected-catalogues), retry with `--offline`. If that fails, see [build errors](#build-errors).
 
 Your **CLI provider** distributed your copy of `prompt-jail`. The **catalogue publisher** serves signed revisions. If you’re unsure who publishes the signed catalogue, ask your CLI provider. For **network support**, contact whoever manages your network or proxy.
 
@@ -30,7 +30,7 @@ Report other HTTP codes from the server to the catalogue publisher and from the 
 
 ## Rejected catalogues
 
-Send the catalogue publisher the full error and `prompt-jail version` output. Names and numbers are examples.
+Use `--offline` to list the verified baseline. Send the catalogue publisher the full error and `prompt-jail version` output. Names and numbers are examples.
 
 - **Files** — `the file "requirements.txt" is missing`, `no step references the file "extra"` or `the catalogue contains a file that no step references`.
 - **Definitions** — `catalogue definition 1 is invalid` or `catalogue defines module "example" more than once`.
@@ -53,4 +53,6 @@ Request a corrected build from your CLI provider. If you built the CLI, check th
 
 ## Proxy settings and time limits
 
-The CLI uses `HTTPS_PROXY` and `NO_PROXY` or their lowercase forms. Connection, TLS and headers each have a five-second limit. The full request, including the proxy tunnel and response body, has one minute.
+The CLI reads `HTTPS_PROXY` and `NO_PROXY` or their lowercase forms. On Windows it ignores system proxy settings. If your network requires a proxy, set `HTTPS_PROXY` in the shell that runs the CLI.
+
+Connection, TLS and headers each have a five-second limit. The full request, including the proxy tunnel and response body, has one minute.

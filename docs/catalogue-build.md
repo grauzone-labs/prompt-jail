@@ -6,7 +6,7 @@ This guide is for maintainers who sign catalogues or build the CLI. To explore t
 
 Use UTF-8 JSON with the purpose and schema shown below, a positive integer version and a definitions array. The CLI rejects unknown fields, duplicate keys and repeated kind/name pairs.
 
-Keep serving schema 1 for `agent list --available` and `module list`. One option is a separate URL per schema. The URL is built into the CLI, so changing it requires a new CLI build.
+This CLI’s `agent list --available` and `module list` reject newer schemas. When publishing a new schema, keep serving schema 1 at the existing URL. One option is a separate URL per schema. Changing the built-in URL requires a new CLI build.
 
 ```json
 {
