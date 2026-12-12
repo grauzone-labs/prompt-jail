@@ -39,6 +39,7 @@ type interruptScenario struct {
 	point            interruptPoint
 	wrapCancellation bool
 	repairError      bool
+	panicOnStop      bool
 	flagValue        bool
 }
 
@@ -46,14 +47,8 @@ type interruptScenario struct {
 // root, run the single and double Ctrl-C cases with the following command.
 // go test -count=1 -v -run '^TestInterrupt$/^setup-(twice-)?text$' ./internal/cli
 //
-// To press the keys yourself, build the test binary and run it in a terminal.
-// Press Ctrl-C at each prompt. Both runs should exit 130. The prompts come
-// from the fake repair, which makes no changes to the workstation.
-//
-//	tmp=$(mktemp -d)
-//	go test -c -o "$tmp/cli.test" ./internal/cli
-//	PROMPT_JAIL_INTERRUPT_TEST=manual-setup-text "$tmp/cli.test" -test.run=^TestInterrupt$
-//	PROMPT_JAIL_INTERRUPT_TEST=manual-setup-twice-text "$tmp/cli.test" -test.run=^TestInterrupt$
+// For the manual runs in the README's "Test setup in a Linux terminal"
+// section, the fake repair waits for keystrokes instead of signalling itself.
 //
 // Signal only a subprocess. A missing handler or a forced exit must not
 // stop the test runner. The parent and child select the same table row.
@@ -62,6 +57,8 @@ func TestInterrupt(t *testing.T) {
 	for _, tc := range []interruptScenario{
 		{name: "doctor-twice-text", signal: syscall.SIGINT, exit: 130, point: duringDoctor, text: true, twice: true},
 		{name: "doctor-json", signal: syscall.SIGINT, exit: 130, point: duringDoctor},
+		{name: "setup-panic-json", signal: syscall.SIGINT, exit: 130, panicOnStop: true},
+		{name: "setup-term-panic-json", signal: syscall.SIGTERM, exit: 143, panicOnStop: true},
 		{name: "setup-json", signal: syscall.SIGINT, exit: 130},
 		{name: "setup-initial-json", signal: syscall.SIGINT, exit: 130, point: duringInitialCheck},
 		{name: "setup-wrapped-json", signal: syscall.SIGINT, exit: 130, wrapCancellation: true},
@@ -156,6 +153,9 @@ func TestInterrupt(t *testing.T) {
 			if !strings.Contains(string(doc["error"]), "restart may be needed") {
 				t.Errorf("missing uncertain restart warning: %s", &stdout)
 			}
+			if tc.panicOnStop && (strings.Contains(stdout.String(), "sensitive repair data") || !strings.Contains(string(doc["error"]), "This is a bug")) {
+				t.Errorf("missing safe panic diagnostic: %s", &stdout)
+			}
 			if tc.repairError && !strings.Contains(string(doc["error"]), "partial installation") {
 				t.Errorf("repair diagnostic missing: %s", &stdout)
 			}
@@ -227,6 +227,9 @@ func interruptCommand(tc interruptScenario, manual bool) int {
 						return errors.New("partial installation")
 					}
 					interrupt(ctx)
+					if tc.panicOnStop {
+						panic("sensitive repair data")
+					}
 					if tc.repairError {
 						return errors.New("partial installation")
 					}

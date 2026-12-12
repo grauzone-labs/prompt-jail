@@ -4,9 +4,9 @@ status: accepted
 
 # An interrupt cancels the running repair and reports step outcomes without a recheck
 
-A user who presses Ctrl-C during `setup` wants to stop and learn what changed. The CLI cancels the command's context on the first SIGINT or SIGTERM. A running repair receives the cancellation and can stop or finish. It may already have changed the workstation. Setup marks that step `interrupted`, skips later automatic fixes and reports the outcomes without checking the workstation again. Use `prompt-jail setup --backend <name> --dry-run` to see what remains.
+A user who presses Ctrl-C during `setup` wants to stop and learn what changed. The CLI cancels the command's context on the first SIGINT or SIGTERM. A running repair receives the cancellation and can stop or finish. It may already have changed the workstation. Setup marks that step `interrupted`, skips later automatic fixes and reports the outcomes without checking the workstation again. The error message names `prompt-jail setup --backend <name> --dry-run` so the user can see what remains.
 
-The command reports the `interrupted` failure described in [ADR 0024](0024-json-output-is-one-document-on-stdout.md). It exits with 130 after SIGINT (Ctrl-C or Ctrl-Break on Windows) or 143 after SIGTERM. A second signal forces immediate exit with the first signal's exit code. In text mode the CLI writes one final line to stderr, which can interrupt a report already being written. In JSON mode a forced exit can leave stdout empty or truncate a document being written.
+The command reports the `interrupted` failure described in [ADR 0024](0024-json-output-is-one-document-on-stdout.md). It exits with 130 after SIGINT (Ctrl-C) or 143 after SIGTERM. On Windows, Ctrl-Break also gives 130. A second signal forces immediate exit with the first signal's exit code. In text mode the CLI writes one final line to stderr, which can interrupt a report already being written. In JSON mode a forced exit can leave stdout empty or truncate a document being written.
 
 ## Considered options
 
@@ -19,6 +19,7 @@ The command reports the `interrupted` failure described in [ADR 0024](0024-json-
 
 - The CLI listens for SIGINT and SIGTERM even if a parent shell ignored SIGINT when starting a background job. A Ctrl-C sent to the whole process group can cancel that job too.
 - Every command ends an interrupt with the `interrupted` failure; only `setup` adds a report. `doctor` reports nothing, so checks cancelled by the signal never appear as ERROR results.
+- If a command panics while responding to cancellation, the interrupt still determines the exit code. The error message reports the bug without revealing the panic value.
 - A repair that ignores cancellation can delay shutdown. A second signal forces prompt-jail to exit and can prevent or truncate the report. A child process such as an installer may continue running, especially if only prompt-jail received the signal. Wait for it to finish before checking the workstation or retrying setup.
 - In an interrupted repair report, `shared` and `checks` are null. A script can distinguish an unavailable inspection from a completed inspection with empty lists. The error details include any additional repair diagnostic and warn when a restart may be needed.
 - The CLI buffers each command's stdout until the action returns so it can replace the result with an interrupt report. A signal received before the CLI commits the result can replace even a successful run. In that case setup still reports the completed steps and exits with 130 or 143. A future command that streams output will need a separate decision about interruption.

@@ -24,48 +24,49 @@ func (outcome fixOutcome) changeUncertain() bool {
 // setupRun keeps executable repairs and their errors out of the report.
 // Steps are appended in plan order and never reordered after approval.
 type setupRun struct {
-	plan    setupPlan
-	repairs []plannedRepair
+	plan             setupPlan
+	repairs          []plannedRepair
+	repairDiagnostic error
 }
 
 type plannedRepair struct {
 	stepIndex int
 	apply     func(context.Context) error
-	err       error
 }
 
 func (r *setupRun) apply(ctx context.Context) error {
 	p := &r.plan
-	advice := fmt.Sprintf("A fix may be incomplete. Wait for any installer to finish, then run %q before retrying", setupPreviewCommand(p.Backend))
+	advice := "A fix may be incomplete. Wait for any installer to finish before retrying. " + remainingFixes(p.Backend)
 	onInterrupt(ctx, r.interruptFailure, advice)
 	for i := range p.Steps {
-		if !p.Steps[i].Automatic {
+		if p.Steps[i].Automatic {
+			p.Steps[i].Outcome = fixSkipped
+		} else {
 			p.Steps[i].Outcome = fixManual
 		}
 	}
-	var applyErr error
-	for i := range r.repairs {
-		repair := &r.repairs[i]
+	for _, repair := range r.repairs {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
 		step := &p.Steps[repair.stepIndex]
-		if applyErr != nil || ctx.Err() != nil {
-			step.Outcome = fixSkipped
-			continue
+		// If cancellation unwinds Apply through a panic, the report still
+		// identifies the running repair and every step that never started.
+		step.Outcome = fixInterrupted
+		err := repair.apply(ctx)
+		if err != nil {
+			r.repairDiagnostic = fmt.Errorf("The fix for %q reported: %w", step.Check, err)
 		}
-		repair.err = repair.apply(ctx)
-		switch {
-		case ctx.Err() != nil:
-			step.Outcome = fixInterrupted
-		case repair.err != nil:
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		if err != nil {
 			step.Outcome = fixFailed
-			applyErr = fmt.Errorf("the fix for %q failed: %w", step.Check, repair.err)
-		default:
-			step.Outcome = fixApplied
+			return fmt.Errorf("the fix for %q failed: %w", step.Check, err)
 		}
+		step.Outcome = fixApplied
 	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return applyErr
+	return nil
 }
 
 // restartStatus depends on what the repairs did, even without a recheck.
@@ -90,22 +91,24 @@ func (p setupPlan) restarts() restartStatus {
 	return status
 }
 
+func remainingFixes(name string) string {
+	return fmt.Sprintf("See what remains with %q", setupPreviewCommand(name))
+}
+
 // interruptBeforeApply reports cancellation during inspection or confirmation.
 func interruptBeforeApply(name string) func(error) error {
 	return func(cause error) error {
-		return fmt.Errorf("%w. No fixes were applied. See what remains with %q", cause, setupPreviewCommand(name))
+		return fmt.Errorf("%w. No fixes were applied. %s", cause, remainingFixes(name))
 	}
 }
 
 func (r *setupRun) interruptFailure(cause error) error {
 	p := &r.plan
 	report := interruptedSetupReport{setupPlan: *p, Shared: nil, Checks: nil, restartStatus: p.restarts()}
-	diagnostic := fmt.Errorf("%w. See what remains with %q", cause, setupPreviewCommand(p.Backend))
+	diagnostic := fmt.Errorf("%w. %s", cause, remainingFixes(p.Backend))
 	var details []string
-	for _, repair := range r.repairs {
-		if err := repair.err; err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, cause) {
-			details = append(details, fmt.Sprintf("The fix for %q reported: %s", p.Steps[repair.stepIndex].Check, err))
-		}
+	if err := r.repairDiagnostic; err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, cause) {
+		details = append(details, err.Error())
 	}
 	if report.restartUncertain && !report.RestartRequired {
 		details = append(details, "A restart may be needed if a failed or interrupted fix changed the workstation.")

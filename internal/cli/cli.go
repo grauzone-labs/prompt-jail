@@ -166,21 +166,41 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 	root.SetArgs(args)
 	root.SetOut(&out)
 	root.SetErr(stderr)
-	err := rejectTestOptions(root, words)
-	if err == nil {
-		cmd, runErr := root.ExecuteC()
-		err = rootOptionError(root, runErr)
-		recordParsedOutput(cmd, err)
-	}
-	if ctx.Err() != nil {
-		err = context.Cause(ctx)
+	err := state.execute(ctx, root, words)
+	return publishResult(stdout, stderr, &out, state.jsonOutput.Load(), err)
+}
+
+// execute resolves cancellation before publishing anything. Even a panic
+// during shutdown must preserve the signal status and the setup report.
+func (state *interruptState) execute(ctx context.Context, root *cobra.Command, words []string) (err error) {
+	defer func() {
+		crash := recover()
+		cause := context.Cause(ctx)
+		if cause == nil {
+			if crash != nil {
+				panic(crash) // Use run's normal panic diagnostic.
+			}
+			return
+		}
+		if crash != nil {
+			// A panic payload can contain sensitive input.
+			cause = fmt.Errorf("%w. An internal error occurred while stopping. %s", cause, commandline.BugReport)
+		}
+		err = cause
 		// Only the command goroutine registers and invokes this callback.
 		// The signal listener never reads the plan or its outcomes.
 		if state.buildError != nil {
-			err = state.buildError(err)
+			err = state.buildError(cause)
 		}
+	}()
+
+	if err := rejectTestOptions(root, words); err != nil {
+		return err
 	}
-	return publishResult(stdout, stderr, &out, state.jsonOutput.Load(), err)
+	cmd, runErr := root.ExecuteC()
+	err = rootOptionError(root, runErr)
+	recordParsedOutput(cmd, err)
+	return err
 }
 
 // publishResult delivers the buffered output or its replacement failure.

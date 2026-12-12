@@ -45,7 +45,7 @@ func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, prep
 		Short: "Preview and apply fixes for a backend's prerequisites",
 		Long: `Preview and apply fixes for a backend and the workstation prerequisites
 shared by all backends. The plan lists the fixes, their sources, and whether
-they need administrator rights or a restart. It also lists manual steps.` + setupDefaultsHelp(registry.backends) + registry.availabilityHelp() + `
+they need administrator rights or a restart. It also lists manual steps.` + setupDefaultsHelp(registry.backends) + registry.noChecksHelp() + `
 
 Use --dry-run to print the plan and exit 0 without making changes, even
 when a prerequisite is unmet. The dry run exits 1 if a check reports ERROR

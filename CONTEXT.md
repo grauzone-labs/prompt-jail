@@ -17,7 +17,7 @@ The container inside a sandbox in which agents, tools and modules run. Its only 
 _Avoid_: Sandbox container, workload container, main container
 
 **Peer**:
-A participant on one of a sandbox's networks. The backend can report the agent container, the gateway or a foreign peer such as another container or the workstation. The gateway must be the agent container's only peer.
+A participant on one of a sandbox's networks. In a sandbox's status, the adapter lists which peers share a network with the agent container and which sandbox containers are on an outbound network. A peer can be the agent container, the gateway or a foreign participant such as another container or the workstation. The gateway must be the agent container's only peer.
 _Avoid_: Neighbour
 
 **Internal network**:

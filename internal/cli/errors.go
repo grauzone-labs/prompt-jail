@@ -175,9 +175,13 @@ var errorCodes = [errorCodeCount]struct{ name, meaning string }{
 }
 
 func errorCodesHelp() string {
+	width := 0
+	for _, code := range errorCodes {
+		width = max(width, len(code.name))
+	}
 	var b strings.Builder
 	for _, code := range errorCodes {
-		fmt.Fprintf(&b, "\n  %-23s%s", code.name, code.meaning)
+		fmt.Fprintf(&b, "\n  %-*s  %s", width, code.name, code.meaning)
 	}
 	return b.String()
 }

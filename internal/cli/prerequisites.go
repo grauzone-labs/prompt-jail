@@ -55,8 +55,8 @@ func noPrerequisiteChecks(name string) error {
 	return fmt.Errorf("%w for %s", errNoPrerequisiteChecks, name)
 }
 
-// availabilityHelp explains the no-checks hint without running checks for help.
-func (registry prerequisiteRegistry) availabilityHelp() string {
+// noChecksHelp explains the no-checks hint without running checks for help.
+func (registry prerequisiteRegistry) noChecksHelp() string {
 	if len(registry.shared) != 0 {
 		return ""
 	}
@@ -69,7 +69,7 @@ func (registry prerequisiteRegistry) availabilityHelp() string {
 
 This version has no workstation or backend checks, so readiness is unknown
 for every backend. Neither doctor nor setup can verify your workstation.
-Check your backend's installation guide for its requirements.`
+For system requirements, see the backend vendor's official documentation.`
 }
 
 // inspect returns one backend report per selection, in the same order,

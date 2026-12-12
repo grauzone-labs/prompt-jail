@@ -539,15 +539,26 @@ Go reuses the result of an earlier run when nothing has changed, and marks it `(
 
 Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux runner hosted by GitHub; see [.github/workflows/ci.yml](.github/workflows/ci.yml). `-count=1` makes Go run every test, whatever it has cached.
 
-### Testing catalogue publication
+### Test setup in a Linux terminal
 
-The Linux end-to-end test runs the [publication check](docs/catalogue-build.md#check-the-download) against a local HTTPS server. It needs Bash, `sha256sum` and jq. A missing tool fails the test on GitHub Actions, when `CI=true` or when `PROMPT_JAIL_TEST_REQUIRE_PUBLICATION` is nonempty. Otherwise the test skips if a tool is missing.
-
-To require the test locally on Linux and see each result, run
+The [terminal test](internal/cli/terminal_linux_test.go) checks that typing `y` before the question cannot approve a fix. It also checks that setup refuses if it cannot clear pending input. The test uses a Linux pseudo-terminal. If it cannot open `/dev/ptmx`, it skips locally and fails on GitHub Actions.
 
 ```sh
-PROMPT_JAIL_TEST_REQUIRE_PUBLICATION=1 go test -count=1 -v -run '^TestCataloguePublicationRequiresExactDownload$' ./test/e2e
+go test -count=1 -v -run '^TestSetupDiscardsInputBeforeAsking$' ./internal/cli
 ```
+
+To try Ctrl-C yourself, run these commands from the repository root in an interactive shell. The [test binary](internal/cli/interrupt_unix_test.go) runs setup with a fake repair that makes no changes. Press Ctrl-C each time the repair asks. Both runs should exit with code 130.
+
+```sh
+tmp=$(mktemp -d)
+go test -c -o "$tmp/cli.test" ./internal/cli
+PROMPT_JAIL_INTERRUPT_TEST=manual-setup-text "$tmp/cli.test" -test.run='^TestInterrupt$'
+echo "Exit code $?"
+PROMPT_JAIL_INTERRUPT_TEST=manual-setup-twice-text "$tmp/cli.test" -test.run='^TestInterrupt$'
+echo "Exit code $?"
+```
+
+The first run reports an applied fix, an interrupted fix and a skipped fix. The second asks for another Ctrl-C while the repair is stopping. It exits immediately with a warning that a fix may be incomplete.
 
 ## Layout
 
