@@ -175,11 +175,13 @@ Give it once for each gateway IP address shared with the agent container
 The gateway returns these addresses in DNS answers for permitted names.
 
 In allowlist and full modes, --access-config enables inbound access.
-The file's listen field sets the inbound IP address and port.
+The listen field sets the workstation listener's IP address and port.
+The optional tailnet listener uses the same port on its own address.
 Use a different IP address from every --listen address.
-Choose a port separate from all egress ports. Keep both inbound addresses
-distinct from workstation service destinations. Inbound requests and
-user-facing SSH connections do not produce outbound audit events.
+Choose a port separate from all egress ports. Keep listen and
+agent_container distinct from workstation service destinations.
+Inbound requests and user-facing SSH connections do not produce
+outbound audit events.
 Use a fresh tool host name for a different destination. Removing a route
 or rotating the token does not release its name for another destination.
 

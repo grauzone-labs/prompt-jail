@@ -162,7 +162,7 @@ func TestTailscaleAccess(t *testing.T) {
 		}
 	}
 	if addr == "" {
-		t.Fatal("missing Tailscale access listener")
+		t.Fatal("missing tailnet listener")
 	}
 	request := func(auth bool) int {
 		req, err := http.NewRequestWithContext(ctx, "GET", "http://"+addr, nil)

@@ -353,7 +353,7 @@ func TestAccessReloadNamesChangedEndpointFields(t *testing.T) {
 	}
 	check := func(next Config, fields string) {
 		t.Helper()
-		want := "cannot change " + fields + " while the access listener is open. Restart the gateway to apply the change"
+		want := "cannot change " + fields + " while the workstation listener is open. Restart the gateway to apply the change"
 		if err := server.Update(next); err == nil || err.Error() != want {
 			t.Errorf("reload error = %v, want %q", err, want)
 		}
@@ -715,7 +715,7 @@ func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 	}
 	rejected.Routes = nil
 	rejected.Listen = netip.MustParseAddrPort("127.0.0.4:0")
-	if err := server.Update(rejected); err == nil || !strings.Contains(err.Error(), "cannot change listen while the access listener is open") {
+	if err := server.Update(rejected); err == nil || !strings.Contains(err.Error(), "cannot change listen while the workstation listener is open") {
 		t.Errorf("reload with a different listener address = %v, want an explanation of when endpoints are set", err)
 	}
 	rejected = testConfig()

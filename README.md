@@ -282,7 +282,7 @@ Keep reading stdout and stderr. With `--access-config`, the gateway waits at mos
 
 Inbound access requires Unix file permissions and uses `SIGHUP` for reloads. On Windows, omit `--access-config` to run egress.
 
-The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. The backend must keep the access listener unreachable from the agent container and publish it on the workstation's loopback address (`127.0.0.1` or `::1`). The gateway also rejects connections directly from the configured agent container IP.
+The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. The backend must keep the workstation listener unreachable from the agent container and publish it on the workstation's loopback address (`127.0.0.1` or `::1`). The gateway also rejects connections directly from the configured agent container IP.
 
 ```json
 {
@@ -297,9 +297,9 @@ The configuration is a JSON object in a regular file accessible only by its owne
 
 | Field | When it can change | Value |
 | --- | --- | --- |
-| `listen` | When the access listener opens | The gateway's access listener IP address and port. |
-| `agent_container` | When the access listener opens | The agent container's IP address on its internal network. |
-| `user_facing_ssh_port` | When the access listener opens | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable user-facing SSH. |
+| `listen` | When the workstation listener opens | The IP address and port of the workstation listener. The tailnet listener uses the same port on its own address. |
+| `agent_container` | When the workstation listener opens | The agent container's IP address on its internal network. |
+| `user_facing_ssh_port` | When the workstation listener opens | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable user-facing SSH. |
 | `token` | Reload | The per-sandbox access token for inbound requests. |
 | `routes` | Reload | A map from each tool's `.localhost` host name to its service port in the agent container. Use a new name to change the destination. |
 | `user_facing_ssh` | Reload | Whether the user-facing SSH relay is enabled. Defaults to `false`. |
@@ -310,7 +310,7 @@ Each complete access configuration requires `listen`, `agent_container` and `tok
 - Choose a `listen` port different from all gateway DNS, TLS, HTTP, TCP forward and workstation service ports. With port 0 the gateway selects an available port outside that set.
 - In the agent container, reserve `user_facing_ssh_port` for user-facing SSH even when the relay is off. Tool routes use other ports. Agent container ports are independent of gateway listener ports.
 
-While the access listener is open, repeat the same values for `listen`, `agent_container` and `user_facing_ssh_port` on every reload. Restart the gateway to change those settings.
+While the workstation listener is open, repeat the same values for `listen`, `agent_container` and `user_facing_ssh_port` on every reload. Restart the gateway to change those settings.
 
 Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters.
 
@@ -348,7 +348,7 @@ bin/prompt-jail-gateway --listen 127.0.0.4 --dns-port 0 --tls-port 0 \
 gateway_pid=$!
 ```
 
-Startup prints `Allowing 0 host names.` and the egress listener addresses with their assigned ports. The access listener is the last line.
+Startup prints `Allowing 0 host names.` and the egress listener addresses with their assigned ports. In this example, the last line gives the workstation listener address.
 
 ```text
 Listening for access on 127.0.0.1:7000
@@ -434,7 +434,7 @@ To finish the demo, stop the gateway with Ctrl+C in the second terminal and remo
 
 **Connection limits and privacy**
 
-Both listeners use the same authentication and live policy. Each allows up to 512 connections. The gateway drops the Tailscale peer address from the proxy's `X-Forwarded-For` header.
+Both listeners use the same authentication and live policy. Each allows up to 512 connections. The gateway drops the Tailscale peer address from the reverse proxy's `X-Forwarded-For` header.
 
 **Enrollment and recovery**
 
@@ -452,21 +452,25 @@ The gateway returns `200 Connection Established` when the relay is enabled and i
 
 #### Changing the access configuration
 
-To add or remove a route, rotate the token, or switch user-facing SSH on or off, write a new mode-0600 file in the same directory and move it over the old file. Send the gateway `SIGHUP` after startup prints the egress listeners. A successful reload is silent when the access listener is already open. Rejected updates leave the last access policy in effect and print a diagnostic. In route names, diagnostics mask runs of 32 or more letters, digits, hyphens or underscores as `<possible access token>`. This can hide long labels even when they contain no token. Removing a route closes its active requests, including upgrades. Rotating the token closes all active requests, including user-facing SSH tunnels. Disabling user-facing SSH closes its tunnels.
+To add or remove a route, rotate the token, or switch user-facing SSH on or off, write a new mode-0600 file in the same directory and move it over the old file. Send the gateway `SIGHUP` after startup prints the egress listeners. A successful reload is silent when the workstation listener is already open. Rejected updates leave the last access policy in effect and print a diagnostic. In route names, diagnostics mask runs of 32 or more letters, digits, hyphens or underscores as `<possible access token>`. This can hide long labels even when they contain no token. Removing a route closes its active requests, including upgrades. Rotating the token closes all active requests, including user-facing SSH tunnels. Disabling user-facing SSH closes its tunnels.
 
 To move a tool to a different port, remove its old route and add a fresh host name for the new port in the same file. Each gateway process remembers the first agent container IP address and port for each host name, ignoring case and a trailing dot. It rejects the whole update if a name changes destination, even after route removal or token rotation. You can restore the same name at its original destination. The process remembers up to 4096 distinct names and refuses additional names without forgetting earlier ones.
 
-If you reopen a failed listener with a different `agent_container` IP address in the same process, use fresh names for routes to the new address. The listener stays closed if the replacement file includes a name bound to the old address. Removed names that are absent from the file do not prevent reopening.
+If you reopen a failed workstation listener with a different `agent_container` IP address in the same process, use fresh names for routes to the new address. The workstation listener stays closed if the replacement file includes a name bound to the old address. Removed names that are absent from the file do not prevent reopening.
 
 Give a different service a fresh host name, even if it takes over the same IP address and port. The gateway cannot detect that replacement, whether it happens while the gateway runs or across a restart. A new gateway process starts with no remembered names. Reuse an old name only for the same service in the same sandbox.
 
 Reloading or restarting does not clear browser data. Tool authors should use host-only cookies because cookies scoped to a parent domain can reach sibling tool names.
 
-In `allowlist` and `full` modes, a missing or invalid access file leaves egress running, including any dedicated ports. A failure of the access listener while running also leaves egress available. Supply a valid file and send `SIGHUP` to open inbound access. The gateway prints `Listening for access on …` when it opens that listener. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
+In `allowlist` and `full` modes, a missing or invalid access file leaves egress running, including any dedicated ports. If the workstation listener fails, the tailnet listener closes too and egress stays available. Supply a valid file and send `SIGHUP` to open the workstation listener. The gateway prints `Listening for access on …` when it opens. The first successful load can start Tailscale enrollment.
+
+A reload cannot restore a stopped tailnet listener. Restart the gateway with a fresh Tailscale auth key to restore Tailscale access.
+
+This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
 
 #### Browser and local access limits
 
-The access listener uses plain HTTP on the published loopback port. For remote use, carry that port inside an encrypted tunnel and keep the browser URL on `http://`. An HTTPS front end needs its own origin handling. The gateway refuses cross-origin and same-site browser requests identified by `Origin` or `Sec-Fetch-Site`, including requests between two tool host names. Clicking a tool link on another web page can return 403. Open the tool directly by entering its address in your browser or using a bookmark. The gateway requires `.localhost` route names so browsers that treat them as trustworthy can send fetch metadata over HTTP. Use a browser that sends these headers. [Secure Contexts](https://www.w3.org/TR/secure-contexts/#is-origin-trustworthy) · [Fetch Metadata](https://www.w3.org/TR/fetch-metadata/#sec-fetch-site-header)
+The workstation listener uses plain HTTP on the published loopback port. For remote use, carry that port inside an encrypted tunnel and keep the browser URL on `http://`. An HTTPS front end needs its own origin handling. The gateway refuses cross-origin and same-site browser requests identified by `Origin` or `Sec-Fetch-Site`, including requests between two tool host names. Clicking a tool link on another web page can return 403. Open the tool directly by entering its address in your browser or using a bookmark. The gateway requires `.localhost` route names so browsers that treat them as trustworthy can send fetch metadata over HTTP. Use a browser that sends these headers. [Secure Contexts](https://www.w3.org/TR/secure-contexts/#is-origin-trustworthy) · [Fetch Metadata](https://www.w3.org/TR/fetch-metadata/#sec-fetch-site-header)
 
 Tools serve content from the agent container. The gateway removes the tool's browser reporting headers (`Reporting-Endpoints`, `Report-To`, `NEL` and `Content-Security-Policy-Report-Only`) and the `report-uri` and `report-to` directives from its [Content Security Policy](https://www.w3.org/TR/CSP3/). This keeps the tool's restrictions in place without letting it choose where the browser sends reports through those headers. The gateway drops Early Hints and adds its own Content Security Policy that limits resource loads, WebSockets and form submissions to the tool's origin, with allowances for embedded data, blob URLs for tool resources and inline or dynamically evaluated scripts. Tools that load assets from a CDN need to serve those assets from their own origin.
 
@@ -497,7 +501,7 @@ The tests in and below `internal/backend` need none of the real backends. They r
 
 The tests in `internal/gateway` send DNS queries, TLS handshakes and HTTP requests to a gateway listening on loopback with ports chosen by the system. The DNS and forwarding tests use local fakes to record lookups and connection attempts. A loopback DNS server also exercises the gateway's default resolver.
 
-The tests in `internal/gateway/access` check the access listener, resource limits, HTTP proxy and user-facing SSH relay against local fakes.
+The tests in `internal/gateway/access` check the workstation listener, resource limits, HTTP proxy and user-facing SSH relay against local fakes.
 
 The tests in `internal/helper` start the helper as a process of its own, with small test programs as its services, and a few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
 

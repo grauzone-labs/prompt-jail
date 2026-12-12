@@ -226,7 +226,7 @@ func TestGatewayEgressRunsWithoutTheAccessFile(t *testing.T) {
 	case line := <-announced:
 		var address string
 		if _, err := fmt.Sscanf(line, "Listening for access on %s", &address); err != nil {
-			t.Fatalf("access listener announcement = %q: %v", line, err)
+			t.Fatalf("workstation listener announcement = %q: %v", line, err)
 		}
 		g.endpoints["access"] = address
 	case <-time.After(patience):

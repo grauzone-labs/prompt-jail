@@ -164,7 +164,7 @@ _Avoid_: Admin key, SSH key (unqualified)
 
 **Workstation listener**:
 The gateway's inbound HTTP port for requests from the workstation. The backend publishes it only on workstation loopback.
-_Avoid_: Local listener, public listener
+_Avoid_: Local listener, public listener, access listener
 
 **Tailnet**:
 A private Tailscale network. When enabled for a sandbox, the gateway joins it as a temporary device. The agent container never joins.

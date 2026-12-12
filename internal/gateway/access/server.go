@@ -283,7 +283,7 @@ func (s *Server) Update(config Config) error {
 		changed = append(changed, "user_facing_ssh_port")
 	}
 	if len(changed) != 0 {
-		return fmt.Errorf("cannot change %s while the access listener is open. Restart the gateway to apply the change", strings.Join(changed, ", "))
+		return fmt.Errorf("cannot change %s while the workstation listener is open. Restart the gateway to apply the change", strings.Join(changed, ", "))
 	}
 	next, err := s.compilePolicy(config.Policy)
 	if err != nil {
@@ -362,7 +362,7 @@ func (s *Server) compilePolicy(settings Policy) (compiledPolicy, error) {
 	}
 	if settings.UserFacingSSH {
 		if s.endpoints.UserFacingSSHPort == 0 {
-			return compiledPolicy{}, errors.New("set user_facing_ssh_port to enable user-facing SSH. If the access listener is already open, restart the gateway to apply the port setting")
+			return compiledPolicy{}, errors.New("set user_facing_ssh_port to enable user-facing SSH. If the workstation listener is already open, restart the gateway to apply the port setting")
 		}
 		next.userFacingSSH = route{s.endpoints.UserFacingSSHPort, http.HandlerFunc(s.serveUserFacingSSH)}
 	}

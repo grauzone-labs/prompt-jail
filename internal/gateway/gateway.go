@@ -453,7 +453,7 @@ func (g *Gateway) release(c *trackedCloser) {
 }
 
 // PermitsInbound reports whether the gateway's fixed network mode allows
-// the access listener to open.
+// the workstation listener and optional tailnet listener to open.
 func (g *Gateway) PermitsInbound() bool {
 	return g != nil && g.outbound.mode != ModeNone
 }
