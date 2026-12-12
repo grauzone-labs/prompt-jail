@@ -98,7 +98,7 @@ Before it starts a service, the helper checks that the user exists and that the 
 | `running` | The service's process runs. |
 | `stopped` | The helper stopped the service on request. |
 | `exited` | The service's process ended although nobody asked for it. The helper does not start it again by itself. |
-| `failed` | The service could not start. The user or program may be missing, the program may have failed to run, or processes from the previous run may still be present after the timeout. |
+| `failed` | The service could not start. The user or program may be missing, the program may have failed to run, or processes from the previous run may remain after the [restart wait](#requests) reaches `--stop-timeout`. |
 
 ### How a service ends
 
@@ -178,11 +178,9 @@ If the service is still stopping, `service start` first waits for the service's 
 
 After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise a separate wait of up to `--stop-timeout` begins. Concurrent starts share the same attempt and result.
 
-- If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can try `service start` again.
+- If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
 - If shutdown begins during the wait, the start returns exit status `4`.
 - If you send `service stop` during the group wait, it reports the current state, usually `stopped` or `exited` with the previous exit code or signal. The previous run has already ended, so the stop does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
-
-To investigate a timeout, run `ps -e -o pid,pgid,stat,comm` in the same process namespace as the helper. In a sandbox, run it inside the agent container. This command uses the Linux version of `ps` from procps. Look for the reported ID in the `PGID` column. A `D` in `STAT` means an uninterruptible wait, often for disk I/O. The processes may have ended by the time you look.
 
 A result is one JSON object on one line. `<service>` is an object with these fields:
 
@@ -209,9 +207,13 @@ The exit status tells a program what happened, without reading the message:
 | `1` | The service could not be started. One line on stderr says why; the service is in the state `failed`. |
 | `2` | The request was not understood. Nothing changed. |
 | `3` | No service has the name in the request. |
-| `4` | The helper is shutting down and refuses `service start`, even if the service already runs. |
+| `4` | The helper is shutting down. It ends waiting starts and refuses new `service start` requests, even if the service already runs. |
 
 OpenSSH returns the exit status from the helper when it receives one. The client itself returns `255` for SSH errors, including a failed login or the refused shell request when you give it no request to send.
+
+### Investigate a restart timeout
+
+Run `ps -e -o pid,pgid,stat,comm` in the same process namespace as the helper. In a sandbox, run it inside the agent container. This command uses the Linux version of `ps` from procps. Look for the reported ID in the `PGID` column. A `D` in `STAT` means an uninterruptible wait, often for disk I/O. The processes may have ended by the time you look.
 
 ## Try it by hand
 
@@ -256,7 +258,11 @@ Thu Dec 10 20:54:41 UTC 2026
 
 If the helper ends with `address already in use`, another program has the port 2222; use another number in this command and in the next one.
 
-In a second terminal, define this shortcut for sending requests. It uses only the management key and the known hosts file in `bin/try`. The option `-F /dev/null` skips your usual SSH configuration. The option `GlobalKnownHostsFile=/dev/null` skips the system list of known hosts, so an entry there cannot affect the example.
+In a second terminal, define this shortcut for sending requests. The shortcut uses its own settings so you can check the helper's host key on the first connection.
+
+- `-F /dev/null` skips your usual SSH configuration.
+- `-i` names the management key. `IdentitiesOnly=yes` keeps `ssh` from offering other keys from your SSH agent.
+- `UserKnownHostsFile` keeps the host key in `bin/try/known_hosts`. `GlobalKnownHostsFile=/dev/null` skips the system list of known hosts.
 
 ```sh
 helper() {
@@ -316,7 +322,7 @@ unset -f helper
 
 ## What the helper does not do yet
 
-- **No restart.** A service that ends by itself stays `exited` until it is started on request.
+- **No automatic restart.** A service that ends by itself stays `exited` until it is started on request.
 - **No new services while it runs.** The helper learns its services when it starts.
 - **No commands over the management endpoint.** Running a command or a shell in a sandbox and copying files into it over the endpoint are later work.
 - **No requests without the management endpoint.** The requests arrive over SSH only. A sandbox on the workstation, which `prompt-jail` reaches through the backend, will need another way to send them.

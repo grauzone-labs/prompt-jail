@@ -54,12 +54,13 @@ func startDatabase(t *testing.T, s *helper.ServiceHarness) int {
 func TestSlowProgramCheckDoesNotDelayListStopOrReaping(t *testing.T) {
 	inBothPlaces(t, func(t *testing.T) {
 		dir := t.TempDir()
-		file := servicesFile(t, dir, service(t, "database", "stubborn", dir), service(t, "slow", "exit", "0"))
+		file := servicesFile(t, dir, service(t, "database", "stubborn-family", dir), service(t, "slow", "exit", "0"))
 		pause := helper.NewProgramCheckPause("slow")
 		s := helper.NewServiceHarness(t, file, 100*time.Millisecond, pause)
 		s.WatchChildren()
 		startDatabase(t, s)
 		readNote(t, dir, "ready")
+		worker := processOf(t, "worker", dir)
 		start := request(s, "service start slow")
 		<-pause.Blocked
 		if list := <-request(s, "service list"); !strings.Contains(list.stdout, `"state":"running"`) {
@@ -68,6 +69,9 @@ func TestSlowProgramCheckDoesNotDelayListStopOrReaping(t *testing.T) {
 		if got := <-request(s, "service stop database"); got.stdout != `{"name":"database","state":"stopped","signal":9}`+"\n" {
 			t.Fatal(got)
 		}
+		eventually(t, "the helper collects the service's orphaned worker during the slow check", func() bool {
+			return !processExists(worker)
+		})
 		s.ShutDown()
 		close(pause.Release)
 		got := <-start
@@ -158,7 +162,7 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 			withGroup(t, func(t *testing.T, start waitingStart) {
 				then := time.Now()
 				got := <-start.result
-				cause := fmt.Sprintf("processes of the previous run are still running in group %d after 5s", start.group)
+				cause := fmt.Sprintf("processes of the previous run remain in process group %d after 5s", start.group)
 				if time.Since(then) != timeout || got.exitStatus != 1 || !strings.Contains(got.stderr, cause) || !strings.Contains(start.services.Log.String(), cause) {
 					t.Errorf("start after %v = %+v, log %q", time.Since(then), got, start.services.Log.String())
 				}

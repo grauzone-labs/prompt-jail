@@ -68,6 +68,7 @@ func TestHelpNamesEveryOptionAndShowsExamples(t *testing.T) {
 			"      --stop-timeout time ",
 			"The wait for the service process to end has no fixed deadline.",
 			"A restart waits for the previous process group to empty.",
+			"This wait uses the same --stop-timeout setting.",
 			"(default 5s)",
 			"  -h, --help ",
 			"      --version ",

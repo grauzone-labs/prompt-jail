@@ -265,7 +265,7 @@ func (s *services) prepareStart(service declaration, group *processGroup) (prepa
 			remaining := s.remainingGroupLocked(group.owner)
 			s.mu.Unlock()
 			if remaining != nil {
-				return preparedProcess{}, fmt.Errorf("processes of the previous run are still running in group %d after %v", group.id, s.stopTimeout)
+				return preparedProcess{}, fmt.Errorf("processes of the previous run remain in process group %d after %v", group.id, s.stopTimeout)
 			}
 		}
 	}
@@ -453,13 +453,13 @@ func (s *services) cleanUpOne() bool {
 		_, err = syscall.Wait4(pid, &result, 0, nil)
 	}
 	if !isService {
-		if old := s.draining[groupID]; old != nil && groupGone(groupID) {
+		if old := s.draining[groupID]; old != nil && originalGroupGone(groupID) {
 			s.releaseGroupLocked(old)
 		}
 		return true
 	}
 	delete(s.running, pid)
-	if !groupGone(pid) {
+	if !originalGroupGone(pid) {
 		s.rememberGroupLocked(service, pid)
 	}
 	ended := service.run
@@ -492,11 +492,11 @@ func (s *services) cleanUpOne() bool {
 	return true
 }
 
-// groupGone checks a group after its leader has been collected.
+// originalGroupGone checks a group after its leader has been collected.
 // A negative ID addresses a group. Signal zero asks whether it has any
 // members without sending a signal. A permission error cannot establish
 // that the group is empty, so in doubt we keep the start waiting.
-func groupGone(id int) bool {
+func originalGroupGone(id int) bool {
 	if errors.Is(syscall.Kill(-id, 0), syscall.ESRCH) {
 		return true
 	}
@@ -519,7 +519,7 @@ func (s *services) rememberGroupLocked(owner *service, id int) {
 
 // remainingGroupLocked also catches groups emptied outside our reaping.
 func (s *services) remainingGroupLocked(owner *service) *processGroup {
-	if group := owner.previous; group != nil && groupGone(group.id) {
+	if group := owner.previous; group != nil && originalGroupGone(group.id) {
 		s.releaseGroupLocked(group)
 	}
 	return owner.previous
