@@ -67,9 +67,10 @@ What the gateway does:
 
   - On Linux, --tailscale adds a private tailnet listener on the same
     access port. It requires --access-config and a gateway built with
-    -tags ts_omit_logtail. Pipe one auth key to stdin and close the pipe
-    within 10 seconds. Never pass the key as an argument. Network mode
-    none skips the pipe and keeps both listeners closed.
+    -tags ts_omit_logtail,ts_omit_portmapper. Pipe one auth key to stdin
+    and close the pipe within 10 seconds. Never pass the key as an
+    argument. Network mode none skips the pipe and keeps both listeners
+    closed.
     See "Tailscale access" in the README for setup and connection examples.
 
 Write the allow-list in a text file with one host name per line, such as
@@ -207,7 +208,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	return runGateway(args, stdout, stderr, os.Stdin, joinTailscale)
 }
 
-func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join joinTailnet) (code int) {
+func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join tailnetOpener) (code int) {
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "prompt-jail-gateway: %s\n", fmt.Sprintf(format, a...))
 		return commandline.ExitFailure
@@ -290,19 +291,11 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join jo
 	case flags.Changed("access-config") && o.accessConfig == "":
 		return usage("option --access-config has an empty value: give the path of the private configuration file or leave the option out")
 	}
-	if *tailscale && o.mode != string(gateway.ModeNone) {
-		if join == nil {
-			return usage("--tailscale requires a Linux gateway built with -tags ts_omit_logtail")
-		}
-		if !isPipe(input) {
-			return usage("--tailscale requires the auth key through a pipe on standard input")
-		}
-	}
 	if first, second, shared := samePort(o.ports); shared != 0 {
 		return usage("options %s and %s name the same port %d: each service needs a port of its own", first, second, shared)
 	}
 
-	cfg := gateway.Config{Tailscale: *tailscale, Mode: gateway.NetworkMode(o.mode), Addresses: o.listen, Ports: o.ports}
+	cfg := gateway.Config{Mode: gateway.NetworkMode(o.mode), Addresses: o.listen, Ports: o.ports}
 	if err := cfg.Mode.Validate(); err != nil {
 		return usage("%v", err)
 	}
@@ -325,6 +318,21 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join jo
 		return fail("%v", err)
 	}
 	cfg.AllowList = allowList
+	var inbound inboundAccess
+	if *tailscale && cfg.Mode != gateway.ModeNone {
+		if join == nil {
+			return usage("--tailscale requires a Linux gateway built with -tags ts_omit_logtail,ts_omit_portmapper")
+		}
+		if !isPipe(input) {
+			return usage("--tailscale requires the auth key through a pipe on standard input")
+		}
+		key := readAuthKey(input)
+		if key == "" {
+			return fail("pipe one auth key to stdin and close the pipe within 10 seconds (up to 4096 bytes including an optional newline)")
+		}
+		cfg.Tailscale = true
+		inbound.tailnet = &tailnetAccess{join: join, key: key}
+	}
 	if o.auditEvents != "" {
 		audit, err := openAuditEvents(o.auditEvents)
 		if err != nil {
@@ -337,13 +345,6 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join jo
 		// trying to report a timeout on the same stderr pipe.
 		stderr = withOutputDeadline(stderr)
 		cfg.EgressAudit = stderr
-	}
-	var authKey string
-	if *tailscale && cfg.Mode != gateway.ModeNone {
-		authKey = readAuthKey(input)
-		if authKey == "" {
-			return fail("pipe one auth key to stdin and close the pipe within 10 seconds (up to 4096 bytes including an optional newline)")
-		}
 	}
 	// Ask for the signals before the ports open, so that none is missed.
 	stop := make(chan os.Signal, 1)
@@ -366,10 +367,6 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join jo
 	}
 	defer g.Close()
 	panicStatus = stoppedMessage
-	var inbound inboundAccess
-	if authKey != "" {
-		inbound.tailnet = &tailnetAccess{join: join, key: authKey}
-	}
 	defer inbound.close()
 	loadInbound := func() {
 		if !g.PermitsInbound() {
@@ -381,7 +378,11 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join jo
 			return
 		}
 		if inbound.server == nil {
-			reportInboundClosed(stderr, problem, retryInbound)
+			recovery := retryInbound
+			if inbound.tailnet != nil {
+				recovery += " Tailscale enrollment waits for inbound access. If the key expires, restart with a fresh auth key."
+			}
+			reportInboundClosed(stderr, problem, recovery)
 		} else {
 			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s. The previous access policy remains in effect.\n", terminal.Line(problem.Error()))
 		}

@@ -1,32 +1,48 @@
-//go:build ts_omit_logtail
+//go:build ts_omit_logtail && ts_omit_portmapper
 
 package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
+	"strings"
 
 	"golang.org/x/sys/unix"
 	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/tsnet"
 )
 
+type privateNode interface {
+	Up(context.Context) (*ipnstate.Status, error)
+	Listen(network, address string) (net.Listener, error)
+	Close() error
+}
+
 type ephemeralNode struct {
-	*tsnet.Server
+	privateNode
+	dir string
 }
 
 func (n ephemeralNode) Close() error {
-	return errors.Join(n.Server.Close(), os.RemoveAll(n.Dir))
+	return errors.Join(n.privateNode.Close(), os.RemoveAll(n.dir))
+}
+
+func joinTailscale(ctx context.Context, key string, port uint16) (tailnetEndpoint, error) {
+	return enroll(ctx, port, "/dev/shm", func(dir, name string) privateNode {
+		return newTailscaleNode(dir, name, key)
+	})
 }
 
 // tsnet still requires a private directory even with a memory store and
 // log uploads compiled out. Keep it off persistent storage as well.
-func joinTailscale(ctx context.Context, key string, port uint16) (tailnetEndpoint, error) {
-	const root = "/dev/shm"
+func enroll(ctx context.Context, port uint16, root string, configure func(dir, name string) privateNode) (tailnetEndpoint, error) {
 	var fs unix.Statfs_t
 	if err := unix.Statfs(root, &fs); err != nil || fs.Type != unix.TMPFS_MAGIC {
 		return tailnetEndpoint{}, errors.New("Tailscale needs tmpfs at /dev/shm")
@@ -35,7 +51,8 @@ func joinTailscale(ctx context.Context, key string, port uint16) (tailnetEndpoin
 	if err != nil {
 		return tailnetEndpoint{}, err
 	}
-	node := newTailscaleNode(dir, key)
+	name := "prompt-jail-" + strings.ToLower(rand.Text()[:12])
+	node := ephemeralNode{configure(dir, name), dir}
 	status, err := node.Up(ctx)
 	if err != nil {
 		node.Close()
@@ -48,18 +65,18 @@ func joinTailscale(ctx context.Context, key string, port uint16) (tailnetEndpoin
 		node.Close()
 		return tailnetEndpoint{}, err
 	}
-	return tailnetEndpoint{ln, node, netip.AddrPortFrom(status.TailscaleIPs[0], port)}, nil
+	return tailnetEndpoint{listener: ln, node: node, name: name, address: netip.AddrPortFrom(status.TailscaleIPs[0], port)}, nil
 }
 
-func newTailscaleNode(dir, key string) ephemeralNode {
-	return ephemeralNode{&tsnet.Server{
+func newTailscaleNode(dir, name, key string) *tsnet.Server {
+	return &tsnet.Server{
 		Dir:        dir,
 		Store:      new(mem.Store),
 		Ephemeral:  true,
-		Hostname:   "prompt-jail-gateway",
+		Hostname:   name,
 		AuthKey:    key,
 		ControlURL: ipn.DefaultControlURL,
 		UserLogf:   func(string, ...any) {},
 		Logf:       func(string, ...any) {},
-	}}
+	}
 }

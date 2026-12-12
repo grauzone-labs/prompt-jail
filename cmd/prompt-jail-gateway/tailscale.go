@@ -15,12 +15,13 @@ import (
 
 // Only the inbound listener crosses this boundary. Egress has no tailnet
 // dialer, resolver, routing configuration or node management interface.
-type joinTailnet func(ctx context.Context, key string, port uint16) (tailnetEndpoint, error)
+type tailnetOpener func(ctx context.Context, key string, port uint16) (tailnetEndpoint, error)
 
 type tailnetEndpoint struct {
 	listener net.Listener
 	node     io.Closer
 	address  netip.AddrPort
+	name     string
 }
 
 func isPipe(input *os.File) bool {
@@ -61,7 +62,7 @@ func readAuthKey(input io.Reader) string {
 // A gateway consumes one key and attempts enrollment once. A failed
 // enrollment never takes down local access, egress or policy reloads.
 type tailnetAccess struct {
-	join   joinTailnet
+	join   tailnetOpener
 	key    string
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -81,7 +82,7 @@ func (a *tailnetAccess) start(server *access.Server, stdout, stderr io.Writer) {
 		stop()
 		if err == nil {
 			defer endpoint.node.Close()
-			fmt.Fprintf(stdout, "Listening for tailnet access on %v\n", endpoint.address)
+			fmt.Fprintf(stdout, "Listening for tailnet access on %v (%s)\n", endpoint.address, endpoint.name)
 			server.ServeTailnet(endpoint.listener)
 		}
 		// Library errors can contain private login details.

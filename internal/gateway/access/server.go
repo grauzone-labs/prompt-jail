@@ -101,6 +101,7 @@ type activeRequest struct {
 }
 
 type accessConnKey struct{}
+type tailnetRequestKey struct{}
 
 // Reservations supplies the gateway's fixed network mode decision and
 // the addresses and ports already claimed by egress.
@@ -123,11 +124,12 @@ func Start(config Config, reserved Reservations, history *RouteHistory) (*Server
 	if err != nil {
 		return nil, err
 	}
+	const reservedAddress = " cannot use a gateway egress address or a workstation service address. Choose an address outside those reservations and any enabled tailnet ranges"
 	if reserved.ReservesAddress(s.endpoints.Listen.Addr()) {
-		return nil, errors.New("listen cannot use a gateway egress address or a workstation service address, or a reserved tailnet address")
+		return nil, errors.New("listen" + reservedAddress)
 	}
 	if reserved.ReservesAddress(s.endpoints.AgentContainer) {
-		return nil, errors.New("agent_container cannot use a gateway egress address or a workstation service address, or a reserved tailnet address")
+		return nil, errors.New("agent_container" + reservedAddress)
 	}
 	listener, err := listenForAccess(s.endpoints.Listen, reserved)
 	if err != nil {
@@ -206,6 +208,10 @@ func newServer(config Config, history *RouteHistory) (*Server, error) {
 		MaxHeaderBytes:               64 << 10,
 		DisableGeneralOptionsHandler: true,
 		ErrorLog:                     quietHTTPLog,
+		BaseContext: func(listener net.Listener) context.Context {
+			// Only the workstation listener forwards the peer address.
+			return context.WithValue(context.Background(), tailnetRequestKey{}, listener != s.listener)
+		},
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			return context.WithValue(ctx, accessConnKey{}, conn)
 		},
@@ -367,7 +373,5 @@ func (s *Server) compilePolicy(settings Policy) (compiledPolicy, error) {
 // request registry as local access. Close stops both listeners. A failure
 // of the additional listener leaves the local one running.
 func (s *Server) ServeTailnet(listener net.Listener) {
-	limited := limitConnections(listener, s.endpoints.AgentContainer)
-	limited.tailnet = true
-	s.http.Serve(limited)
+	s.http.Serve(limitConnections(listener, s.endpoints.AgentContainer))
 }

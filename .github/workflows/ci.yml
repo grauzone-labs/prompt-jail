@@ -54,4 +54,10 @@ jobs:
         run: go test -count=1 ./...
 
       - name: Check the Linux gateway with embedded Tailscale
-        run: go test -count=1 -tags ts_omit_logtail ./cmd/prompt-jail-gateway
+        env:
+          CGO_ENABLED: "0"
+          GOFLAGS: -tags=ts_omit_logtail,ts_omit_portmapper
+        run: |
+          go vet ./cmd/prompt-jail-gateway
+          go test -count=1 ./cmd/prompt-jail-gateway
+          go build -o "${RUNNER_TEMP}/prompt-jail-gateway" ./cmd/prompt-jail-gateway

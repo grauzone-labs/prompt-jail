@@ -457,11 +457,11 @@ func (g *Gateway) PermitsInbound() bool {
 // ReservesAddress reports whether an address belongs to an egress listener
 // or workstation service, or is reserved for Tailscale.
 func (g *Gateway) ReservesAddress(address netip.Addr) bool {
-	if g.outbound.tailnetAddress(address) || g.outbound.isWorkstationAddress(address) {
+	if g.outbound.isTailnetAddress(address) || g.outbound.isWorkstationAddress(address) {
 		return true
 	}
 	for _, local := range g.addresses {
-		if workstationAddressKey(local) == workstationAddressKey(address) {
+		if reservationKey(local) == reservationKey(address) {
 			return true
 		}
 	}

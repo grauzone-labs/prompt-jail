@@ -20,37 +20,14 @@ type WorkstationService struct {
 	Destination netip.AddrPort
 }
 
-// workstationAddressKey uses the embedded IPv4 address for IPv4-mapped,
-// IPv4-translated, IPv4-compatible, well-known NAT64 (64:ff9b::/96) and
-// 6to4 addresses. The gateway uses this key to store and check reservations.
-// It dials the workstation service's pinned address. The backend network
-// handles other schemes such as Teredo and network-specific NAT64 prefixes.
-func workstationAddressKey(address netip.Addr) netip.Addr {
-	address = address.Unmap().WithZone("")
-	if !address.Is6() {
-		return address
-	}
-	// The IPv4-compatible prefix also contains :: and ::1. Neither can
-	// be a workstation service destination or pass outsideAddress.
-	bits := address.As16()
-	switch {
-	case wellKnownNAT64.Contains(address), ipv4Translated.Contains(address), ipv4Compatible.Contains(address):
-		return netip.AddrFrom4([4]byte(bits[12:16]))
-	case sixToFour.Contains(address):
-		return netip.AddrFrom4([4]byte(bits[2:6]))
-	default:
-		return address
-	}
-}
-
 // reserveWorkstationAddress records a workstation service destination at startup.
 func (outbound outboundAccess) reserveWorkstationAddress(address netip.Addr) {
-	outbound.workstationAddresses[workstationAddressKey(address)] = struct{}{}
+	outbound.workstationAddresses[reservationKey(address)] = struct{}{}
 }
 
 // isWorkstationAddress reports whether a DNS result matches a reservation.
 func (outbound outboundAccess) isWorkstationAddress(address netip.Addr) bool {
-	_, configured := outbound.workstationAddresses[workstationAddressKey(address)]
+	_, configured := outbound.workstationAddresses[reservationKey(address)]
 	return configured
 }
 
@@ -67,7 +44,7 @@ func (g *Gateway) workstationForward(service WorkstationService, own []netip.Add
 		problem = "specify a port from 1 to 65535"
 	case to.Addr().Zone() != "":
 		problem = "specify an address without an IPv6 zone"
-	case g.outbound.tailnetAddress(address):
+	case g.outbound.isTailnetAddress(address):
 		problem = "Tailscale reserves this address for the tailnet"
 	case address.IsLoopback():
 		problem = fmt.Sprintf("%v is a loopback address in the gateway's own network", address)

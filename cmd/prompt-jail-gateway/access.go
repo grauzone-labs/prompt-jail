@@ -65,6 +65,9 @@ func (a *inboundAccess) retireStopped(stderr io.Writer, recovery string) {
 	select {
 	case <-a.done():
 		cause := a.server.Err()
+		if a.tailnet != nil {
+			recovery += " Tailscale access is closed. Restart with a fresh auth key to restore it."
+		}
 		a.close()
 		reportInboundClosed(stderr, cause, recovery)
 	default:

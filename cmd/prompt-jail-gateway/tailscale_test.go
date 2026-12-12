@@ -88,7 +88,7 @@ func TestTailnetAccess(t *testing.T) {
 			if err != nil {
 				return tailnetEndpoint{}, err
 			}
-			return tailnetEndpoint{ln, ln, ln.Addr().(*net.TCPAddr).AddrPort()}, nil
+			return tailnetEndpoint{listener: ln, node: ln, name: "demo", address: ln.Addr().(*net.TCPAddr).AddrPort()}, nil
 		}
 		os.Exit(runGateway(tailnetArgs(path), os.Stdout, os.Stderr, os.Stdin, join))
 	}
@@ -152,7 +152,7 @@ func TestTailnetAccess(t *testing.T) {
 			t.Fatal("private input reached stdout")
 		}
 		if p, ok := strings.CutPrefix(lines.Text(), "Listening for tailnet access on "); ok {
-			addr = p
+			addr, _, _ = strings.Cut(p, " ")
 			break
 		}
 	}
@@ -294,4 +294,19 @@ func TestTailnetEnrollmentFailureIsPrivate(t *testing.T) {
 		t.Fatal("enrollment failure halted local access")
 	}
 	conn.Close()
+}
+
+func TestLocalListenerLossReportsTailnetRestart(t *testing.T) {
+	local := &stoppedListener{done: make(chan struct{})}
+	close(local.done)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tailnet := &tailnetAccess{cancel: cancel, done: make(chan struct{})}
+	close(tailnet.done)
+	inbound := inboundAccess{server: local, tailnet: tailnet}
+	var stderr bytes.Buffer
+	inbound.retireStopped(&stderr, retryInbound)
+	if ctx.Err() == nil || !strings.Contains(stderr.String(), "Restart with a fresh auth key") {
+		t.Error("listener failure must stop Tailscale and explain how to restore access")
+	}
 }

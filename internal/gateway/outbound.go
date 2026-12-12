@@ -80,7 +80,7 @@ func (outbound outboundAccess) destinations(found, own []netip.Addr, access host
 	var outside []netip.Addr
 	refusedWorkstation := false
 	for _, address := range found {
-		if outbound.tailnetAddress(address) {
+		if outbound.isTailnetAddress(address) {
 			continue
 		}
 		if outbound.isWorkstationAddress(address) {
@@ -107,13 +107,36 @@ func (outbound outboundAccess) destinations(found, own []netip.Addr, access host
 	return outside, nil
 }
 
+// reservationKey uses the embedded IPv4 address for IPv4-mapped,
+// IPv4-translated, IPv4-compatible, well-known NAT64 (64:ff9b::/96) and
+// 6to4 addresses. Workstation, egress and tailnet reservations share this key.
+// It dials the workstation service's pinned address. The backend network
+// handles other schemes such as Teredo and network-specific NAT64 prefixes.
+func reservationKey(address netip.Addr) netip.Addr {
+	address = address.Unmap().WithZone("")
+	if !address.Is6() {
+		return address
+	}
+	// The IPv4-compatible prefix also contains :: and ::1. Neither can
+	// be a workstation service destination or pass outsideAddress.
+	bits := address.As16()
+	switch {
+	case wellKnownNAT64.Contains(address), ipv4Translated.Contains(address), ipv4Compatible.Contains(address):
+		return netip.AddrFrom4([4]byte(bits[12:16]))
+	case sixToFour.Contains(address):
+		return netip.AddrFrom4([4]byte(bits[2:6]))
+	default:
+		return address
+	}
+}
+
 // Even if the system has another route to a peer, never use it for the
 // agent container. Check the same IPv4 aliases as workstation reservations.
-func (outbound outboundAccess) tailnetAddress(address netip.Addr) bool {
+func (outbound outboundAccess) isTailnetAddress(address netip.Addr) bool {
 	if !outbound.tailscale {
 		return false
 	}
-	ip := workstationAddressKey(address)
+	ip := reservationKey(address)
 	return sharedIPv4.Contains(ip) || tailscaleIPv6.Contains(ip)
 }
 

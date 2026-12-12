@@ -10,7 +10,7 @@ import (
 
 // limitConnections holds a slot until the accepted connection closes, even
 // after an HTTP upgrade or CONNECT. The wrapper preserves TCP half-closes.
-func limitConnections(listener net.Listener, agentContainer netip.Addr) *limitedListener {
+func limitConnections(listener net.Listener, agentContainer netip.Addr) net.Listener {
 	return &limitedListener{
 		Listener:       listener,
 		agentContainer: agentContainer,
@@ -22,7 +22,6 @@ func limitConnections(listener net.Listener, agentContainer netip.Addr) *limited
 type limitedListener struct {
 	net.Listener
 	agentContainer netip.Addr
-	tailnet        bool
 	slots          chan struct{}
 	done           chan struct{}
 	closeOnce      sync.Once
@@ -44,7 +43,7 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 			conn.Close()
 			continue
 		}
-		return &limitedConn{Conn: conn, slots: l.slots, tailnet: l.tailnet}, nil
+		return &limitedConn{Conn: conn, slots: l.slots}, nil
 	}
 }
 
@@ -55,7 +54,6 @@ func (l *limitedListener) Close() error {
 
 type limitedConn struct {
 	net.Conn
-	tailnet   bool
 	slots     chan struct{}
 	closeOnce sync.Once
 }
