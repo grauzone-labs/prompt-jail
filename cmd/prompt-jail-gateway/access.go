@@ -12,22 +12,70 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/grauzone-labs/prompt-jail/internal/gateway"
 	"github.com/grauzone-labs/prompt-jail/internal/gateway/access"
+	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
-// startOrReloadAccess opens the listener on first load, or applies the
-// file to the running listener. A rejected file keeps the previous server.
-func startOrReloadAccess(path string, egress *gateway.Gateway, inbound *access.Server, history *access.RouteHistory) (*access.Server, error) {
+type accessListener interface {
+	Address() netip.AddrPort
+	Done() <-chan struct{}
+	Err() error
+	Close()
+	Update(access.Config) error
+}
+
+// The route history outlives each individual listener.
+type inboundAccess struct {
+	server  accessListener
+	history access.RouteHistory
+}
+
+func (a *inboundAccess) done() <-chan struct{} {
+	if a.server == nil {
+		return nil
+	}
+	return a.server.Done()
+}
+
+func (a *inboundAccess) close() {
+	if a.server != nil {
+		a.server.Close()
+		a.server = nil
+	}
+}
+
+// A reload and a listener failure can be ready together. Keep the
+// original failure diagnostic even when this reload reopens the listener.
+func (a *inboundAccess) retireStopped(stderr io.Writer) {
+	select {
+	case <-a.done():
+		cause := a.server.Err()
+		a.close()
+		fmt.Fprintf(stderr, "prompt-jail-gateway: previous access listener stopped: %s. Egress is running.\n", terminal.Line(fmt.Sprint(cause)))
+	default:
+	}
+}
+
+// load applies the file to the running listener, or starts a new one.
+func (a *inboundAccess) load(path string, egress access.Reservations, stderr io.Writer) error {
 	config, err := readAccessFile(path)
+	a.retireStopped(stderr)
 	if err != nil {
-		return inbound, err
+		return err
 	}
-	if inbound != nil {
-		// Update rejects any change to the already checked endpoints.
-		return inbound, inbound.Update(config)
+	if a.server != nil {
+		err := a.server.Update(config)
+		// The listener may have stopped while Update checked the policy.
+		a.retireStopped(stderr)
+		if a.server != nil {
+			return err
+		}
 	}
-	return access.Start(config, egress, history)
+	server, err := access.Start(config, egress, &a.history)
+	if err == nil {
+		a.server = server
+	}
+	return err
 }
 
 // readAccessFile reads the private JSON file without echoing its values.

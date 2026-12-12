@@ -24,7 +24,6 @@ import (
 
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
 	"github.com/grauzone-labs/prompt-jail/internal/gateway"
-	"github.com/grauzone-labs/prompt-jail/internal/gateway/access"
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 	"github.com/grauzone-labs/prompt-jail/internal/version"
 )
@@ -337,42 +336,31 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	reportInboundClosed := func(err error) {
 		fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s. %s\n", terminal.Line(fmt.Sprint(err)), retryInbound)
 	}
-	var history access.RouteHistory
-	var inbound *access.Server
-	var inboundDone <-chan struct{}
+	var inbound inboundAccess
+	defer inbound.close()
 	announceInbound := func() {
-		inboundDone = inbound.Done()
-		if err := writeOutput("Listening for access on %v\n", inbound.Address()); err != nil {
+		if err := writeOutput("Listening for access on %v\n", inbound.server.Address()); err != nil {
 			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce inbound access: %s\n", terminal.Line(err.Error()))
 		}
-	}
-	retireInbound := func() {
-		inbound.Close()
-		inbound, inboundDone = nil, nil
 	}
 	loadInbound := func() {
 		if !g.PermitsInbound() {
 			fmt.Fprintln(stderr, "prompt-jail-gateway: network mode none keeps inbound access closed. Restart with --network-mode allowlist or --network-mode full to enable inbound access.")
 			return
 		}
-		var problem error
-		inbound, problem = startOrReloadAccess(o.accessConfig, g, inbound, &history)
+		previous := inbound.done()
+		problem := inbound.load(o.accessConfig, g, stderr)
 		switch {
 		case problem == nil:
-			if inboundDone == nil {
+			if inbound.done() != previous {
 				announceInbound()
 			}
-		case inbound == nil:
+		case inbound.server == nil:
 			reportInboundClosed(problem)
 		default:
 			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s. The previous access policy remains in effect.\n", terminal.Line(problem.Error()))
 		}
 	}
-	defer func() {
-		if inbound != nil {
-			inbound.Close()
-		}
-	}()
 
 	switch cfg.Mode {
 	case gateway.ModeNone:
@@ -402,22 +390,12 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		case <-stop:
 			return commandline.ExitOK
 		case <-reload:
-			// A listener failure and SIGHUP may be ready together. Use
-			// this signal to reopen instead of updating a stopped server.
-			select {
-			case <-inboundDone:
-				retireInbound()
-			default:
-			}
 			loadInbound()
-		case <-inboundDone:
-			reportInboundClosed(inbound.Err())
-			retireInbound()
+		case <-inbound.done():
+			reportInboundClosed(inbound.server.Err())
+			inbound.close()
 		case <-g.Failed():
-			if inbound != nil {
-				inbound.Close()
-				inbound = nil
-			}
+			inbound.close()
 			return reportGatewayFailure(stderr, g.Err())
 		}
 	}

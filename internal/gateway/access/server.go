@@ -223,7 +223,8 @@ func (s *Server) Address() netip.AddrPort {
 	return s.listener.Addr().(*net.TCPAddr).AddrPort()
 }
 
-// Done closes when the listener stops serving.
+// Done closes when the listener stops serving. From that point, Update
+// rejects otherwise valid policies with net.ErrClosed, even before Close.
 func (s *Server) Done() <-chan struct{} { return s.done }
 
 // Err returns the listener's error after Done closes.

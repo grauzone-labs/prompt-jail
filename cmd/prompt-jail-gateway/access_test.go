@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"errors"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/grauzone-labs/prompt-jail/internal/gateway/access"
 )
 
 func TestAccessConfigurationLimitsAndDiagnostics(t *testing.T) {
@@ -84,5 +90,70 @@ func TestAccessConfigurationRejectsANamedPipeBeforeOpeningIt(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("reading access configuration blocked while opening a named pipe")
+	}
+}
+
+type stoppedListener struct {
+	done   chan struct{}
+	closed bool
+}
+
+func (l *stoppedListener) Done() <-chan struct{}   { return l.done }
+func (l *stoppedListener) Err() error              { return errors.New("test accept failure") }
+func (l *stoppedListener) Close()                  { l.closed = true }
+func (l *stoppedListener) Address() netip.AddrPort { return netip.AddrPort{} }
+func (l *stoppedListener) Update(access.Config) error {
+	close(l.done)
+	return net.ErrClosed
+}
+
+type allowAccess struct{}
+
+func (allowAccess) PermitsInbound() bool            { return true }
+func (allowAccess) ReservesAddress(netip.Addr) bool { return false }
+func (allowAccess) ReservesPort(uint16) bool        { return false }
+
+func TestAccessReloadReportsStoppedListenerBeforeRetry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the gateway access file uses Unix permission bits")
+	}
+	for _, tc := range []struct {
+		name             string
+		missingFile      bool
+		stopDuringUpdate bool
+	}{
+		{name: "already stopped"},
+		{name: "stops during update", stopDuringUpdate: true},
+		{name: "missing file", missingFile: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "access.json")
+			if !tc.missingFile {
+				const config = `{"listen":"127.0.0.1:0","agent_container":"127.0.0.2","token":"abcdefghijklmnopqrstuvwxyz012345"}`
+				if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Model SIGHUP winning the select when Done is also ready,
+			// or the listener failing during the reload.
+			old := &stoppedListener{done: make(chan struct{})}
+			if !tc.stopDuringUpdate {
+				close(old.done)
+			}
+			inbound := inboundAccess{server: old}
+			defer inbound.close()
+			var stderr bytes.Buffer
+			err := inbound.load(path, allowAccess{}, &stderr)
+			if !old.closed || strings.Count(stderr.String(), "test accept failure") != 1 {
+				t.Errorf("stopped listener closed = %v, stderr = %q", old.closed, stderr.String())
+			}
+			if !tc.missingFile {
+				if err != nil || inbound.done() == nil || inbound.done() == old.done {
+					t.Fatalf("did not reopen the listener on the same SIGHUP: %v", err)
+				}
+			} else if err == nil || inbound.done() != nil {
+				t.Fatalf("expected a failed retry with no listener, got %v", err)
+			}
+		})
 	}
 }
