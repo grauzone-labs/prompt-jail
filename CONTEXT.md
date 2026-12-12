@@ -141,8 +141,8 @@ A named, read-only inspection of a requirement shared by all backends or specifi
 _Avoid_: Probe
 
 **Repair**:
-A change that `setup` can apply with approval to meet a missing or outdated prerequisite. Help calls it an automatic fix. A manual step is left to the user.
-_Avoid_: Fix (unqualified, since a fix can also be manual)
+A change that `setup` can apply with approval to meet a missing or outdated prerequisite. The CLI calls it an automatic fix. A plan can also include manual fixes that the user must make.
+_Avoid_: Auto-fix
 
 **Capability**:
 Something a backend declares it can do, such as sharing a folder from the workstation. The core refuses an operation whose capability is missing.

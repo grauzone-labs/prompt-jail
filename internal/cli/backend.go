@@ -220,15 +220,19 @@ func newBackendListResult(backends []backendRegistration, report prerequisiteRep
 
 func readinessHint(backends []backendRegistration, report prerequisiteReport) string {
 	selected, hasDefault := defaultSetupBackend(backends, runtime.GOOS)
+	noChecks := len(report.findings()) == 0
 	if !hasDefault {
-		if len(report.findings()) == 0 {
+		if noChecks {
 			return `No checks yet. When available, run "prompt-jail doctor" to check prerequisites.`
 		}
 		return `Run "prompt-jail doctor" to check prerequisites.`
 	}
 	command := backendCommand("setup", selected.Name)
-	if len(selected.Prerequisites) == 0 && len(report.Shared) == 0 {
+	if noChecks {
 		return fmt.Sprintf("No checks yet. To review fixes later, run %q.", command)
+	}
+	if len(report.Shared) == 0 && len(selected.Prerequisites) == 0 {
+		return fmt.Sprintf("No checks for %s yet. When available, run %q.", terminal.Line(selected.Name), command)
 	}
 	return fmt.Sprintf("Run %q to review and apply fixes.", command)
 }

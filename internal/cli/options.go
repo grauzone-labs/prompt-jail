@@ -112,7 +112,8 @@ func wantsJSON(args []string) bool {
 }
 
 // pflag silently skips the Go test runner's single-dash options. They are
-// never options of prompt-jail, even when it runs under go test.
+// never options of prompt-jail, even when it runs under go test. Refuse
+// every such word before the separator, including potential option values.
 func rejectTestOptions(root *cobra.Command, args []string) error {
 	for i, word := range args {
 		if strings.HasPrefix(word, "-test.") {

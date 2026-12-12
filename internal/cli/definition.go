@@ -156,12 +156,7 @@ func unreadableDefinition(path string, err error) error {
 
 // invalidDefinition identifies the file that failed validation.
 func invalidDefinition(path string, problems []definition.Problem) error {
-	summary := fmt.Sprintf("%q is not a valid definition (%s reported):", path, counted(len(problems), "problem"))
-	return definitionProblems(summary, problems)
-}
-
-// definitionProblems lists up to problemsShown problems and counts the rest.
-func definitionProblems(summary string, problems []definition.Problem) *detailedError {
+	summary := fmt.Sprintf("%q is not a valid definition (%s reported)", path, counted(len(problems), "problem"))
 	var details []string
 	for i, problem := range problems {
 		if i == problemsShown {

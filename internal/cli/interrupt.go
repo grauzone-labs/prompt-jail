@@ -9,6 +9,17 @@ import (
 	"syscall"
 )
 
+// Only the command goroutine registers and reads this callback. It keeps
+// the account of any changes until run commits the buffered result.
+type interruptReport func(error) error
+type interruptReportKey struct{}
+
+func onInterrupt(ctx context.Context, report interruptReport) {
+	if pending, ok := ctx.Value(interruptReportKey{}).(*interruptReport); ok {
+		*pending = report
+	}
+}
+
 type interruption struct{ status int }
 
 func (e *interruption) Error() string { return "interrupted" }

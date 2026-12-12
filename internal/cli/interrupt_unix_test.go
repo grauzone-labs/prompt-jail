@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -59,7 +60,7 @@ func TestInterrupt(t *testing.T) {
 				if stdout.Len() != 0 {
 					t.Errorf("unexpected stdout %s", &stdout)
 				}
-				for _, part := range []string{"Applied fix for first", "Interrupted fix for second", "Skipped fix for third", preview} {
+				for _, part := range []string{"Applied fix for first", "Interrupted fix for second", "Skipped fix for third", "Manual step left for Settings.", "restart may be needed", "partial installation", preview} {
 					if !strings.Contains(stderr.String(), part) {
 						t.Errorf("missing %q: %s", part, &stderr)
 					}
@@ -81,6 +82,12 @@ func TestInterrupt(t *testing.T) {
 					t.Errorf("missing completed repair outcomes or next step: %s", &stdout)
 				}
 				return
+			}
+			if !strings.Contains(string(doc["error"]), "restart may be needed") {
+				t.Errorf("missing uncertain restart warning: %s", &stdout)
+			}
+			if tc.name == "setup-term-json" && !strings.Contains(string(doc["error"]), "partial installation") {
+				t.Errorf("repair diagnostic missing: %s", &stdout)
 			}
 			var steps []struct{ Outcome string }
 			if json.Unmarshal(doc["plan"], &steps) != nil || len(steps) != 3 || steps[0].Outcome != "applied" || steps[1].Outcome != "interrupted" || steps[2].Outcome != "skipped" || !strings.Contains(string(doc["error"]), preview) {
@@ -130,19 +137,26 @@ func interruptCommand(scenario string) int {
 				interrupt(ctx)
 				return backend.PrerequisiteResult{}, ctx.Err()
 			}
-			return backend.PrerequisiteResult{Status: backend.PrerequisiteMissing, Reason: "Missing.", Fix: "Install.", Repair: &backend.PrerequisiteRepair{Source: "Example", Apply: func(ctx context.Context) error {
+			return backend.PrerequisiteResult{Status: backend.PrerequisiteMissing, Reason: "Missing.", Fix: "Install.", Repair: &backend.PrerequisiteRepair{Source: "Example", RequiresRestart: name == "second", Apply: func(ctx context.Context) error {
 				if late {
 					return nil
 				}
 				switch name {
 				case "second":
-					return interrupt(ctx)
+					interrupt(ctx)
+					if scenario == "setup-term-json" || scenario == "setup-text" {
+						return errors.New("partial installation")
+					}
+					return nil
 				case "third":
 					os.Exit(21)
 				}
 				return nil
 			}}}, nil
 		}})
+	}
+	if scenario == "setup-text" {
+		checks["podman"] = append(checks["podman"], checkResult("Settings", backend.PrerequisiteMissing, "Missing.", "Enable it manually."))
 	}
 	root := newRootCommandWithChecks(checks, prepareSetupPrompt)
 	if late {

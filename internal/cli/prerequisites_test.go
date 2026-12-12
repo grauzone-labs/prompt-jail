@@ -608,3 +608,15 @@ func TestSetupDoesNotApplyFixWhenPlanCannotBeShown(t *testing.T) {
 type unavailableSetupOutput struct{}
 
 func (unavailableSetupOutput) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestSetupAcceptsAnOrdinaryWriter(t *testing.T) {
+	checks := prerequisiteChecks{"podman": {checkResult("Tool", backend.PrerequisiteOK, "Present.", "")}}
+	root := newRootCommandWithChecks(checks, prepareSetupPrompt)
+	var stream bytes.Buffer
+	setup, _, _ := root.Find([]string{"setup"})
+	setup.SetOut(&stream)
+	got := executeOn(root, []string{"setup", "--backend", "podman", "--dry-run"})
+	if got.exitCode != 0 || !strings.Contains(stream.String(), "All prerequisites are met.") {
+		t.Errorf("setup with its own writer: %+v, %s", got, &stream)
+	}
+}

@@ -39,9 +39,11 @@ func newUsageError(cmd *cobra.Command, format string, args ...any) error {
 type detailedError struct {
 	summary string
 	details []string
+	cause   error
 }
 
 func (e *detailedError) Error() string { return e.summary }
+func (e *detailedError) Unwrap() error { return e.cause }
 
 // optionError words an option the command line got wrong. cobra passes the
 // error of pflag, its option parser, whose messages speak of "flags" and
@@ -117,7 +119,12 @@ func printError(stderr io.Writer, err error) {
 	if err == nil {
 		return
 	}
-	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(err.Error()))
+	message := err.Error()
+	var coded *codedError
+	if errors.As(err, &coded) && coded.code == codeDefinitionInvalid {
+		message += ":"
+	}
+	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(message))
 	var detailed *detailedError
 	if errors.As(err, &detailed) {
 		for _, detail := range detailed.details {
@@ -217,10 +224,6 @@ func describeFailure(err error) failure {
 		code = coded.code
 	}
 	problem := failure{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
-	// Only text reports precede the diagnostic. JSON fields have no order.
-	if code == codeCheckFailed || code == codePrerequisitesUnmet {
-		problem.Message = strings.Replace(problem.Message, " above", "", 1)
-	}
 	if errors.As(err, &detailed) {
 		problem.Details = append(problem.Details, detailed.details...)
 	}

@@ -91,6 +91,12 @@ func TestJSONFailures(t *testing.T) {
 			interrupt := readOnly(&cobra.Command{Use: "interrupt", RunE: func(*cobra.Command, []string) error { return &interruption{130} }})
 			got := executeOn(root, append(tc.args, "--output=json"), decline, change, crash, interrupt)
 			doc := requireFailure(t, got, tc.code, tc.status)
+			if tc.code == "definition_invalid" && strings.Contains(string(doc["error"]), `reported):"`) {
+				t.Errorf("unexpected colon before JSON details: %s", got.stdout)
+			}
+			if tc.code == "check_failed" && strings.Contains(got.stdout, "See the details") {
+				t.Errorf("empty details reference: %s", got.stdout)
+			}
 			if strings.Contains(string(doc["error"]), " above") {
 				t.Error("JSON refers to text above the message")
 			}
@@ -191,5 +197,14 @@ func TestWrappedFailureKeepsReport(t *testing.T) {
 				t.Errorf("JSON failure lost its report: %+v", got)
 			}
 		}
+	}
+}
+
+func TestJSONPanicGivesReportingGuidanceWithoutLeakingValues(t *testing.T) {
+	crash := readOnly(&cobra.Command{Use: "crash", Run: func(*cobra.Command, []string) { panic("private data") }})
+	got := execute([]string{"crash", "--output=json"}, crash)
+	requireFailure(t, got, "internal", 1)
+	if strings.Contains(got.stdout, "private data") || !strings.Contains(got.stdout, "prompt-jail version") {
+		t.Errorf("want safe reproduction guidance: %s", got.stdout)
 	}
 }

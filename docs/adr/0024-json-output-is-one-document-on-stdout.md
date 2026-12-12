@@ -4,7 +4,7 @@ status: accepted
 
 # With --output json, every run prints one JSON document on stdout
 
-Scripts that pass `--output json` must tell a missing prerequisite from a failed repair or a misread command line without parsing prose. We print exactly one JSON document on stdout per run, for success and failure alike, and leave stderr empty; the exit code keeps its meaning. Help remains plain text. A second interrupt forces an immediate exit and can prevent output (see [ADR 0025](0025-an-interrupt-cancels-the-running-repair.md)). In text mode, error messages stay plain text on stderr.
+Scripts that pass `--output json` must tell a missing prerequisite from a failed repair or a misread command line without parsing prose. We print exactly one JSON document on stdout per run, for success and failure alike, and leave stderr empty; the exit code keeps its meaning. Help remains plain text. A second interrupt forces an immediate exit and can prevent or truncate output (see [ADR 0025](0025-an-interrupt-cancels-the-running-repair.md)). In text mode, error messages stay plain text on stderr.
 
 A failure document is an object with a top-level `"error"` key holding `"code"`, `"message"` and `"details"` (a list of strings, one per detail line). A command whose failure comes with a report, such as `doctor` or `setup`, puts the report's usual fields beside `"error"`. Success documents keep their shapes and never carry `"error"`, so a script can test for that key or the exit code.
 

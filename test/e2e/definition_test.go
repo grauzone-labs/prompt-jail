@@ -529,5 +529,5 @@ func definitionFailure(t *testing.T, got invocation) invocation {
 	if got.stderr != "" || json.Unmarshal([]byte(got.stdout), &doc) != nil || doc.Error.Code != "definition_invalid" {
 		t.Fatalf("want one definition_invalid failure: %v", got)
 	}
-	return invocation{exitCode: got.exitCode, stderr: "prompt-jail: " + doc.Error.Message + "\n  " + strings.Join(doc.Error.Details, "\n  ") + "\n"}
+	return invocation{exitCode: got.exitCode, stderr: "prompt-jail: " + doc.Error.Message + ":\n  " + strings.Join(doc.Error.Details, "\n  ") + "\n"}
 }

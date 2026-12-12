@@ -6,18 +6,18 @@ status: accepted
 
 A user who presses Ctrl-C during `setup` wants to stop and learn what changed. The CLI cancels the command's context on the first SIGINT or SIGTERM. A running repair receives the cancellation and can stop or finish. It may already have changed the workstation. Setup marks that step `interrupted`, skips later automatic fixes and reports the outcomes without checking the workstation again. Use `prompt-jail setup --backend <name> --dry-run` to see what remains.
 
-The command reports the `interrupted` failure described in [ADR 0024](0024-json-output-is-one-document-on-stdout.md). It exits with 130 after SIGINT (Ctrl-C or Ctrl-Break on Windows) or 143 after SIGTERM. A second signal forces immediate exit with the first signal's exit code. In text mode the CLI writes one final line to stderr. In JSON mode a forced exit can leave the caller without a document.
+The command reports the `interrupted` failure described in [ADR 0024](0024-json-output-is-one-document-on-stdout.md). It exits with 130 after SIGINT (Ctrl-C or Ctrl-Break on Windows) or 143 after SIGTERM. A second signal forces immediate exit with the first signal's exit code. In text mode the CLI writes one final line to stderr. In JSON mode a forced exit can leave stdout empty or truncate a document being written.
 
 ## Considered options
 
-- **Let the running repair finish, cancel only later steps.** Rejected: a package install can take minutes after the user asked to stop.
+- **Skip later steps without sending cancellation to the running repair.** Rejected: a package install can take minutes after the user asked to stop.
 - **Recheck after the interrupt, bounded or not.** Rejected: checks can be slow (Proxmox over SSH), the user asked to stop, and the step outcomes already say which fixes were applied; `setup --dry-run` shows the current state on demand.
 - **Handle signals in `setup` only.** Rejected: an interrupted `--output json` run of another command would print no document.
 - **One new exit code, or exit code 1.** Rejected: 130 and 143 are what shells and CI runners already read as "stopped by a signal".
 
 ## Consequences
 
-- Every command ends an interrupt with the `interrupted` failure; only `setup` adds a report. `doctor` reports nothing, so checks cancelled by the signal never pass for ERROR results.
-- A repair that ignores cancellation keeps running until the second signal, which ends the process without a report.
-- In an interrupted repair report, `shared` and `checks` are null. A script can distinguish an unavailable inspection from a completed inspection with empty lists.
+- Every command ends an interrupt with the `interrupted` failure; only `setup` adds a report. `doctor` reports nothing, so checks cancelled by the signal never appear as ERROR results.
+- A repair that ignores cancellation may keep running until it finishes or the user sends a second signal. A forced exit leaves no report.
+- In an interrupted repair report, `shared` and `checks` are null. A script can distinguish an unavailable inspection from a completed inspection with empty lists. The error details include any additional repair diagnostic and warn when a restart may be needed.
 - The CLI buffers each command's stdout until the action returns so it can replace the result with an interrupt report. A future command that streams output will need a separate decision about interruption.

@@ -23,8 +23,19 @@ const noBackendChecks = "No checks are available for this backend."
 
 var (
 	errNoPrerequisiteChecks = withCode(codeNoChecks, errors.New("this version has no prerequisite checks"))
-	errInspectionFailed     = withCode(codeCheckFailed, errors.New("could not determine the status of some prerequisites. See the details above"))
+	errInspectionFailed     = withCode(codeCheckFailed, errors.New("could not determine the status of some prerequisites"))
 )
+
+// Only text reports precede the diagnostic. JSON fields have no order.
+func (o *globalOptions) reportGuidance(err error) error {
+	if o.output == formatText {
+		if errors.Is(err, errInspectionFailed) {
+			return fmt.Errorf("%w. See the details above", err)
+		}
+		return fmt.Errorf("%w. See the report above for fixes", err)
+	}
+	return err
+}
 
 func noPrerequisiteChecks(name string) error {
 	if name == "" {

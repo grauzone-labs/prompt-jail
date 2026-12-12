@@ -34,7 +34,7 @@ With --output json, stdout contains one JSON object and stderr stays empty.
 A failure adds "error" beside any report fields. It contains a stable "code",
 a "message" and "details" (one string per detail line, or an empty array).
 Success has no "error" field. A second interrupt forces immediate exit
-and can prevent output.
+and can leave output empty or incomplete.
 
 JSON error codes:` + errorCodesHelp() + `
 

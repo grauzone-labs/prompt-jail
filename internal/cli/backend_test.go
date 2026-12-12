@@ -228,3 +228,16 @@ func uncheckedList(declarations []backend.Declaration) backendListResult {
 	}
 	return newBackendListResult(backends, prerequisiteReport{Backends: make([]backendReport, len(backends))})
 }
+
+func TestHintDistinguishesUncheckedDefaultFromNoChecks(t *testing.T) {
+	b := knownBackends()
+	for i := range b {
+		b[i].DefaultSetupOn = setupDefault{}
+	}
+	b[0].DefaultSetupOn.goos = runtime.GOOS
+	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
+	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
+	if got.exitCode != 0 || !strings.Contains(got.stdout, "No checks for podman") || !strings.Contains(got.stdout, "prompt-jail setup --backend podman") {
+		t.Errorf("want hint specific to the unchecked default: %+v", got)
+	}
+}

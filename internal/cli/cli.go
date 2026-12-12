@@ -25,7 +25,8 @@
 //     the root help (exit 1). A detailedError adds one line per detail.
 //     Explain what went wrong and name a command that can fix it.
 //   - Honor cancellation of cmd.Context(). An interrupt exits with 130
-//     or 143 and supersedes the command's result (ADR 0025).
+//     or 143 and supersedes the command's result (ADR 0025). Register
+//     an account of changes with onInterrupt before starting a repair.
 //   - Results and error messages are escaped through terminal.Text,
 //     terminal.Line and harmlessJSON so control characters cannot alter
 //     what the terminal displays. terminal.Text keeps line breaks.
@@ -133,13 +134,6 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	return run(newRootCommand(), args, stdout, stderr)
 }
 
-// A command can keep an account of changes even if the signal arrives
-// after its action returns but before run commits the buffered result.
-type commandOutput struct {
-	bytes.Buffer
-	onInterrupt func(error) error
-}
-
 // run executes the command line in args on the command tree below root.
 func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int) {
 	var jsonOutput bool
@@ -148,7 +142,12 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 		// command line that was not understood. A panic is a failure.
 		if cause := recover(); cause != nil {
 			if jsonOutput {
-				printJSONFailure(stdout, errors.New("internal error. "+commandline.BugReport))
+				// A panic can contain input data. Give scripts reporting guidance
+				// without copying the panic payload into their logs.
+				printJSONFailure(stdout, &detailedError{
+					summary: "internal error. " + commandline.BugReport,
+					details: []string{"Include the output of prompt-jail version and steps to reproduce the problem. Omit sensitive information."},
+				})
 			} else {
 				commandline.ReportPanic(stderr, "prompt-jail", cause, "")
 			}
@@ -161,7 +160,9 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 	defer stop()
 	// Commit one result only after the command has returned. An interrupt
 	// during a check must replace its result, never append a second document.
-	var out commandOutput
+	var out bytes.Buffer
+	var report interruptReport
+	ctx = context.WithValue(ctx, interruptReportKey{}, &report)
 	root.SetContext(withTypedWords(ctx, args))
 	root.SetArgs(args)
 	root.SetOut(&out)
@@ -179,8 +180,8 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 	}
 	if ctx.Err() != nil {
 		err = context.Cause(ctx)
-		if out.onInterrupt != nil {
-			err = out.onInterrupt(err)
+		if report != nil {
+			err = report(err)
 		}
 	}
 	if err == nil {
