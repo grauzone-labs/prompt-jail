@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/grauzone-labs/prompt-jail/internal/gateway/hostname"
 )
 
 // proxy routes web requests to one configured agent container service.
@@ -180,9 +178,8 @@ func routeHost(r *http.Request) (string, error) {
 			return "", errors.New("The Host header has an invalid port. Use the published access port.")
 		}
 	}
-	name, err := hostname.Normalize(host)
-	// Restrict the login challenge to the same loopback names as the policy.
-	if err != nil || !strings.HasSuffix(name, toolHostSuffix) {
+	name, err := toolHostName(host)
+	if err != nil {
 		return "", errors.New("Open the tool using its configured .localhost host name and the published access port.")
 	}
 	return name, nil

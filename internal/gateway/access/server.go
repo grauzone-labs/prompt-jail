@@ -25,7 +25,6 @@ const (
 	headerTimeout  = 10 * time.Second
 	dialTimeout    = 10 * time.Second
 	authUser       = "prompt-jail"
-	toolHostSuffix = ".localhost"
 )
 
 // Config is the complete access configuration supplied at startup or reload.
@@ -207,10 +206,34 @@ var (
 // place if validation fails. A change to a token or route that authorized
 // an active request closes that connection.
 func (s *Server) Update(config Config) error {
-	if config.EndpointConfig.normalized() != s.endpoints {
-		return errors.New("the listener address, agent container address and user-facing SSH port are set when the access listener opens. Restart the gateway to change them")
+	next := config.EndpointConfig.normalized()
+	var changed []string
+	if next.Listen != s.endpoints.Listen {
+		changed = append(changed, "listen")
+	}
+	if next.AgentContainer != s.endpoints.AgentContainer {
+		changed = append(changed, "agent_container")
+	}
+	if next.UserFacingSSHPort != s.endpoints.UserFacingSSHPort {
+		changed = append(changed, "user_facing_ssh_port")
+	}
+	if len(changed) != 0 {
+		return fmt.Errorf("cannot change %s while the access listener is open. Restart the gateway to apply the change", strings.Join(changed, ", "))
 	}
 	return s.applyPolicy(config.Policy)
+}
+
+// toolHostName restricts routes and sign-in challenges to the same loopback
+// names. Browsers send fetch metadata on potentially trustworthy origins.
+func toolHostName(host string) (string, error) {
+	name, err := hostname.Normalize(host)
+	if err != nil {
+		return "", fmt.Errorf("has an invalid host name: it %w", err)
+	}
+	if !strings.HasSuffix(name, ".localhost") {
+		return "", errors.New("needs a host name under .localhost")
+	}
+	return name, nil
 }
 
 // applyPolicy compiles the replacement before taking the lock. The old
@@ -233,14 +256,9 @@ func (s *Server) applyPolicy(settings Policy) error {
 		// Quote the key as written to help find it in the file. Omit the
 		// current configuration's token if it was pasted into a route key.
 		routeName := strings.ReplaceAll(host, settings.Token, "<access token>")
-		name, err := hostname.Normalize(host)
+		name, err := toolHostName(host)
 		if err != nil {
-			return fmt.Errorf("access route %q has an invalid host name: it %w", routeName, err)
-		}
-		// Browsers send fetch metadata on potentially trustworthy origins.
-		// On this plain-HTTP listener, require a name under .localhost.
-		if !strings.HasSuffix(name, toolHostSuffix) {
-			return fmt.Errorf("access route %q needs a host name under .localhost", routeName)
+			return fmt.Errorf("access route %q %w", routeName, err)
 		}
 		if port == 0 {
 			return fmt.Errorf("access route %q needs a nonzero port", routeName)
