@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `For manual checks, run "prompt-jail doctor --help".
+const noDoctorChecksHint = `Automatic checks unavailable for "prompt-jail doctor".
 `
 
 // These backends are made up, so that the list also shows what the
@@ -51,6 +51,7 @@ here     Containers on the workstation  yes             unknown
 there    Containers on a server         no              unknown
 
 This version has no prerequisite checks, so readiness is unknown.
+For manual checks, run "prompt-jail backend list --help".
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
@@ -64,6 +65,7 @@ Capabilities:
 			text: `BACKEND  DESCRIPTION  SHARED-FOLDERS  READINESS
 
 This version has no prerequisite checks, so readiness is unknown.
+For manual checks, run "prompt-jail backend list --help".
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
@@ -80,6 +82,7 @@ Capabilities:
 odd      Something odd  yes             unknown
 
 This version has no prerequisite checks, so readiness is unknown.
+For manual checks, run "prompt-jail backend list --help".
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
@@ -117,6 +120,7 @@ func TestBackendListCannotSteerTheTerminalOrFakeALine(t *testing.T) {
 evil\x1b[2J  Nothing\nproxmox  LXC containers  yes\u202e\x7f  yes             unknown
 
 This version has no prerequisite checks, so readiness is unknown.
+For manual checks, run "prompt-jail backend list --help".
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
@@ -258,7 +262,7 @@ func TestGuidanceTracksAvailableChecks(t *testing.T) {
 	got := run("backend", "list")
 	if got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") ||
 		!strings.Contains(got.stdout, "No prerequisite checks are available for podman, proxmox.") ||
-		!strings.HasSuffix(got.stdout, "For manual checks, run \"prompt-jail setup --backend podman --help\".\n") {
+		!strings.HasSuffix(got.stdout, "Automatic checks unavailable for \"prompt-jail setup --backend podman\".\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 	help := run("setup", "--help")
@@ -270,7 +274,7 @@ func TestGuidanceTracksAvailableChecks(t *testing.T) {
 	// Adding the default backend's checks must update every path without
 	// changing the CLI or waiting for the other backends to have checks.
 	b[0].Prerequisites = b[1].Prerequisites
-	if got := run("backend", "list"); got.exitCode != 0 || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "For manual checks") {
+	if got := run("backend", "list"); got.exitCode != 0 || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "Automatic checks unavailable") {
 		t.Errorf("want the setup command now that checks apply: %+v", got)
 	}
 	if help := run("setup", "--help"); !strings.Contains(help.stdout, "No prerequisite checks are available for proxmox.") {
@@ -313,25 +317,31 @@ func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `For manual checks, run "` + tc.command + ` --help".`
 			parts := strings.Split(result.text(), "\n\n")
-			if parts[len(parts)-1] != hint || len(hint) > 80 {
-				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])
+			hint := parts[len(parts)-1]
+			if !strings.Contains(hint, `"`+tc.command+`"`) || strings.Contains(hint, "\n") || strings.Contains(hint, "--help") || len(hint) > 80 {
+				t.Errorf("want the bare command %q on one line, got %q", tc.command, hint)
 			}
-			args := strings.Fields(tc.command)
-			help := execute(append(args[1:], "--help"))
-			if help.exitCode != 0 || help.stderr != "" || !strings.Contains(help.stdout, "software vendor's documentation") ||
-				!strings.Contains(help.stdout, "software versions") {
-				t.Errorf("want the suggested command to explain manual checks: %+v", help)
-			}
-			for _, b := range registry.backends {
-				if !strings.Contains(help.stdout, b.Description) {
-					t.Errorf("missing software and platform for %q", b.Name)
-				}
+			if !strings.Contains(result.text(), `"prompt-jail backend list --help"`) {
+				t.Error("missing separate pointer to vendor documentation")
 			}
 			if raw := printed(t, formatJSON, result); strings.Contains(raw, "prompt-jail") || strings.Contains(raw, "No prerequisite checks") {
 				t.Errorf("JSON included human guidance: %s", raw)
 			}
 		})
+	}
+}
+
+func TestManualChecksLinkToRegisteredVendors(t *testing.T) {
+	for _, cmd := range [][]string{{"backend", "list", "--help"}, {"setup", "--help"}, {"doctor", "--help"}} {
+		help := execute(cmd)
+		if help.exitCode != 0 || help.stderr != "" || !strings.Contains(help.stdout, "software versions") {
+			t.Errorf("%q should explain manual checks: %+v", cmd, help)
+		}
+		for _, b := range knownBackends() {
+			if !strings.Contains(help.stdout, b.Description) || !strings.HasPrefix(b.DocumentationURL, "https://") || !strings.Contains(help.stdout, b.DocumentationURL) {
+				t.Errorf("%q should identify the platform and vendor documentation for %s", cmd, b.Name)
+			}
+		}
 	}
 }

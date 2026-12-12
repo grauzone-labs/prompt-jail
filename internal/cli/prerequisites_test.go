@@ -862,16 +862,18 @@ func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
 	b := knownBackends()[:2]
 	b[0].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteOK, "Installed.", "")}
 	registry := prerequisiteRegistry{backends: b}
-	if help := registry.checkGuidance(); !strings.Contains(help, "wslc") || strings.Contains(help, "podman") || strings.Contains(help, "proxmox") {
+	if help, _ := registry.checkGuidance(); !strings.Contains(help, "wslc") || strings.Contains(help, "podman") || strings.Contains(help, "proxmox") {
 		t.Errorf("want only the unchecked registered backend, got %q", help)
 	}
 	registry.shared = b[0].Prerequisites
 	const sharedOnly = "Only shared workstation checks apply to wslc."
-	if note, help := registry.readinessNote(), registry.checkGuidance(); note != sharedOnly || !strings.Contains(help, sharedOnly) {
+	help, notice := registry.checkGuidance()
+	if note := registry.readinessNote(); note != sharedOnly || !strings.Contains(help, sharedOnly) || notice != "" {
 		t.Errorf("want the backend with only shared checks in the list and help, got %q and %q", note, help)
 	}
 	registry.backends[1].Prerequisites = b[0].Prerequisites
-	if note, help := registry.readinessNote(), registry.checkGuidance(); note != "" || help != readinessHelp {
+	help, notice = registry.checkGuidance()
+	if note := registry.readinessNote(); note != "" || help != readinessHelp || notice != "" {
 		t.Errorf("every backend has its own checks, got %q and %q", note, help)
 	}
 }

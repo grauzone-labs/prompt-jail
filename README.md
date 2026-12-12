@@ -65,20 +65,21 @@ wslc     WSL Containers on Windows 11           yes             unknown
 proxmox  LXC containers on a Proxmox VE server  no              unknown
 
 This version has no prerequisite checks, so readiness is unknown.
+For manual checks, run "prompt-jail backend list --help".
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-For manual checks, run "prompt-jail setup --backend podman --help".
+Automatic checks unavailable for "prompt-jail setup --backend podman".
 ```
+
+Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 
 Readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if a shared prerequisite is missing. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. In JSON, the `readiness` field uses `unknown`, `needs_setup` or `ready`. The list exits 0 for all three results.
 
-When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. If no checks apply, the hint gives a help command with instructions for checking prerequisites by hand.
+When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. If no checks apply, the last line tells you that the command cannot run checks. Use `prompt-jail backend list --help` to find the vendor documentation for each backend.
 
 Compare your operating system, software versions and settings with the vendor's requirements. See [Podman installation](https://podman.io/docs/installation), [WSL Containers](https://learn.microsoft.com/en-us/windows/wsl/wsl-container) or [Proxmox VE hardware requirements](https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements).
-
-Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 
 `doctor` checks the programs and system settings that backends need, including workstation requirements they share. It exits with code 0 when it can determine the status of each prerequisite, including when a prerequisite is missing or outdated.
 

@@ -91,25 +91,21 @@ workstation meets each backend's prerequisites.`
 
 const manualChecksHelp = `
 
-Check prerequisites by hand using the software vendor's documentation.
+Check prerequisites by hand using the software vendor's documentation below.
 Compare your operating system, software versions and settings with the
 requirements for your backend.`
 
-// exampleNotice introduces the examples only when no checks can run.
-func (registry prerequisiteRegistry) exampleNotice() string {
-	if registry.hasApplicableChecks(registry.backends...) {
-		return ""
-	}
-	return "  # These examples exit 1 without running checks or making changes.\n\n"
-}
-
-// checkGuidance explains readiness and manual checks in doctor and setup help.
-func (registry prerequisiteRegistry) checkGuidance() string {
-	help := readinessHelp
+// checkGuidance supplies both parts of the doctor and setup help that
+// depend on which checks are available. Keep the notice beside the examples.
+func (registry prerequisiteRegistry) checkGuidance() (help, exampleNotice string) {
+	help = readinessHelp
 	if note := registry.readinessNote(); note != "" {
 		help += "\n\n" + terminal.Line(note) + manualChecksHelp
 	}
-	return help
+	if !registry.hasApplicableChecks(registry.backends...) {
+		exampleNotice = "  # These examples exit 1 without running checks or making changes.\n\n"
+	}
+	return help, exampleNotice
 }
 
 // readinessNote explains which backends lack their own prerequisite checks.

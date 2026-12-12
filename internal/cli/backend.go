@@ -15,11 +15,13 @@ import (
 )
 
 // backendRegistration puts the adapter's checks alongside its declaration.
+// DocumentationURL points to the vendor's instructions for manual checks.
 // DefaultSetupOn is the operating system where setup selects it by default.
 type backendRegistration struct {
 	backend.Declaration
-	Prerequisites  []backend.PrerequisiteCheck
-	DefaultSetupOn setupDefault
+	Prerequisites    []backend.PrerequisiteCheck
+	DefaultSetupOn   setupDefault
+	DocumentationURL string
 }
 
 type setupDefault struct {
@@ -48,7 +50,8 @@ func knownBackends() []backendRegistration {
 				Description:  "Podman on Linux",
 				Capabilities: []backend.Capability{backend.CanShareFolders},
 			},
-			DefaultSetupOn: setupDefault{goos: "linux", label: "Linux"},
+			DefaultSetupOn:   setupDefault{goos: "linux", label: "Linux"},
+			DocumentationURL: "https://podman.io/docs/installation",
 		},
 		{
 			Declaration: backend.Declaration{
@@ -56,13 +59,15 @@ func knownBackends() []backendRegistration {
 				Description:  "WSL Containers on Windows 11",
 				Capabilities: []backend.Capability{backend.CanShareFolders},
 			},
-			DefaultSetupOn: setupDefault{goos: "windows", label: "Windows"},
+			DefaultSetupOn:   setupDefault{goos: "windows", label: "Windows"},
+			DocumentationURL: "https://learn.microsoft.com/en-us/windows/wsl/wsl-container",
 		},
 		{
 			Declaration: backend.Declaration{
 				Name:        "proxmox",
 				Description: "LXC containers on a Proxmox VE server",
 			},
+			DocumentationURL: "https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements",
 		},
 	}
 }
@@ -87,9 +92,12 @@ func backendNamesHelp(backends []backendRegistration) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\nBackend names:")
+	b.WriteString("\n\nBackend names and vendor documentation:")
 	for _, registered := range backends {
 		fmt.Fprintf(&b, "\n  %-8s %s", terminal.Line(registered.Name), terminal.Line(registered.Description))
+		if registered.DocumentationURL != "" {
+			fmt.Fprintf(&b, "\n    %s", terminal.Line(registered.DocumentationURL))
+		}
 	}
 	return b.String()
 }
@@ -144,10 +152,10 @@ Use the first matching result below.
 
 The list exits 0 for all three results. When no backend is ready, the last
 line names setup for the default backend or doctor if there is no default.
-If no checks apply, the hint points to help for manual checks.` + manualChecksHelp + `
+If the command has no checks to run, the last line says so.` + manualChecksHelp + `
 
 With --output json, "backends" lists each backend's "name", "description",
-"capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
+"capabilities" and "readiness" ("ready", "needs_setup" or "unknown").` + backendNamesHelp(registry.backends),
 		Example: `  # Show backend capabilities and readiness
   prompt-jail backend list
 
@@ -228,14 +236,14 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 	}
 	result.note = registry.readinessNote()
 	if !anyReady {
-		result.hint = readinessHint(registry, operatingSystem)
+		result.hint = registry.readinessHint(operatingSystem)
 	}
 	return result
 }
 
 // readinessHint gives the last line to show when no backend is ready.
-// Point to manual checks when the suggested command has none to run.
-func readinessHint(registry prerequisiteRegistry, operatingSystem string) string {
+// Always name the bare command. Only recommend running it if checks apply.
+func (registry prerequisiteRegistry) readinessHint(operatingSystem string) string {
 	subcommand, backendName, purpose := "doctor", "", "check prerequisites"
 	backends := registry.backends
 	if selected, ok := defaultSetupBackend(backends, operatingSystem); ok {
@@ -244,7 +252,7 @@ func readinessHint(registry prerequisiteRegistry, operatingSystem string) string
 	}
 	command := backendCommand(subcommand, backendName)
 	if !registry.hasApplicableChecks(backends...) {
-		return fmt.Sprintf("For manual checks, run %q.", helpCommand(command))
+		return fmt.Sprintf("Automatic checks unavailable for %q.", command)
 	}
 	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }
@@ -274,6 +282,9 @@ func (r backendListResult) text() string {
 	table.Flush()
 	if r.note != "" {
 		fmt.Fprintln(&b, "\n"+terminal.Line(r.note))
+		if r.hint != "" {
+			fmt.Fprintln(&b, `For manual checks, run "prompt-jail backend list --help".`)
+		}
 	}
 	b.WriteString("\nCapabilities:\n")
 	meanings := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
