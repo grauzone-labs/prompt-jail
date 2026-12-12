@@ -101,15 +101,28 @@ For a catalogue-only update, use the existing configured CLI in `bin/`.
 
 ### Build a new CLI
 
-Use the verified overlay. Set `release_version` to the release tag (e.g. `v1.2.3`)
-or omit the `-ldflags` line for local builds. See [Build](../README.md#build) for the `pjail` alias.
+Choose one build command from the repository root. Stop if it fails.
+See [Build](../README.md#build) for the `pjail` alias.
+
+For a **local build**, use the verified overlay without a release tag.
+
+```sh
+go build -overlay "$catalogue_dir/overlay.json" -o bin/ ./cmd/...
+```
+
+For a **release build**, set `release_version` to the release tag (e.g. `v1.2.3`).
+
+```sh
+go build -overlay "$catalogue_dir/overlay.json" \
+  -ldflags "-X github.com/grauzone-labs/prompt-jail/internal/version.release=${release_version:?Set the CLI release tag}" \
+  -o bin/ ./cmd/...
+```
+
+After either build, verify the embedded version offline.
 
 ```sh
 (
   set -eo pipefail
-  go build -overlay "$catalogue_dir/overlay.json" \
-    -ldflags "-X github.com/grauzone-labs/prompt-jail/internal/version.release=${release_version:?Set the CLI release tag}" \
-    -o bin/ ./cmd/...
   bin/prompt-jail module list --offline --output json |
     jq -e --slurpfile doc "$catalogue_dir/document.json" \
       '.server_configured and .source == "embedded" and .catalogue_version == $doc[0].version'

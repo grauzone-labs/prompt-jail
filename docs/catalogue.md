@@ -39,6 +39,11 @@ of `false` means a source build, as in this example.
 
 ## Troubleshooting downloads
 
+Your **CLI provider** is the person or team that distributed your copy of
+`prompt-jail`. The **catalogue publisher** makes signed revisions available
+at the URL built into that copy. If you don’t know who publishes the signed
+catalogue, ask your CLI provider.
+
 **Warning with a list (exit 0).** The list comes from the embedded baseline
 and may be stale. The warning on standard error explains why.
 

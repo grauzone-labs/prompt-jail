@@ -72,6 +72,14 @@ _Avoid_: Snapshot, cache
 The HTTPS server that supplies the signed catalogue to the CLI. The CLI verifies the signature with a public key included in the binary.
 _Avoid_: Registry server, catalogue host
 
+**Catalogue publisher**:
+The person or team that makes signed catalogue revisions available on the catalogue server.
+_Avoid_: Catalogue provider
+
+**CLI provider**:
+The person or team that distributes a build of prompt-jail. The CLI provider and catalogue publisher can be different teams.
+_Avoid_: CLI supplier
+
 **Source build**:
 A CLI built with the repository's default catalogue settings. It has no catalogue server and uses only the embedded baseline.
 _Avoid_: Offline build
