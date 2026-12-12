@@ -166,7 +166,9 @@ The gateway appends Git events as JSON lines. Each event has a schema `version` 
 
 The audit file contains no authorization headers or request bodies. Out-of-scope destinations have a 3 MiB allowance (`destination-refusals`). Malformed requests and requests for a Git provider with no token have a separate 1 MiB allowance (`other-refusals`). Credential use has a 12 MiB allowance (`credential-use`). When an event cannot fit, the gateway uses reserved space to record the full allowance and returns 503 for affected requests until rotation. Other allowances can continue to record events. Restarting the gateway preserves usage and recorded exhaustion.
 
-An agent can deliberately fill an allowance. Repeated requests within scope can stop Git access for every connected provider. Repeated out-of-scope requests can exhaust individual refusal logging. The gateway still refuses those requests and never forwards a request without first recording credential use.
+To slow repeated requests, the gateway admits 20 requests per second for connected destinations and another 20 per second for malformed and out-of-scope requests combined. Excess requests wait before the gateway reads a token or writes an audit event. Management commands can still run.
+
+An agent can deliberately fill an allowance even with these limits. Repeated requests within scope can stop Git access for every connected provider. Repeated out-of-scope requests can exhaust individual refusal logging. The gateway still refuses those requests and never forwards a request without first recording credential use.
 
 Once an allowance fills, `broker status` reports `blockedRequests` for that allowance, including the first request that failed to fit. The total includes requests with no identifiable destination. Where available, `recentDestinations` counts requests for the eight most recent distinct repository URLs or validated host names, most recent first. A destination's count starts again if it drops off the list and returns.
 

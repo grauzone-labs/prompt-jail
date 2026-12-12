@@ -19,6 +19,25 @@ var discardHTTPLog = log.New(io.Discard, "", 0)
 const gitRequestTimeout = 30 * time.Minute
 const auditUnavailable = "the gateway could not write the credential broker audit event. Ask the gateway operator to run broker status."
 
+// Pace admission before taking a token or the audit lock. Each queue is
+// bounded by the listener limits. Management commands use neither queue.
+func newRequestTicker() *time.Ticker {
+	return time.NewTicker(time.Second / 20)
+}
+
+func (b *Broker) waitForGitRequest(ctx context.Context, connected bool) bool {
+	ticker := b.refusedRequests
+	if connected {
+		ticker = b.connectedRequests
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-ticker.C:
+		return ctx.Err() == nil
+	}
+}
+
 func (b *Broker) recordAuditOrRefuse(w http.ResponseWriter, event auditEvent) bool {
 	if err := b.audit.record(event); err != nil {
 		http.Error(w, auditUnavailable, http.StatusServiceUnavailable)
@@ -34,6 +53,10 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).EnableFullDuplex()
 	}
 	dest, valid := parseDestination(r)
+	provider, connected := b.providers.forDestination(dest.scope)
+	if !b.waitForGitRequest(r.Context(), valid && connected) {
+		return
+	}
 	if !valid {
 		if b.recordAuditOrRefuse(w, auditEvent{Event: auditInvalidRequest, Host: dest.host}) {
 			http.Error(w, "the credential broker expects a Git smart HTTP request", http.StatusBadRequest)
@@ -44,8 +67,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	event := auditEvent{
 		Destination: address.String(), Operation: dest.operation,
 	}
-	provider, ok := b.providers.forDestination(dest.scope)
-	if !ok {
+	if !connected {
 		event.Event = auditDestinationRefusal
 		if b.recordAuditOrRefuse(w, event) {
 			http.Error(w, "the Git host or organisation is not connected", http.StatusForbidden)

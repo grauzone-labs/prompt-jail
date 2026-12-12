@@ -106,7 +106,9 @@ type Broker struct {
 	mu     sync.RWMutex
 	tokens map[string]*brokerCredential
 
-	audit *AuditFile
+	audit             *AuditFile
+	connectedRequests *time.Ticker
+	refusedRequests   *time.Ticker
 }
 
 type brokerListener struct {
@@ -124,6 +126,8 @@ func Start(cfg Config) (*Broker, error) {
 	b := &Broker{
 		providers: cfg.Providers, tokens: make(map[string]*brokerCredential),
 		audit: cfg.Audit, failed: make(chan struct{}), cancel: cancel,
+		connectedRequests: newRequestTicker(),
+		refusedRequests:   newRequestTicker(),
 		transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 				host, port, err := net.SplitHostPort(address)
@@ -220,6 +224,8 @@ func (b *Broker) fail(err error) {
 func (b *Broker) Close() {
 	b.closeOnce.Do(func() {
 		b.cancel()
+		b.connectedRequests.Stop()
+		b.refusedRequests.Stop()
 		b.git.Close()
 		b.manage.Close()
 		for _, listener := range b.listeners {
