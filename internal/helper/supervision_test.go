@@ -159,6 +159,23 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 				checkRestart(t, start.services, start.result, then)
 			})
 		})
+		t.Run("empty at deadline", func(t *testing.T) {
+			withGroup(t, func(t *testing.T, start waitingStart) {
+				// Collect the last member outside the helper, as another
+				// parent could. No notification will wake the start.
+				for {
+					_, err := syscall.Wait4(-start.group, nil, 0, nil)
+					if err == syscall.EINTR {
+						continue
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					break
+				}
+				checkRestart(t, start.services, start.result, time.Now().Add(timeout))
+			})
+		})
 		t.Run("timeout", func(t *testing.T) {
 			withGroup(t, func(t *testing.T, start waitingStart) {
 				then := time.Now()

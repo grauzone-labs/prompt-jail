@@ -41,17 +41,15 @@ func (groups processGroups) groupBeforeCollection(pid int) int {
 // memberCollected checks only the group that lost a member.
 func (groups processGroups) memberCollected(id int) {
 	if group := groups[id]; group != nil {
-		groups.remaining(group.owner)
+		groups.releaseIfGone(group.owner)
 	}
 }
 
-// remaining releases an empty group and returns the group still in the
-// way of a start, if any. This also covers exits we did not collect.
-func (groups processGroups) remaining(owner *service) *processGroup {
+// releaseIfGone wakes a waiting start if the previous group has emptied.
+func (groups processGroups) releaseIfGone(owner *service) {
 	if group := owner.previous; group != nil && originalGroupGone(group.id) {
 		groups.release(group)
 	}
-	return owner.previous
 }
 
 // releaseReusedID handles a known process ID. If this number also

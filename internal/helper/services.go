@@ -122,9 +122,13 @@ type serviceConfig struct {
 // A start uses the lock in three steps:
 //  1. Wait for a stopping run, unlocking while it ends. Under the lock,
 //     reserve the next start or join the one already in progress.
-//  2. Without the lock, wait for the old group and check the new program
-//     and account. Reaping, stop timers and other requests can proceed.
+//  2. If the previous group still has members, unlock and wait. Recheck
+//     the group under the lock at the deadline. Once the group is gone,
+//     run the account and program checks without the lock.
 //  3. Under the lock, check for shutdown, launch and publish one result.
+//
+// Reaping, stop timers and other requests can proceed during both waits
+// and the checks.
 //
 // The helper must not wait for output or the service to run under the lock.
 // Log lines go to a sink that never waits (output.go), and processes start
@@ -207,7 +211,8 @@ func (s *services) shuttingDown() bool {
 }
 
 // startService is shared by initial startup and management requests.
-// Reserve the start, prepare it without mu, then lock again to launch.
+// Keep the reservation while waiting for the old group and checking the
+// account and program. Neither the waits nor the checks hold mu.
 func (s *services) startService(service *service) (status, error) {
 	s.mu.Lock()
 	for service.run != nil && service.run.stopRequested && !s.shuttingDown() {
@@ -235,16 +240,35 @@ func (s *services) startService(service *service) (status, error) {
 
 	attempt := &startAttempt{done: make(chan struct{})}
 	service.pendingStart = attempt
-	group := s.draining.remaining(service)
-	s.mu.Unlock()
+	s.draining.releaseIfGone(service)
+	if group := service.previous; group != nil {
+		s.mu.Unlock()
+		select {
+		case <-group.empty:
+		case <-s.closing:
+		case <-time.After(s.stopTimeout):
+		}
+		s.mu.Lock()
+		// At the deadline another parent may have collected the last
+		// member without the helper receiving a child exit.
+		s.draining.releaseIfGone(service)
+	}
 
-	prepared, err := s.prepareStart(service.declaration, group)
+	var prepared preparedProcess
+	var err error
+	if service.previous == nil && !s.shuttingDown() {
+		s.mu.Unlock()
+		prepared, err = prepareProcess(service.declaration, s.check)
+		s.mu.Lock()
+	}
 
-	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
 	case s.shuttingDown():
 		attempt.err = errShuttingDown
+	case service.previous != nil:
+		timeout := fmt.Errorf("processes of the previous run remain in process group %d after waiting %v", service.previous.id, s.stopTimeout)
+		attempt.result, attempt.err = s.failedStartLocked(service, timeout)
 	case err != nil:
 		attempt.result, attempt.err = s.failedStartLocked(service, err)
 	default:
@@ -253,30 +277,6 @@ func (s *services) startService(service *service) (status, error) {
 	service.pendingStart = nil
 	close(attempt.done)
 	return attempt.result, attempt.err
-}
-
-// prepareStart waits and checks the program without holding mu. On
-// timeout, take mu briefly to retire a group that emptied without
-// a child exit the helper could observe.
-func (s *services) prepareStart(service declaration, group *processGroup) (preparedProcess, error) {
-	if group != nil {
-		select {
-		case <-group.empty:
-		case <-s.closing:
-			return preparedProcess{}, errShuttingDown
-		case <-time.After(s.stopTimeout):
-			s.mu.Lock()
-			remaining := s.draining.remaining(group.owner)
-			s.mu.Unlock()
-			if remaining != nil {
-				return preparedProcess{}, fmt.Errorf("processes of the previous run remain in process group %d after waiting %v", group.id, s.stopTimeout)
-			}
-		}
-	}
-	if s.shuttingDown() {
-		return preparedProcess{}, errShuttingDown
-	}
-	return prepareProcess(service, s.check)
 }
 
 // failedStartLocked reports the same cause to the caller, list and log.
@@ -307,9 +307,9 @@ func (s *services) startLocked(service *service, prepared preparedProcess) (stat
 	return service.status, nil
 }
 
-// stop stops the service of that name, if it runs, waits until its process
-// has ended, and returns the state in which that left the service. For a
-// service that does not run, it returns the state the service is in.
+// stop stops a running service and returns its final state. A stop during
+// the account and program checks waits for that start. During the restart
+// wait or when no start is pending, an idle service keeps its state.
 func (s *services) stop(name string) (status, error) {
 	s.mu.Lock()
 	service, err := s.find(name)
