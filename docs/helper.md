@@ -38,7 +38,7 @@ The helper queues output without waiting for a reader. If the queue fills, the h
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The helper was told to end, stopped its services and ended. Or it showed the help or the version. |
-| `1` | The helper failed to start, for example because the services file was missing or the management address was in use. An internal error can end the helper even after services have started. The helper also returns `1` if it cannot write the help or version. |
+| `1` | The helper fails its startup checks, for example because the services file is missing or the management address is in use. In these cases no service starts. An internal error can end the helper even after services have started. The helper also returns `1` if it cannot write the help or version. |
 | `2` | The command line was not understood. Nothing ran. |
 
 ## The services file
