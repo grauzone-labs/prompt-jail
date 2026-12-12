@@ -26,8 +26,9 @@ does not yet show installed agents.`,
 	list := newCatalogueListCommand(options, definition.KindAgent, "list --available")
 	var available bool
 	list.Flags().BoolVar(&available, "available", false, "List agents available in the catalogue")
+	checkArgs := list.Args
 	list.Args = func(cmd *cobra.Command, args []string) error {
-		if err := noArguments(cmd, args); err != nil {
+		if err := checkArgs(cmd, args); err != nil {
 			return err
 		}
 		if !available {
@@ -47,7 +48,6 @@ func newModuleCommand(options *globalOptions) *cobra.Command {
 		Example: "  prompt-jail module list",
 	})
 	list := newCatalogueListCommand(options, definition.KindModule, "list")
-	list.Args = noArguments
 	cmd.AddCommand(list)
 	return cmd
 }
@@ -57,6 +57,7 @@ func newCatalogueListCommand(options *globalOptions, kind definition.Kind, listU
 	loadOptions := catalogue.Options{AllowFallback: true}
 	list := readOnly(&cobra.Command{
 		Use:   listUsage + " [options]",
+		Args:  noArguments,
 		Short: fmt.Sprintf("List %ss available in the catalogue", kind),
 		Long: fmt.Sprintf(`List %ss from the verified catalogue of component definitions.
 
