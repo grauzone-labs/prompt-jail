@@ -85,6 +85,11 @@ func NewServiceHarness(t *testing.T, file string, timeout time.Duration, pause *
 	return h
 }
 
+// LaunchFirstAtStartup runs the first startup step without the signal loop.
+func (h *ServiceHarness) LaunchFirstAtStartup() error {
+	return launchAtStartup(h.s, h.s.declared[0], os.Stderr)
+}
+
 // Request returns the same three results as the management endpoint.
 func (h *ServiceHarness) Request(line string) (string, string, int) {
 	a := h.s.answerRequest(line)

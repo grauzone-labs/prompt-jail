@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/grauzone-labs/prompt-jail/internal/helper"
 )
@@ -69,6 +70,32 @@ func TestStartupReportsAPanicInTheLaunchGoroutine(t *testing.T) {
 		if err == nil || !strings.Contains(output.String(), "internal error: made-up bug") ||
 			!strings.Contains(output.String(), "Please report it") || !strings.Contains(output.String(), "prepareProcess") {
 			t.Fatalf("startup error = %v, output = %q", err, output.String())
+		}
+	})
+}
+
+// The signal test lets the helper exit with a check still blocked. Here
+// we also wait for the startup goroutine itself to finish after shutdown.
+func TestStartupCheckFinishingAfterShutdownStartsNothing(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		file := servicesFile(t, t.TempDir(), service(t, "database", "exit", "0"))
+		pause := helper.NewProgramCheckPause("database")
+		s := helper.NewServiceHarness(t, file, time.Second, pause)
+		done := make(chan error, 1)
+		go func() { done <- s.LaunchFirstAtStartup() }()
+		select {
+		case <-pause.Blocked:
+		case err := <-done:
+			t.Fatalf("launch ended before the program check: %v", err)
+		}
+		s.ShutDown()
+		close(pause.Release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		got := <-request(s, "service list")
+		if got.stdout != `{"services":[{"name":"database","state":"stopped"}]}`+"\n" || strings.Contains(s.Log.String(), `starting service "database"`) {
+			t.Fatalf("late launch after shutdown: %+v, log %q", got, s.Log.String())
 		}
 	})
 }

@@ -189,6 +189,8 @@ If any processes remain at the deadline, the start returns exit status `1`. The 
 
 More start requests for the same service during the restart wait or the [account and program checks](#how-a-service-runs) join the first request. The helper launches the service at most once and gives all callers the same result.
 
+If you send one request at a time and the helper stays up, you can skip to [Request results](#request-results). The next two tables cover overlapping requests and shutdown.
+
 #### Stopping during a start
 
 To make sure you stop the new run, wait for `service start` to succeed and then send `service stop`. If you send the stop earlier, the result depends on how far the start has progressed.
@@ -238,7 +240,7 @@ The exit status tells a program what happened, without reading the message:
 | `1` | The service could not be started. One line on stderr says why; the service is in the state `failed`. |
 | `2` | The request was not understood. Nothing changed. |
 | `3` | No service has the name in the request. |
-| `4` | Shutdown interrupts starts during waits and checks. The helper also refuses new starts, even for a running service. See [During shutdown](#during-shutdown). |
+| `4` | The helper is shutting down. It refuses new starts, even for a running service. A pending start may have to finish its checks before it can reply. See [During shutdown](#during-shutdown) for the timing and when OpenSSH returns `255`. |
 
 OpenSSH returns the exit status from the helper when it receives one. It returns `255` for SSH errors, for example if login fails, the helper refuses a shell request, or the helper [exits before replying](#during-shutdown) during shutdown.
 
