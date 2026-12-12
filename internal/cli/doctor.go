@@ -15,7 +15,6 @@ Exit codes:
 
 func newDoctorCommand(options *globalOptions, registry prerequisiteRegistry) *cobra.Command {
 	var name string
-	explanation, installation := prerequisiteHelp(registry)
 	cmd := readOnly(&cobra.Command{
 		Use:   "doctor [options]",
 		Short: "Check what you need before using a backend",
@@ -28,7 +27,7 @@ checks available for each backend. Use --backend to select one backend.
 
 Each check reports OK, MISSING or OUTDATED, with a reason and guidance on
 what to fix. ERROR means a check could not determine the status. Use
-"prompt-jail setup --backend podman --dry-run" to preview fixes for Podman.` + explanation + `
+"prompt-jail setup --backend podman --dry-run" to preview fixes for Podman.` + noChecksHelp(registry) + `
 
 With --output json, an inspection report has "shared" for workstation
 checks and "backends", with a "backend" name and "checks" list in each entry.
@@ -50,7 +49,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 				selected = []backendRegistration{registered}
 			}
 			if !registry.hasChecks(selected...) {
-				return &noChecksError{command: cmd.Name(), backend: name}
+				return noChecksError(cmd.Name(), name)
 			}
 			report := doctorResult{prerequisiteReport: registry.inspect(cmd.Context(), selected)}
 			if err := report.findings().inspectionFailure(); err != nil {
@@ -59,7 +58,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 			return options.print(cmd.OutOrStdout(), report)
 		},
 	})
-	setHelpReference(cmd, installation+"\n"+doctorReference)
+	setHelpReference(cmd, doctorReference)
 	cmd.Flags().StringVar(&name, "backend", "", "Check this `backend` (default: all)")
 	return cmd
 }

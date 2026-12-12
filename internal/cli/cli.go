@@ -25,9 +25,9 @@
 //     (exit 2). For other failures use withCode and a code documented in
 //     the root help (exit 1). Uncoded errors such as output failures map
 //     to internal. A detailedError adds one line per detail in both
-//     formats. Implement diagnosticError to add details, punctuation
-//     or a usage hint. Only the outermost diagnosticError contributes.
-//     Preserve the failure code and the meaning of the summary.
+//     formats. Only the outermost detailedError contributes details.
+//     Its textSuffix introduces a list in text mode and its jsonHint
+//     adds a help command to JSON without changing the text diagnostic.
 //     Explain what went wrong and name a command that can fix it.
 //   - Honor cancellation of cmd.Context(). An interrupt exits with 130
 //     or 143 and supersedes the command's result (ADR 0025). A command

@@ -67,14 +67,14 @@ proxmox  LXC containers on a Proxmox VE server  no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-For help with prerequisites, run "prompt-jail setup --backend podman --help".
+"prompt-jail setup --backend podman" has no prerequisite checks in this version.
 ```
 
-This version has no prerequisite checks, so readiness is unknown. The command on the last line opens setup help, which links to the installation guides.
+This version has no prerequisite checks, so readiness is unknown. To check requirements manually, see [Podman installation](https://podman.io/docs/installation), [WSL containers](https://learn.microsoft.com/en-us/windows/wsl/wsl-container) or [Proxmox VE system requirements](https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements).
 
 In general, readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if all shared checks pass. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results.
 
-When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. When the suggested command has no checks to run, the line explains how to open its help.
+When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. If the command has no checks to run, the hint says so.
 
 Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 
@@ -113,7 +113,7 @@ Every command follows the same rules:
 | `--output json` | For scripts, success and failure both print one JSON object on one line on stdout and leave stderr empty. The default is plain text (`--output text`). |
 | Options starting with `-test.` | The CLI rejects words such as `-test.v` anywhere before the `--` separator so a copied or mistyped option cannot go unnoticed. For a file whose name starts with `-test.`, prefix it with `./` or use the separator, as in `prompt-jail definition preview -- -test.yaml`. |
 | Help with examples | `prompt-jail help [command]` and `prompt-jail [command] --help` show what a command does, examples and its options. Help is always plain text. |
-| Errors | In text mode, errors and failure reports go to stderr and stdout stays empty. An invalid command line points to the relevant help. When no prerequisite checks are available, text mode gives the reason and JSON also names the help command. JSON failures include an `error` object alongside any report fields, with a stable `code`, a `message` and a `details` array of strings (empty if none). See `prompt-jail --help` for all codes. |
+| Errors | In text mode, errors and failure reports go to stderr and stdout stays empty. An error explains what went wrong and names a command that can fix it when one is available. An invalid command line points to the relevant help. JSON failures include an `error` object alongside any report fields, with a stable `code`, a `message` and a `details` array of strings (empty if none). See `prompt-jail --help` for all codes. |
 | Ctrl-C | Press Ctrl-C to stop the command. In JSON mode, the error code is `interrupted`. Press Ctrl-C again to force an immediate exit, which can leave output empty or incomplete in either mode. SIGTERM works the same way, as does Ctrl-Break on Windows. |
 | Exit codes | `0` means success and `1` means failure. `2` means the command line was not understood and nothing ran. Ctrl-C (SIGINT) gives `130`. On Windows, Ctrl-Break also gives `130`. SIGTERM gives `143`. If two signals arrive, the first determines the exit code. |
 
@@ -135,7 +135,7 @@ Run "prompt-jail --help" for usage.
 
 In text mode, a successful dry run prints the plan on stdout. If a check reports ERROR, the plan goes to stderr. When applying fixes, setup writes the plan and any prompt to stderr.
 
-With `--output json`, setup never prompts. Without `--dry-run` or `--yes`, it exits 1 with `confirmation_required` before running checks. This version has no prerequisite checks, so either option gives `no_checks` and exit 1. There is no plan to preview or apply.
+With `--output json`, setup never prompts. Without `--dry-run` or `--yes`, it exits 1 with `confirmation_required` before running checks. This version has no prerequisite checks, so either option gives `no_checks` and exit 1. There is no plan to preview or apply. For `no_checks`, text mode gives the reason and JSON also names the help command in `error.details`.
 
 When checks are available, pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report. An automatic fix is also called a repair. If one fails, setup returns `repair_failed` and exits 1.
 

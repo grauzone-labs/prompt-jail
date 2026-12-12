@@ -64,7 +64,6 @@ type setupCommand struct {
 func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, preparePrompt promptPreparation) *cobra.Command {
 	var name string
 	setup := setupCommand{options: options, registry: registry, preparePrompt: preparePrompt}
-	explanation, installation := prerequisiteHelp(registry)
 	cmd := showsDryRun(&cobra.Command{
 		Use:   "setup [options]",
 		Short: "Preview and apply fixes for a backend's prerequisites",
@@ -74,7 +73,7 @@ shows which fixes need administrator rights or a restart.
 
 Preview the plan with --dry-run. Once you have reviewed it, run setup and
 answer the question or use --yes to apply fixes without a prompt.
-JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + explanation + backendNamesHelp(registry.backends),
+JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + noChecksHelp(registry) + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
@@ -103,7 +102,7 @@ JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(re
 			return setup.run(cmd, selected, interruptStateFrom(cmd.Context()))
 		},
 	})
-	setHelpReference(cmd, installation+"\n\n"+setupReference())
+	setHelpReference(cmd, setupReference())
 	cmd.Flags().StringVar(&name, "backend", "", "Use this `backend` (see defaults above)")
 	cmd.Flags().BoolVar(&setup.yes, "yes", false, "Apply fixes without asking for confirmation")
 	return cmd
@@ -146,9 +145,11 @@ func (setup setupCommand) checkRequest(command string, selected backendRegistrat
 		approvalErr = setup.requireYesFlag()
 	}
 	if !setup.registry.hasChecks(selected) {
-		missing := &noChecksError{command: command, backend: selected.Name}
+		missing := noChecksError(command, selected.Name)
 		if approvalErr != nil {
-			return missing.confirmationFailure()
+			return confirmationRequired("setup cannot ask for confirmation in JSON mode",
+				fmt.Sprintf("This version has no prerequisite checks for %s, so --dry-run and --yes would both return no_checks.", selected.Name),
+				missing.jsonHint)
 		}
 		return missing
 	}

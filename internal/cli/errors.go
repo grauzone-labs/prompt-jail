@@ -39,6 +39,11 @@ type detailedError struct {
 	summary string
 	details []string
 	cause   error
+
+	// Preserve existing text diagnostics when a list needs punctuation
+	// or a new help hint belongs only in the JSON details.
+	textSuffix string
+	jsonHint   string
 }
 
 func (e *detailedError) Error() string { return e.summary }
@@ -209,29 +214,6 @@ func classifyFailure(err error) (errorCode, int) {
 	}
 }
 
-// The outermost diagnosticError completes the diagnostic with detail
-// lines, punctuation or a usage hint. Inner causes still determine the
-// failure code but cannot add unrelated guidance.
-type diagnosticError interface {
-	error
-	completeDiagnostic(outputFormat, *diagnostic)
-}
-
-var (
-	_ diagnosticError = (*usageError)(nil)
-	_ diagnosticError = (*detailedError)(nil)
-)
-
-func (e *usageError) completeDiagnostic(format outputFormat, problem *diagnostic) {
-	if format == formatText {
-		problem.usage = fmt.Sprintf("Run %q for usage.", e.helpCommand)
-	}
-}
-
-func (e *detailedError) completeDiagnostic(_ outputFormat, problem *diagnostic) {
-	problem.Details = append(problem.Details, e.details...)
-}
-
 // describeFailure assembles the diagnostic for either output format.
 func describeFailure(format outputFormat, err error) (diagnostic, int) {
 	code, status := classifyFailure(err)
@@ -248,9 +230,20 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 			}
 		}
 	}
-	var detail diagnosticError
+	var detail *detailedError
 	if errors.As(err, &detail) {
-		detail.completeDiagnostic(format, &problem)
+		problem.Details = append(problem.Details, detail.details...)
+		if format == formatText && len(detail.details) > 0 {
+			problem.Message += detail.textSuffix
+		}
+		if format == formatJSON && detail.jsonHint != "" {
+			problem.Details = append(problem.Details, detail.jsonHint)
+		}
+		return problem, status
+	}
+	var usage *usageError
+	if format == formatText && errors.As(err, &usage) {
+		problem.usage = fmt.Sprintf("Run %q for usage.", usage.helpCommand)
 	}
 	return problem, status
 }

@@ -16,12 +16,10 @@ import (
 
 // backendRegistration puts the adapter's checks alongside its declaration.
 // DefaultSetupOn is the operating system where setup selects it by default.
-// InstallationGuide links to the vendor's instructions in doctor and setup help.
 type backendRegistration struct {
 	backend.Declaration
-	Prerequisites     []backend.PrerequisiteCheck
-	DefaultSetupOn    setupDefault
-	InstallationGuide string
+	Prerequisites  []backend.PrerequisiteCheck
+	DefaultSetupOn setupDefault
 }
 
 type setupDefault struct {
@@ -50,8 +48,7 @@ func knownBackends() []backendRegistration {
 				Description:  "Podman on Linux",
 				Capabilities: []backend.Capability{backend.CanShareFolders},
 			},
-			InstallationGuide: "https://podman.io/docs/installation",
-			DefaultSetupOn:    setupDefault{goos: "linux", label: "Linux"},
+			DefaultSetupOn: setupDefault{goos: "linux", label: "Linux"},
 		},
 		{
 			Declaration: backend.Declaration{
@@ -59,15 +56,13 @@ func knownBackends() []backendRegistration {
 				Description:  "WSL Containers on Windows 11",
 				Capabilities: []backend.Capability{backend.CanShareFolders},
 			},
-			InstallationGuide: "https://learn.microsoft.com/en-us/windows/wsl/wsl-container",
-			DefaultSetupOn:    setupDefault{goos: "windows", label: "Windows"},
+			DefaultSetupOn: setupDefault{goos: "windows", label: "Windows"},
 		},
 		{
 			Declaration: backend.Declaration{
 				Name:        "proxmox",
 				Description: "LXC containers on a Proxmox VE server",
 			},
-			InstallationGuide: "https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements",
 		},
 	}
 }
@@ -144,8 +139,8 @@ Readiness includes the shared workstation checks and the backend's checks.
 An ERROR result takes precedence over missing or outdated prerequisites.
 The command exits 0 for all three results. When no backend is ready,
 the last line in text mode points to setup for the default backend, or
-to doctor on systems without a default. When the suggested command
-has no checks to run, the line explains how to open its help.
+to doctor on systems without a default. If the command has no checks
+to run, the hint says so.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -233,19 +228,22 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 }
 
 // readinessHint gives the last line to show when no backend is ready.
-// If the suggested command has no checks, point to its help.
+// Name the command without suggesting a run when it has no checks.
 func readinessHint(registry prerequisiteRegistry, operatingSystem string) string {
-	selected, hasDefault := defaultSetupBackend(registry.backends, operatingSystem)
 	command := "prompt-jail doctor"
+	backends := registry.backends
+	selected, hasDefault := defaultSetupBackend(backends, operatingSystem)
 	if hasDefault {
 		command = backendCommand("setup", selected.Name)
-		if registry.hasChecks(selected) {
-			return fmt.Sprintf("Run %q to review available fixes.", command)
-		}
-	} else if registry.hasChecks(registry.backends...) {
-		return fmt.Sprintf("Run %q to check prerequisites.", command)
+		backends = []backendRegistration{selected}
 	}
-	return fmt.Sprintf("For help with prerequisites, run %q.", helpCommand(command))
+	if !registry.hasChecks(backends...) {
+		return fmt.Sprintf("%q has no prerequisite checks in this version.", command)
+	}
+	if hasDefault {
+		return fmt.Sprintf("Run %q to review available fixes.", command)
+	}
+	return fmt.Sprintf("Run %q to check prerequisites.", command)
 }
 
 // text lays out a table with one line for every backend and one column for

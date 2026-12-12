@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `For help with prerequisites, run "prompt-jail doctor --help".
+const noDoctorChecksHint = `"prompt-jail doctor" has no prerequisite checks in this version.
 `
 
 // These backends are made up, so that the list also shows what the
@@ -237,7 +237,7 @@ func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
 	b[0].DefaultSetupOn.goos = runtime.GOOS
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
 	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
-	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "For help with prerequisites, run \"prompt-jail setup --backend podman --help\".\n") {
+	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "\"prompt-jail setup --backend podman\" has no prerequisite checks in this version.\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 }
@@ -259,7 +259,7 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 	}
 }
 
-func TestBackendListChoosesHelpForEachOperatingSystem(t *testing.T) {
+func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	registry := prerequisiteRegistry{backends: knownBackends()}
 	for _, tc := range []struct{ system, command string }{
 		{"linux", "prompt-jail setup --backend podman"},
@@ -268,7 +268,7 @@ func TestBackendListChoosesHelpForEachOperatingSystem(t *testing.T) {
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `For help with prerequisites, run "` + tc.command + ` --help".`
+			hint := `"` + tc.command + `" has no prerequisite checks in this version.`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])

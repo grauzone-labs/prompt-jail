@@ -17,7 +17,7 @@ modes. In text mode, a forced exit prints one final line on stderr.`
 func helpCommand(command string) string { return command + " --help" }
 
 // setHelpReference keeps command-specific reference text, including
-// backend descriptions and URLs, out of the template source. A child
+// backend descriptions, out of the template source. A child
 // inherits the layout from its parent but uses its own annotations.
 func setHelpReference(cmd *cobra.Command, reference string) {
 	if cmd.Annotations == nil {

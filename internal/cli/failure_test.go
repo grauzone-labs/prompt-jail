@@ -484,7 +484,7 @@ func TestEarlyScanHasNoShortOptionsThatConsumeValues(t *testing.T) {
 }
 
 func TestOnlyOutermostDiagnosticSuppliesDetails(t *testing.T) {
-	inner := &noChecksError{command: "doctor"}
+	inner := noChecksError("doctor", "")
 	err := fmt.Errorf("setup: %w", &detailedError{
 		summary: "inspection failed",
 		details: []string{"see the setup plan"},
@@ -494,6 +494,18 @@ func TestOnlyOutermostDiagnosticSuppliesDetails(t *testing.T) {
 	if status != 1 || problem.Code != "no_checks" || problem.Message != err.Error() ||
 		!slices.Equal(problem.Details, []string{"see the setup plan"}) {
 		t.Errorf("want the wrapped code with only the outer diagnostic, got %+v (exit %d)", problem, status)
+	}
+}
+
+func TestOuterDetailsReplaceInnerUsageHint(t *testing.T) {
+	err := &detailedError{
+		summary: "invalid input",
+		details: []string{"see the report"},
+		cause:   newUsageError(newRootCommand(), "missing argument"),
+	}
+	problem, status := describeFailure(formatText, err)
+	if status != 2 || problem.usage != "" || !slices.Equal(problem.Details, err.details) {
+		t.Errorf("want only the outer details with the usage exit status, got %+v (%d)", problem, status)
 	}
 }
 

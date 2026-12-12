@@ -140,7 +140,7 @@ func readDefinition(ctx context.Context, path string) (*definition.Definition, e
 	var invalid *definition.InvalidError
 	switch {
 	case errors.As(err, &invalid):
-		return nil, withCode(codeDefinitionInvalid, &definitionProblems{path: path, invalid: invalid})
+		return nil, invalidDefinition(path, invalid)
 	case err != nil:
 		return nil, err
 	}
@@ -157,33 +157,21 @@ func unreadableDefinition(path string, err error) error {
 	return withCode(codeFileUnreadable, fmt.Errorf("cannot read the definition %q: %w", path, err))
 }
 
-// definitionProblems introduces the list of validation problems in text.
-// In JSON the message stands alone beside the details array.
-type definitionProblems struct {
-	path    string
-	invalid *definition.InvalidError
-}
-
-var _ diagnosticError = (*definitionProblems)(nil)
-
-func (e *definitionProblems) Unwrap() error { return e.invalid }
-
-func (e *definitionProblems) Error() string {
-	return fmt.Sprintf("%q is not a valid definition (%s reported)", e.path, counted(len(e.invalid.Problems), "problem"))
-}
-
-func (e *definitionProblems) completeDiagnostic(format outputFormat, problem *diagnostic) {
-	problems := e.invalid.Problems
-	if format == formatText && len(problems) > 0 {
-		problem.Message += ":"
-	}
+// invalidDefinition lists the first problemsShown validation problems.
+func invalidDefinition(path string, invalid *definition.InvalidError) error {
+	problems := invalid.Problems
+	summary := fmt.Sprintf("%q is not a valid definition (%s reported)", path, counted(len(problems), "problem"))
+	var details []string
 	for i, issue := range problems {
 		if i == problemsShown {
-			problem.Details = append(problem.Details, "and "+counted(len(problems)-problemsShown, "more problem"))
+			details = append(details, "and "+counted(len(problems)-problemsShown, "more problem"))
 			break
 		}
-		problem.Details = append(problem.Details, issue.String())
+		details = append(details, issue.String())
 	}
+	return withCode(codeDefinitionInvalid, &detailedError{
+		summary: summary, details: details, cause: invalid, textSuffix: ":",
+	})
 }
 
 // counted writes a number of things: "1 problem", "2 problems".

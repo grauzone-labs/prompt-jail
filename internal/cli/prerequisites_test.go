@@ -660,11 +660,11 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 	if !strings.Contains(reference, "The plan was declined") {
 		t.Error("explain that declining the plan exits with status 1")
 	}
-	if !hasUsage || strings.Contains(beforeUsage, "https://") || !strings.Contains(reference, "https://podman.io/docs/installation") ||
+	if !hasUsage ||
 		!strings.Contains(reference, "Exit codes:") || !strings.Contains(reference, "130") || !strings.Contains(reference, "143") {
-		t.Errorf("want installation links and exit codes after usage: %s", got.stdout)
+		t.Errorf("want exit codes after usage: %s", got.stdout)
 	}
-	for _, heading := range []string{"Installation guides", "Confirmation, failures and interrupts", "Exit codes", "JSON fields for scripts"} {
+	for _, heading := range []string{"Confirmation, failures and interrupts", "Exit codes", "JSON fields for scripts"} {
 		if !strings.Contains(got.stdout, heading+":\n  ") {
 			t.Errorf("want content directly under %q in setup help", heading)
 		}
@@ -683,10 +683,8 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		if !strings.HasSuffix(empty.stdout, "\n") {
 			t.Errorf("%s help must end on a complete line", command)
 		}
-		intro, guides, found := strings.Cut(empty.stdout, "Installation guides:")
-		if !found || !strings.Contains(intro, `See "Installation guides" below`) ||
-			!strings.Contains(intro, "Options for every command:") || !strings.Contains(guides, "https://podman.io/docs/installation") {
-			t.Errorf("%s help should point directly to installation guides: %s", command, empty.stdout)
+		if strings.Contains(empty.stdout, "https://") || !strings.Contains(empty.stdout, "backend's documentation") {
+			t.Errorf("%s help should point to the backend's documentation without embedding vendor URLs", command)
 		}
 		if empty.exitCode != 0 || !strings.Contains(empty.stdout, noChecksReadiness) ||
 			!strings.Contains(empty.stdout, `"prompt-jail backend list"`) {
@@ -695,15 +693,10 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		if !strings.Contains(empty.stdout, "readiness column") || !strings.Contains(empty.stdout, "meets each backend's prerequisites") {
 			t.Errorf("%s help must explain what readiness means in backend list", command)
 		}
-		for _, guide := range []string{"https://learn.microsoft.com/en-us/windows/wsl/wsl-container", "https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements"} {
-			if !strings.Contains(guides, guide) {
-				t.Errorf("%s help must link directly to %s", command, guide)
-			}
-		}
 		checks := prerequisiteChecks{"podman": {checkResult("Tool", backend.PrerequisiteOK, "Present.", "")}}
 		available := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), args)
-		if !strings.HasSuffix(available.stdout, "\n") || !strings.Contains(available.stdout, "https://podman.io/docs/installation") {
-			t.Errorf("%s help must keep the installation guide when checks are available", command)
+		if !strings.HasSuffix(available.stdout, "\n") {
+			t.Errorf("%s help must end on a complete line when checks are available", command)
 		}
 		if available.exitCode != 0 || strings.Contains(available.stdout, unavailable) {
 			t.Errorf("%s help claims no checks when a check is registered", command)
@@ -824,17 +817,6 @@ func TestSetupApprovalNeverPromptsInJSONMode(t *testing.T) {
 	}
 }
 
-func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
-	registry := prerequisiteRegistry{backends: knownBackends()[:1]}
-	for _, command := range []string{"doctor", "setup"} {
-		got := executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), []string{command, "--help"})
-		if got.exitCode != 0 || !strings.Contains(got.stdout, "podman.io/docs/installation") ||
-			strings.Contains(got.stdout, "learn.microsoft.com") || strings.Contains(got.stdout, "proxmox.com") {
-			t.Errorf("%s help should only link to registered backends", command)
-		}
-	}
-}
-
 func TestHelpExplainsSharedChecksBeforeUsingThem(t *testing.T) {
 	doctor := execute([]string{"doctor", "--help"}).stdout
 	before, _, found := strings.Cut(doctor, "The readiness column")
@@ -844,14 +826,5 @@ func TestHelpExplainsSharedChecksBeforeUsingThem(t *testing.T) {
 	setup := execute([]string{"setup", "--help"}).stdout
 	if !strings.Contains(strings.Join(strings.Fields(setup), " "), "only shared workstation checks ran") {
 		t.Error("explain shared workstation checks in the setup field reference")
-	}
-}
-
-func TestEveryBackendHasAnInstallationGuide(t *testing.T) {
-	for _, b := range knownBackends() {
-		_, guides := prerequisiteHelp(prerequisiteRegistry{backends: []backendRegistration{b}})
-		if !strings.Contains(guides, b.Description+"\n    https://") {
-			t.Errorf("missing installation guide for %s", b.Name)
-		}
 	}
 }

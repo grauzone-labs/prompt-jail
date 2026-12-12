@@ -45,39 +45,18 @@ func backendCommand(command, name string) string {
 	return line
 }
 
-// noChecksError records the selection, so scripts can find the relevant
-// help even though the original text diagnostic has no second line.
-type noChecksError struct {
-	command string
-	backend string
-}
-
-func (e *noChecksError) Unwrap() error { return errNoPrerequisiteChecks }
-
-func (e *noChecksError) Error() string {
+// noChecksError keeps the one-line text diagnostic and gives scripts
+// the help command for the same selection.
+func noChecksError(command, name string) *detailedError {
 	message := errNoPrerequisiteChecks.Error()
-	if e.backend != "" {
-		message += " for " + e.backend
+	if name != "" {
+		message += " for " + name
 	}
-	return message
-}
-
-var _ diagnosticError = (*noChecksError)(nil)
-
-func (e *noChecksError) completeDiagnostic(format outputFormat, problem *diagnostic) {
-	if format == formatJSON {
-		problem.Details = append(problem.Details, e.helpHint())
+	return &detailedError{
+		summary:  message,
+		cause:    errNoPrerequisiteChecks,
+		jsonHint: fmt.Sprintf("See %q.", helpCommand(backendCommand(command, name))),
 	}
-}
-
-func (e *noChecksError) helpHint() string {
-	return fmt.Sprintf("See %q.", helpCommand(backendCommand(e.command, e.backend)))
-}
-
-func (e *noChecksError) confirmationFailure() error {
-	return confirmationRequired("setup cannot ask for confirmation in JSON mode",
-		fmt.Sprintf("This version has no prerequisite checks for %s, so --dry-run and --yes would both return no_checks.", e.backend),
-		e.helpHint())
 }
 
 // hasChecks reports whether the selection includes any checks, without
@@ -96,30 +75,18 @@ func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) 
 
 const noChecksReadiness = "This version has no prerequisite checks, so readiness is unknown."
 
-// prerequisiteHelp lists guides for the registered backends. Explain unknown
-// readiness only when there are no checks, without running checks for help.
-func prerequisiteHelp(registry prerequisiteRegistry) (explanation, installation string) {
-	if !registry.hasChecks(registry.backends...) {
-		explanation = `
+// noChecksHelp explains unknown readiness without running checks for help.
+func noChecksHelp(registry prerequisiteRegistry) string {
+	if registry.hasChecks(registry.backends...) {
+		return ""
+	}
+	return `
 
 The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.
-` + noChecksReadiness
-	}
-	var links strings.Builder
-	for _, b := range registry.backends {
-		if b.InstallationGuide != "" {
-			fmt.Fprintf(&links, "\n  %s\n    %s", terminal.Line(b.Description), terminal.Line(b.InstallationGuide))
-		}
-	}
-	if links.Len() > 0 {
-		if explanation != "" {
-			explanation += `
-See "Installation guides" below for official documentation.`
-		}
-		installation = "\n\nInstallation guides:" + links.String()
-	}
-	return explanation, installation
+
+` + noChecksReadiness + `
+Check the backend's documentation for its requirements.`
 }
 
 // inspect returns one backend report per selection, in the same order,
