@@ -139,7 +139,8 @@ After building, follow the alias setup there once for `pjail`.
 
 ### Check the download
 
-Serve only `catalogue.json` at the configured URL with HTTP 200.
+Publish `catalogue.json` at the configured URL with HTTP 200. Keep the
+private key and build directory off the web server.
 After publication and before distributing the CLI, verify the expected
 version came from the server. This check rejects fallback, including
 when a mistyped host looks like an outage.
@@ -163,8 +164,14 @@ signed `catalogue.json` to `internal/catalogue/baseline.json`. The first
 time you switch from the empty baseline to a publisher's catalogue, set
 `sourcePublicKey` in `internal/catalogue/client.go` to the publisher's
 independently trusted public key (base64-encoded DER). Later revisions
-signed with the same key need only a new `baseline.json`. Update the
-source build examples and tests to match the new contents.
+signed with the same key need only a new `baseline.json`.
+
+Update the [README build instructions](../README.md#build) and the
+[catalogue guide’s JSON example](catalogue.md#reading-json-output).
+In [the end-to-end tests](../test/e2e/catalogue_test.go), update
+`TestCatalogueExplainsEmptySourceBuild` and `TestCatalogueListsEmbeddedBaseline`
+to match the new contents. `TestCatalogueGuideMatchesJSONOutput` checks
+the example against the CLI.
 
 ## Build errors
 

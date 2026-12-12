@@ -75,7 +75,7 @@ func (s signedCatalogue) verify(key *ecdsa.PublicKey) ([sha256.Size]byte, error)
 	material := s.Bundle.VerificationMaterial
 	if s.Bundle.MediaType != bundleType || material.PublicKey == nil ||
 		len(material.Certificate) != 0 || len(material.X509CertificateChain) != 0 || len(s.Bundle.DSSEEnvelope) != 0 {
-		return [sha256.Size]byte{}, errors.New("catalogue signature must be a keyed Cosign v0.3 blob bundle")
+		return [sha256.Size]byte{}, errors.New("catalogue signature is missing or uses an unsupported format")
 	}
 	digest := sha256.Sum256(s.Catalogue)
 	signature := s.Bundle.MessageSignature

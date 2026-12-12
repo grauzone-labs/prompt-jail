@@ -22,7 +22,8 @@ or `prompt-jail agent list --available --offline`.
 ## Reading JSON output
 
 Run `prompt-jail module list --offline --output json` and check
-`server_configured`. A source build prints this result.
+`server_configured`. A value of `true` means a configured build. A value
+of `false` means a source build, as in this example.
 
 ```json
 {"source":"embedded","catalogue_version":1,"server_configured":false,"fallback":false,"modules":[]}
@@ -43,10 +44,11 @@ or the connection drops or times out before a reply, the CLI warns
 `could not get a reply from the catalogue server or proxy` on standard
 error. The list on standard output comes from the baseline and may be stale.
 
-**Error with no list (exit 1).** Error replies, protocol errors, incomplete
-or invalid data and failed security checks stop the command. This includes
-a proxy reporting that it cannot reach the server. Use `--offline` for
-the baseline. If that fails too, [check your build](#build-errors).
+**Error with no list (exit 1).** Errors or unexpected replies from the server
+or proxy, incomplete or invalid data and failed security checks stop the
+command. This includes a proxy reporting that it cannot reach the server.
+Use `--offline` for the baseline. If that fails too,
+[check your build](#build-errors).
 
 | Error message excerpt | What to do |
 | --- | --- |
@@ -54,6 +56,8 @@ the baseline. If that fails too, [check your build](#build-errors).
 | `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask your network administrator to check the certificate. |
 | `catalogue server returned HTTP 301`, `catalogue server returned HTTP 302`, `catalogue server returned HTTP 303`, `catalogue server returned HTTP 307` or `catalogue server returned HTTP 308` | The CLI refuses redirects. Ask the catalogue publisher to serve the file at the configured URL. |
 | `proxy returned HTTP 502`, `proxy returned HTTP 503`, `proxy returned HTTP 504` or `catalogue server returned HTTP 503` | The proxy or server could not complete the request. Retry later or use `--offline` to see the baseline now. |
+| `catalogue server returned HTTP 401` | The server requires sign-in. Ask the catalogue publisher to check access at the URL built into your CLI. |
+| `catalogue server returned HTTP 404` | Ask the catalogue publisher to check that the file is available at the URL built into your CLI. |
 | `proxy returned HTTP 407` | Check your proxy sign-in details and retry. |
 | `proxy returned HTTP 403` or `catalogue server returned HTTP 403` | Access was denied. Check that you have permission to use the service. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
@@ -66,7 +70,7 @@ error, including any catalogue versions, file names or byte offsets.
 <details>
 <summary>Examples of catalogue rejection messages</summary>
 
-- `catalogue signature rejected because it does not match the catalogue and public key` or `catalogue signature must be a keyed Cosign v0.3 blob bundle`
+- `catalogue signature rejected because it does not match the catalogue and public key` or `catalogue signature is missing or uses an unsupported format`
 - `is older than embedded version` or `differs from the embedded baseline at version`
 - `signed catalogue is missing or malformed` or `signed catalogue exceeds the 16 MiB limit`
 - `catalogue document has an unknown field at byte offset` or `catalogue document has a duplicate field at byte offset`

@@ -63,8 +63,8 @@ func newCatalogueListCommand(options *globalOptions, kind definition.Kind, listU
 Use --offline to read the signed copy in the binary (the embedded baseline).
 If the server or proxy is unreachable, or the connection drops or times
 out before a reply, the CLI warns and uses this copy. It may be out of date.
-Error replies, protocol errors, incomplete or invalid data and failed
-security checks stop the command with exit code 1.
+Errors or unexpected replies from the server or proxy, incomplete or
+invalid data and failed security checks stop the command with exit code 1.
 
 A source build uses the repository defaults and has no catalogue server.
 A configured build downloads the whole catalogue on each call unless

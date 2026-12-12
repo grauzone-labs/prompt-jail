@@ -347,7 +347,7 @@ func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
 		want string
 	}{
 		{"server unavailable", nil, "HTTP 503"},
-		{"missing signature", []byte(`{"catalogue":"e30="}`), "catalogue signature"},
+		{"missing signature", []byte(`{"catalogue":"e30="}`), "catalogue signature is missing or uses an unsupported format"},
 		{"invalid signed definition",
 			signed(`{"schema":1,"version":3,"definitions":[{"yaml":"not-a-definition"}]}`),
 			"catalogue definition 1 is invalid"},
