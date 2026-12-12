@@ -48,15 +48,17 @@ Find the message after `catalogue download failed:` in the table. Retry later fo
 | --- | --- |
 | `could not verify the TLS certificate for the catalogue connection` | Sign in to your network if required. If the error persists, ask network support (whoever manages your network) to check the certificate. |
 | `proxy returned HTTP` | For 407, check [proxy sign-in](#proxy-settings-and-time-limits). For 403, ask network support whether the proxy allows HTTPS to the server. |
-| `catalogue server returned HTTP` | For redirects, 401, 403 or 404, ask the publisher to check the URL and allow direct, anonymous downloads. |
-| `could not complete the exchange with the catalogue server or proxy` | Check with network support, then the publisher. |
+| `catalogue server returned HTTP` | For redirects, 401, 403 or 404, ask the [publisher](#rejected-catalogues) to check the URL and allow direct, anonymous downloads. |
+| `could not complete the exchange with the catalogue server or proxy` | Check with network support, then the [publisher](#rejected-catalogues). |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 
 ### Rejected catalogues
 
-For `invalid embedded baseline`, see [build errors](#build-errors). For a rejected download, use `--offline` and send the full error and `prompt-jail version` output to the publisher.
+For `invalid embedded baseline`, see [build errors](#build-errors).
 
 The publisher supplies signed catalogues and can correct rejected downloads. If you don't know the publisher, use the support channel for the CLI you installed.
+
+For a rejected download, use `--offline` and send the full error and `prompt-jail version` output to the publisher.
 
 In `catalogue download failed: catalogue definition 2: the file "requirements.txt" is missing`, the second definition names a file the publisher left out. Numbers and names in these examples vary.
 
@@ -81,6 +83,8 @@ If you see `invalid embedded baseline` or an error about the catalogue server se
 If you need a proxy, the CLI reads its URL from the `HTTPS_PROXY` environment variable. Use `NO_PROXY` for exceptions. Lowercase forms also work. Windows system proxy settings are ignored.
 
 **HTTP 407** means the proxy requires sign-in. For HTTP and HTTPS proxies, the CLI supports only Basic authentication. The URL format is `https://user:password@proxy.example:8443`.
+
+When building the URL, percent-encode special characters in the username and password. For example, use `%23` for `#`, `%2F` for `/`, `%40` for `@` and `%25` for `%`. An unescaped `#` or `/` can cause a hostname lookup warning even when DNS works.
 
 Have your secret manager set `HTTPS_PROXY` for the CLI process. If you don't have one or your proxy requires another sign-in method, ask network support for help. To keep the password out of shell history, never type the URL with credentials on the command line. Leave it out of support requests too.
 
