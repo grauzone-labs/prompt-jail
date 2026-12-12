@@ -39,7 +39,8 @@ signed catalogue over HTTPS each time you list components. The CLI uses
 `HTTPS_PROXY` and `NO_PROXY` (or their lowercase forms) for proxy settings.
 Connecting, negotiating TLS and waiting for response headers each have
 a separate five-second limit. The whole request, including opening a
-proxy tunnel and downloading the body, has a one-minute deadline.
+proxy tunnel and downloading the body, has a one-minute deadline. Once
+the headers arrive, the CLI has the rest of that minute to read the body.
 
 | What happens | Result |
 | --- | --- |
@@ -53,9 +54,6 @@ A certificate error means the CLI reached a server or proxy but could
 not verify its identity. On a network that requires a sign-in, complete
 that step and retry. To use the verified embedded baseline without
 connecting, add `--offline`.
-
-The five-second wait for headers ends as soon as they arrive. The CLI
-then has the rest of the one-minute deadline to read the response body.
 
 If a download attempt falls back to the baseline, the command also warns
 on standard error that the list may be out of date. The result on standard
@@ -101,8 +99,10 @@ signature bundle.
 explains how the catalogue is published separately from the CLI.
 [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md)
 explains the signature coverage, trust root and limits of offline use.
-Catalogue publication and release automation are planned. The following
-manual example uses Bash on Linux, Go, Cosign 3.1.6, OpenSSL and jq.
+[Catalogue publication](https://github.com/grauzone-labs/prompt-jail/issues/45)
+and [release automation](https://github.com/grauzone-labs/prompt-jail/issues/57)
+are planned. The following manual example uses Bash on Linux, Go,
+Cosign 3.1.6, OpenSSL and jq.
 Run it from the repository root with `catalogue_dir` set to the absolute
 path of a private working directory outside the repository. Put the
 catalogue document in `document.json` there and supply an ECDSA P-256
@@ -128,13 +128,13 @@ key hints, timestamps and transparency log entries.
 )
 ```
 
-Serve only `catalogue.json` at a direct HTTPS URL with HTTP 200. Its
-`catalogue` field holds the exact signed bytes in base64 and `bundle`
-holds the signature bundle. The response limit is 16 MiB after
-decompression. Keep the signing key private.
+The `catalogue` field in `catalogue.json` holds the exact signed bytes
+in base64 and `bundle` holds the signature bundle. The response limit is
+16 MiB after decompression. Keep the signing key private.
 
-Set `catalogue_url` to that HTTPS URL. A release needs the URL, the public
-key and a signed baseline. The example uses one Go build overlay to
+Set `catalogue_url` to the direct HTTPS URL where you will serve
+`catalogue.json`. A release needs the URL, the public key and a
+signed baseline. The example uses one Go build overlay to
 supply all three. It takes the key from the local key pair independently
 of the catalogue server. Both the embedded baseline and every download
 must verify with that key. A mismatch with the baseline makes both list
@@ -144,8 +144,11 @@ The overlay replaces two build inputs. The first, `server.json`, contains
 the URL and the base64-encoded DER public key. The second, `baseline.json`,
 is a copy of the signed response. Before building, run the focused test
 with the same overlay on the build machine. It requires a configured
-catalogue server and checks the signed baseline offline. The final
-command verifies the configuration and version in the built CLI.
+catalogue server and checks the signed baseline offline. It reports the
+size of the complete signed response and how many bytes remain before
+the 16 MiB limit. Run this check before publishing each revision, even
+when the CLI itself is unchanged. The final command verifies the
+configuration and version in the built CLI.
 
 ```sh
 (
@@ -161,7 +164,7 @@ command verifies the configuration and version in the built CLI.
       "internal/catalogue/server.json": ($dir + "/server.json"),
       "internal/catalogue/baseline.json": ($dir + "/catalogue.json")
     }}' > "$catalogue_dir/overlay.json"
-  PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1 go test -count=1 \
+  PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1 go test -v -count=1 \
     -overlay "$catalogue_dir/overlay.json" \
     -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalogue
   go build -overlay "$catalogue_dir/overlay.json" -o bin/ ./cmd/prompt-jail
@@ -171,13 +174,15 @@ command verifies the configuration and version in the built CLI.
 )
 ```
 
+Once the checks pass, serve only `catalogue.json` at that URL with HTTP 200.
 Run `bin/prompt-jail module list --output json` and check that `source` is
 `remote` with the server running and `embedded` with it unreachable.
 
 The overlay leaves the regular source build unchanged. Its `server.json`
 contains `null`, so it never contacts a catalogue server. The private key
 for the initial source baseline was discarded after signing. To replace
-that baseline, sign the new document with a fresh key and update both
+that baseline, sign the new document with a fresh, disposable key pair.
+Discard the private key after signing this source baseline. Update both
 `internal/catalogue/baseline.json` and `sourcePublicKey` in
 `internal/catalogue/client.go` together. Use the same signed response
 and base64-encoded DER public key formats as in the example above.

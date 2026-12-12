@@ -23,7 +23,10 @@ const (
 // ErrConnection is a connection failure that does not indicate an outage.
 var ErrConnection = errors.New("the catalogue connection failed before the server replied")
 
-var errUnavailable = errors.New("catalogue server is unavailable")
+// ErrCertificate means the identity of the server or proxy could not be verified.
+var ErrCertificate = errors.New("could not verify the TLS certificate for the catalogue connection")
+
+var errUnavailable = errors.New("could not reach the catalogue server or proxy")
 
 func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.server.URL, nil)
@@ -63,7 +66,7 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 func connectionError(err error) error {
 	var certificate *tls.CertificateVerificationError
 	if errors.As(err, &certificate) {
-		return errors.New("could not verify the TLS certificate for the catalogue connection")
+		return ErrCertificate
 	}
 	var proxyError proxyStatusError
 	if errors.As(err, &proxyError) {

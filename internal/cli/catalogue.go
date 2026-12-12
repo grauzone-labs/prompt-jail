@@ -84,7 +84,7 @@ sets "fallback" to true.`, kind, kind, kind),
 			}
 			info := catalogueInfoFor(revision)
 			if info.Fallback {
-				printWarning(cmd.ErrOrStderr(), "the catalogue server is unavailable. Using the embedded baseline, which may be out of date.")
+				printWarning(cmd.ErrOrStderr(), "could not reach the catalogue server or proxy. Using the embedded baseline, which may be out of date.")
 			}
 			items := listComponents(revision, kind)
 			switch kind {
@@ -110,6 +110,9 @@ func catalogueError(err error) error {
 	}
 	if errors.Is(err, catalogue.ErrConnection) {
 		report.details = append(report.details, "Check your network and proxy settings")
+	}
+	if errors.Is(err, catalogue.ErrCertificate) {
+		report.details = append(report.details, "If your network requires you to sign in, do so before retrying")
 	}
 	if errors.Is(err, catalogue.ErrRemote) {
 		report.details = append(report.details, "Retry with --offline to use the verified embedded baseline")

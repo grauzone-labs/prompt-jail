@@ -31,6 +31,7 @@ func TestEmbeddedCatalogueVerifiesOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("Signed catalogue uses %d of %d bytes (%d bytes remaining)", len(baseline), maxDownload, maxDownload-len(baseline))
 	if os.Getenv("PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER") == "1" && revision.Source() != Offline {
 		t.Fatal("release build requires a configured catalogue server")
 	}

@@ -112,6 +112,7 @@ func TestConfiguredCatalogueListsOnlyVerifiedDefinitions(t *testing.T) {
 		t.Setenv("SSL_CERT_FILE", filepath.Join(t.TempDir(), "absent.pem"))
 		out := run(t, fixture.buildDir, "prompt-jail", "module", "list")
 		if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "certificate") ||
+			!strings.Contains(out.stderr, "sign in") ||
 			!strings.Contains(out.stderr, "--offline") {
 			t.Fatalf("untrusted server = %v, want a certificate error and offline instructions", out)
 		}
@@ -316,7 +317,7 @@ func (fixture *catalogueFixture) checkBaseline(t *testing.T, flags ...string) {
 	t.Helper()
 	var warning string
 	if len(flags) == 0 {
-		warning = "prompt-jail: warning: the catalogue server is unavailable. Using the embedded baseline, which may be out of date.\n"
+		warning = "prompt-jail: warning: could not reach the catalogue server or proxy. Using the embedded baseline, which may be out of date.\n"
 	}
 	wantItems := []string{
 		`[{"name":"offline-agent","version":"1","description":"Offline agent"}]`,
