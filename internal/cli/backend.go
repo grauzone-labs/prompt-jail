@@ -242,7 +242,7 @@ func (registry prerequisiteRegistry) readinessHint(operatingSystem string) strin
 	help := shortHelpCommand(command)
 	switch {
 	case !registry.hasChecks(registry.backends...):
-		return fmt.Sprintf("No prerequisite checks are defined. See %q.", help)
+		return fmt.Sprintf("%s. %q", noChecksMessage, help)
 	case !hasDefault:
 		return fmt.Sprintf("Run %q to check prerequisites.", command)
 	case !registry.hasChecks(selected):

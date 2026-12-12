@@ -144,6 +144,9 @@ func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) 
 // is cancelled. Only offload reads, never repairs. The CLI exits on return
 // from Main. If a read finishes first, propagate panics to run as usual.
 func interruptibleRead(ctx context.Context, read func() ([]byte, error)) ([]byte, error) {
+	if cause := context.Cause(ctx); cause != nil {
+		return nil, cause
+	}
 	type response struct {
 		value      []byte
 		err        error

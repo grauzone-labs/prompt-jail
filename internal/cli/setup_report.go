@@ -52,16 +52,17 @@ func (r *setupRun) interruptFailure(cause error) error {
 }
 
 // complete reports the final inspection, even when a repair failed.
-func (p setupPlan) complete(observed setupInspection, applyErr error) (setupResult, error) {
+func (r *setupRun) complete(observed setupInspection) (setupResult, error) {
+	p := r.plan
 	report := setupResult{
 		setupPlan: p, setupInspection: observed,
-		restartStatus: p.restarts(), applyFailed: applyErr != nil,
+		restartStatus: p.restarts(), applyFailed: r.failedRepair.err != nil,
 	}
 	if report.RestartRequired {
 		report.markPendingRestarts()
 	}
-	if applyErr != nil {
-		applyErr = fmt.Errorf("%w. Resolve the error, then run %q again to retry available fixes", applyErr, backendCommand("setup", p.Backend))
+	if failed := r.failedRepair; failed.err != nil {
+		applyErr := fmt.Errorf("the fix for %q failed: %w. Resolve the error, then run %q again to retry available fixes", failed.check, failed.err, backendCommand("setup", p.Backend))
 		return setupResult{}, &failedReport{error: withCode(codeRepairFailed, applyErr), report: report}
 	}
 	all := report.setupInspection.report().findings()

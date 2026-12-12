@@ -132,7 +132,8 @@ import (
 
 // Main runs the command line given in args, without the program name, and
 // returns the process exit code. A second interrupt exits the process
-// immediately, without returning from Main.
+// immediately, without returning from Main. The caller must exit with the
+// returned status because a cancelled read can remain blocked until exit.
 func Main(args []string, stdout, stderr io.Writer) int {
 	return run(newRootCommand(), args, stdout, stderr)
 }

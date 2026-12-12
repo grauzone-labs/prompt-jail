@@ -67,10 +67,14 @@ proxmox  LXC containers on a Proxmox VE server  no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-No prerequisite checks are defined. See "prompt-jail setup --backend podman -h".
+This version has no prerequisite checks. "prompt-jail setup --backend podman -h"
 ```
 
-This version has no prerequisite checks, so readiness is `unknown` for every backend. In general, readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if all shared checks pass. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results. When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. When the suggested command has no checks to run, the line points to its help using `-h`, the short form of `--help`.
+This version has no prerequisite checks, so readiness is `unknown` for every backend. The quoted command opens help with installation links.
+
+In general, readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if all shared checks pass. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results.
+
+When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. When the suggested command has no checks to run, the line points to its help using `-h`, the short form of `--help`.
 
 Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 

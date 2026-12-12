@@ -118,7 +118,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	hasChecks := registry.hasChecks(selected)
 	if options.output == formatJSON && !yes && !options.dryRun {
 		if !hasChecks {
-			return confirmationRequired(fmt.Sprintf("this version has no prerequisite checks for %s and setup cannot ask for confirmation in JSON mode", selected.Name),
+			return confirmationRequired(fmt.Sprintf("%s for %s and setup cannot ask for confirmation in JSON mode", errNoPrerequisiteChecks, selected.Name),
 				"There is no plan to preview with --dry-run or apply with --yes.",
 				noChecksHelpHint(cmd.Name(), selected.Name))
 		}
@@ -147,7 +147,6 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 		return options.print(cmd.OutOrStdout(), changes.plan)
 	}
 
-	var applyErr error
 	if changes.plan.hasAutomaticSteps() {
 		if options.output == formatText {
 			if err := printReport(cmd.ErrOrStderr(), changes.plan); err != nil {
@@ -161,7 +160,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 		}
 		advice := "A fix may be incomplete. Wait for any installer to finish before retrying. " + remainingFixes(selected.Name)
 		state.setForcedExitAdvice(advice)
-		applyErr = changes.apply(ctx)
+		changes.apply(ctx)
 		// A repair may change the workstation before it fails. Inspect it
 		// again to show what still needs attention.
 		observed, err = registry.inspectSetup(ctx, selected)
@@ -169,7 +168,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 			return err
 		}
 	}
-	report, err := changes.plan.complete(observed, applyErr)
+	report, err := changes.complete(observed)
 	if err != nil {
 		return err
 	}

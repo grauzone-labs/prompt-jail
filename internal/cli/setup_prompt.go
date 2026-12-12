@@ -40,6 +40,9 @@ func confirmationRequired(message string, details ...string) error {
 }
 
 func confirmSetup(ctx context.Context, in io.Reader, out io.Writer, preparePrompt promptPreparation) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
 	if err := preparePrompt(in, out); err != nil {
 		return err
 	}

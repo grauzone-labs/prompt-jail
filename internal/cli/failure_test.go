@@ -375,3 +375,16 @@ func TestSetupRequiresInterruptTrackingOnlyWhenApplying(t *testing.T) {
 		t.Errorf("want an explicit failure when applying outside run, got %v", err)
 	}
 }
+
+func TestSetupDoesNotPromptAfterAnInterrupt(t *testing.T) {
+	ctx, stop := context.WithCancelCause(t.Context())
+	signal := &interruption{130}
+	stop(signal)
+	err := confirmSetup(ctx, strings.NewReader("yes\n"), io.Discard, func(io.Reader, io.Writer) error {
+		t.Fatal("attempted to discard input after an interrupt")
+		return nil
+	})
+	if !errors.Is(err, signal) {
+		t.Errorf("want the signal that stopped setup, got %v", err)
+	}
+}

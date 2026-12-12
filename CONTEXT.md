@@ -141,7 +141,7 @@ A named, read-only inspection of a requirement shared by all backends or specifi
 _Avoid_: Probe
 
 **Repair**:
-A change that `setup` can apply with approval to meet a missing or outdated prerequisite. The setup help calls it an automatic fix. A plan can also include manual fixes that the user must make.
+A change that `setup` can apply with approval to meet a missing or outdated prerequisite. The backend interface and the `repair_failed` error code use "repair". The CLI calls it an "automatic fix" to distinguish it from a manual fix the user carries out.
 _Avoid_: Auto-fix
 
 **Capability**:

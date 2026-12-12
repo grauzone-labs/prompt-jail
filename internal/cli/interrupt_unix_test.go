@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -26,6 +27,7 @@ const (
 	duringRepair interruptPoint = iota
 	duringDoctor
 	duringInitialCheck
+	duringPrompt
 	duringFailureRecheck
 	afterSetup
 )
@@ -60,6 +62,7 @@ func TestInterrupt(t *testing.T) {
 		{name: "setup-panic-json", signal: syscall.SIGINT, exit: 130, panicOnStop: true},
 		{name: "setup-term-panic-json", signal: syscall.SIGTERM, exit: 143, panicOnStop: true},
 		{name: "setup-json", signal: syscall.SIGINT, exit: 130},
+		{name: "setup-prompt-text", signal: syscall.SIGINT, exit: 130, point: duringPrompt, text: true},
 		{name: "setup-initial-json", signal: syscall.SIGINT, exit: 130, point: duringInitialCheck},
 		{name: "setup-wrapped-json", signal: syscall.SIGINT, exit: 130, wrapCancellation: true},
 		{name: "setup-term-json", signal: syscall.SIGTERM, exit: 143, repairError: true},
@@ -113,6 +116,13 @@ func TestInterrupt(t *testing.T) {
 			if tc.text {
 				if stdout.Len() != 0 {
 					t.Errorf("unexpected stdout %s", &stdout)
+				}
+				if tc.point == duringPrompt {
+					if !strings.Contains(stderr.String(), "[y/N]") || !strings.Contains(stderr.String(), "No fixes were applied") ||
+						!strings.Contains(stderr.String(), preview) {
+						t.Errorf("interrupted prompt: %s", &stderr)
+					}
+					return
 				}
 				outcome := "Interrupted fix for second"
 				if tc.point == duringFailureRecheck {
@@ -194,7 +204,7 @@ func interruptCommand(tc interruptScenario, manual bool) int {
 	args := []string{"--backend", "podman"}
 	if tc.point == duringDoctor {
 		command = "doctor"
-	} else {
+	} else if tc.point != duringPrompt {
 		args = append(args, "--yes")
 	}
 	if !tc.text {
@@ -252,7 +262,14 @@ func interruptCommand(tc interruptScenario, manual bool) int {
 	if tc.text && !tc.twice {
 		checks["podman"] = append(checks["podman"], checkResult("Settings", backend.PrerequisiteMissing, "Missing.", "Enable it manually."))
 	}
-	root := newRootCommandWithChecks(checks, prepareSetupPrompt)
+	prepare := prepareSetupPrompt
+	if tc.point == duringPrompt {
+		prepare = func(io.Reader, io.Writer) error { return nil }
+	}
+	root := newRootCommandWithChecks(checks, prepare)
+	if tc.point == duringPrompt {
+		root.SetIn(blockedConfirmation{tc.signal})
+	}
 	if tc.flagValue {
 		// A value resembling --output cannot change the parsed output format.
 		root.PersistentFlags().String("label", "", "label")
@@ -263,4 +280,15 @@ func interruptCommand(tc interruptScenario, manual bool) int {
 		root.PersistentPostRun = func(cmd *cobra.Command, args []string) { interrupt(cmd.Context()) }
 	}
 	return run(root, append([]string{command}, args...), os.Stdout, os.Stderr)
+}
+
+// Signal the subprocess once setup is waiting for an answer. The process
+// must exit without waiting for input or starting a repair.
+type blockedConfirmation struct{ signal syscall.Signal }
+
+func (in blockedConfirmation) Read([]byte) (int, error) {
+	if err := syscall.Kill(os.Getpid(), in.signal); err != nil {
+		return 0, err
+	}
+	select {}
 }

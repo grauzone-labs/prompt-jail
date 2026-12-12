@@ -743,3 +743,18 @@ func TestSetupHelpExplainsDiscardFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupAssignsAnOutcomeWhenTheRepairStops(t *testing.T) {
+	changes := newSetupRun("podman")
+	changes.plan.Steps = []setupStep{{Automatic: true, Check: "Tool"}}
+	changes.repairs = []plannedRepair{{stepIndex: 0, apply: func(context.Context) error {
+		if got := changes.plan.Steps[0].Outcome; got != "" {
+			t.Errorf("repair still running, already reported as %q", got)
+		}
+		return nil
+	}}}
+	changes.apply(t.Context())
+	if got := changes.plan.Steps[0].Outcome; got != fixApplied {
+		t.Errorf("finished repair has outcome %q", got)
+	}
+}

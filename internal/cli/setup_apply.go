@@ -1,9 +1,6 @@
 package cli
 
-import (
-	"context"
-	"fmt"
-)
+import "context"
 
 type fixOutcome string
 
@@ -43,7 +40,7 @@ func newSetupRun(name string) *setupRun {
 	return &setupRun{plan: setupPlan{Backend: name, Steps: []setupStep{}}}
 }
 
-func (r *setupRun) apply(ctx context.Context) error {
+func (r *setupRun) apply(ctx context.Context) {
 	p := &r.plan
 	r.applyStarted = true
 	for i := range p.Steps {
@@ -54,27 +51,28 @@ func (r *setupRun) apply(ctx context.Context) error {
 		}
 	}
 	for _, repair := range r.repairs {
-		if cause := context.Cause(ctx); cause != nil {
-			return cause
+		if ctx.Err() != nil || r.failedRepair.err != nil {
+			return
 		}
-		step := &p.Steps[repair.stepIndex]
-		// If cancellation unwinds Apply through a panic, the report still
-		// identifies the running repair and every step that never started.
-		step.Outcome = fixInterrupted
-		err := repair.apply(ctx)
-		if err != nil {
-			r.failedRepair = repairFailure{check: step.Check, err: err}
-		}
-		if cause := context.Cause(ctx); cause != nil {
-			return cause
-		}
-		if err != nil {
-			step.Outcome = fixFailed
-			return fmt.Errorf("the fix for %q failed: %w", step.Check, err)
-		}
-		step.Outcome = fixApplied
+		r.applyRepair(ctx, repair)
 	}
-	return nil
+}
+
+func (r *setupRun) applyRepair(ctx context.Context, repair plannedRepair) {
+	step := &r.plan.Steps[repair.stepIndex]
+	step.Outcome = "" // An active repair has no final outcome.
+	// An interrupt takes precedence even if Apply panics while stopping.
+	defer func() {
+		if ctx.Err() != nil {
+			step.Outcome = fixInterrupted
+		}
+	}()
+	if err := repair.apply(ctx); err != nil {
+		r.failedRepair = repairFailure{check: step.Check, err: err}
+		step.Outcome = fixFailed
+		return
+	}
+	step.Outcome = fixApplied
 }
 
 // restartStatus depends on what the repairs did, even without a recheck.

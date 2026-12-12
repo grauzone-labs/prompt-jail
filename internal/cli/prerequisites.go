@@ -19,11 +19,13 @@ type prerequisiteRegistry struct {
 // prerequisite's status. It never produces a setup action.
 const statusError = "error"
 
+const noChecksMessage = "This version has no prerequisite checks"
+
 const noBackendChecks = "No checks are available for this backend."
 
 var (
 	errPrerequisitesUnmet   = withCode(codePrerequisitesUnmet, errors.New("some prerequisites are unmet"))
-	errNoPrerequisiteChecks = withCode(codeNoChecks, errors.New("this version has no prerequisite checks"))
+	errNoPrerequisiteChecks = withCode(codeNoChecks, errors.New(strings.ToLower(noChecksMessage)))
 	errInspectionFailed     = withCode(codeCheckFailed, errors.New("could not determine the status of some prerequisites"))
 )
 
@@ -75,7 +77,7 @@ func (registry prerequisiteRegistry) noChecksHelp() (explanation, installation s
 	explanation = `
 
 Readiness tells you whether your workstation meets the prerequisites for
-a backend. This version has no prerequisite checks, so readiness is unknown
+a backend. ` + noChecksMessage + `, so readiness is unknown
 for every backend. "prompt-jail backend list" shows each backend's readiness.`
 	var links strings.Builder
 	for _, b := range registry.backends {
