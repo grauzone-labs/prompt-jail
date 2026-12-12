@@ -62,8 +62,8 @@ func newCatalogueListCommand(options *globalOptions, kind definition.Kind, listU
 		Long: fmt.Sprintf(`List available %ss from the verified catalogue.
 A source build always reads the signed copy in the CLI (embedded baseline).
 A configured build downloads the whole catalogue unless you use --offline.
-If the server or proxy is unreachable, the CLI warns and shows the
-possibly stale baseline ("fallback": true in JSON). Error responses,
+If the server or proxy is unreachable, the CLI warns and shows the baseline,
+which may be out of date ("fallback": true in JSON). Error responses,
 unexpected replies and failed verification stop the command.`, kind),
 		Example: example + "\n" + example + " --output json\n" + example + " --offline",
 		RunE: func(cmd *cobra.Command, args []string) error {

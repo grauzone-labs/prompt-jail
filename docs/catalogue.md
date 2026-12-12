@@ -1,14 +1,15 @@
 # Catalogue
 
-Run `prompt-jail agent list --available` to see available agents or
-`prompt-jail module list` to see modules. Both commands show the catalogue
-version and source. You need no sandbox.
-Neither command lists tools. To inspect one, [preview its local YAML file](definitions.md#preview-a-definition).
+Run `prompt-jail agent list --available` for available agents or
+`prompt-jail module list` for modules. Both show the catalogue version and
+source. You need no sandbox.
+Neither command lists tools. If you have a tool’s local YAML file,
+[preview its definition](definitions.md#preview-a-definition).
 
 ## Where the catalogue comes from
 
-The **embedded baseline** is the signed catalogue in the binary. To use it
-directly, run `prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
+The **embedded baseline** is the signed catalogue in the binary.
+Use `prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
 
 - A **source build** always reads the baseline. Its heading says `no catalogue server configured`.
   The repository ships an empty baseline. [Try a nonempty catalogue locally](catalogue-build.md#try-a-download-with-go).
@@ -34,13 +35,13 @@ Run `prompt-jail module list --offline --output json`. For `server_configured`,
 
 ## Troubleshooting downloads
 
-**Warning with a list (exit 0).** With no reply, the CLI warns on standard
-error and shows the possibly outdated baseline.
+**Warning with a list (exit 0).** Without a reply, the CLI warns on standard
+error and shows the baseline, which may be out of date.
 
 **Error with no list (exit 1).** Retry with `--offline` to see the baseline.
 HTTP errors, redirects, certificate failures, unexpected replies, incomplete
 data and failed verification stop the command. Sign in if your network requires it.
-If `--offline` fails too, ask whoever supplied your CLI for a corrected build
+If `--offline` fails too, request a corrected build from your CLI provider
 or [check your own build](catalogue-build.md#build-errors).
 
 [Find your message, proxy settings or support contact](catalogue-errors.md).

@@ -67,18 +67,33 @@ func TestCatalogueErrorGuide(t *testing.T) {
 		record(err)
 	}
 
-	// Inline code in the reference quotes diagnostics, commands or settings.
-	for i, excerpt := range strings.Split(string(guide), "`") {
-		if i%2 == 0 {
+	// Check the diagnostic column and the quoted messages in list items.
+	// Commands in the surrounding prose and recovery advice aren't errors.
+	checked := 0
+	for line := range strings.Lines(string(guide)) {
+		switch {
+		case strings.HasPrefix(line, "|"):
+			line, _, _ = strings.Cut(line[1:], "|")
+		case strings.HasPrefix(line, "- `"):
+			// Only the first quotation in a warning is the diagnostic.
+			line, _, _ = strings.Cut(line, " — ")
+		case strings.HasPrefix(line, "- **"), strings.HasPrefix(line, "  "):
+			// A rejection example or its continuation.
+		default:
 			continue
 		}
-		switch excerpt {
-		case "prompt-jail", "prompt-jail version", "--offline", "HTTPS_PROXY", "NO_PROXY":
-			continue
+		for i, excerpt := range strings.Split(line, "`") {
+			if i%2 == 0 {
+				continue
+			}
+			checked++
+			if !strings.Contains(messages.String(), excerpt) {
+				t.Errorf("no catalogue diagnostic contains guide excerpt %q", excerpt)
+			}
 		}
-		if !strings.Contains(messages.String(), excerpt) {
-			t.Errorf("no catalogue diagnostic contains guide excerpt %q", excerpt)
-		}
+	}
+	if checked == 0 {
+		t.Fatal("no diagnostic excerpts found in the error guide")
 	}
 }
 

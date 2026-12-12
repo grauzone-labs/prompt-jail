@@ -46,8 +46,8 @@ keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to
 
 ### Sign a new revision
 
-Skip this step if you have the signed `catalogue.json`. Set `previous_version` to the highest version published
-or shipped (0 for the first revision). Signing requires a higher version.
+Skip this step if you have the signed `catalogue.json`. Set `previous_version` to
+the highest version published or shipped (0 for the first revision). Signing requires a higher version.
 Set `signing_dir` to the absolute path of the directory containing `cosign.key`.
 
 Cosign saves the signature and digest in `bundle.json` (Sigstore bundle format v0.3).
@@ -70,8 +70,8 @@ See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 )
 ```
 
-`@base64` encodes the files a second time. The 16 MiB response limit after
-decompression leaves less than 9 MiB for file contents.
+Applying `@base64` to the whole document encodes file contents twice.
+The 16 MiB limit after decompression leaves less than 9 MiB for raw files.
 
 ### Check the signed catalogue offline
 
@@ -99,10 +99,10 @@ repository files. `-require-catalogue-server` rejects `null` in `server.json`. S
 )
 ```
 
-After the offline check passes, continue for your first configured build
-or when changing the URL, key or baseline. Otherwise skip the build and substitute
-your configured CLI’s path for `bin/prompt-jail`.
-[Check the download](#check-the-download) after every publication.
+After the offline check passes, continue below for your first configured build
+or to change the embedded URL, key or baseline. To publish a new revision for
+an existing CLI, skip to [Check the download](#check-the-download). Use your CLI’s
+path for `bin/prompt-jail` and check after every publication.
 
 ### Build a new CLI
 
@@ -124,8 +124,7 @@ go build -overlay "$catalogue_dir/overlay.json" \
 ```
 
 Check the server settings and baseline version after either build.
-A version stamp alone leaves the
-server unconfigured. Do not distribute the CLI if this check fails.
+A version stamp alone leaves the server unconfigured. Do not distribute the CLI if this check fails.
 
 ```sh
 (
