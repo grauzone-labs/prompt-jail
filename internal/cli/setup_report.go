@@ -94,15 +94,21 @@ func (findings prerequisiteFindings) setupFailure() error {
 
 // Both reports describe each outcome the same way unless a recheck
 // gives additional information about the effect of a fix.
-var outcomeDescriptions = map[fixOutcome]struct {
-	sentence        string
-	changeUncertain bool
-}{
-	fixApplied:     {sentence: "Applied fix for %s."},
-	fixFailed:      {sentence: "Fix failed for %s.", changeUncertain: true},
-	fixInterrupted: {sentence: "Interrupted fix for %s.", changeUncertain: true},
-	fixSkipped:     {sentence: "Skipped fix for %s."},
-	fixManual:      {sentence: "%s still needs a manual fix."},
+func (step setupStep) outcomeText() string {
+	label := checkLabel(step.Check, step.Shared)
+	switch step.Outcome {
+	case fixApplied:
+		return "Applied fix for " + label + "."
+	case fixFailed:
+		return "Fix failed for " + label + "."
+	case fixInterrupted:
+		return "Interrupted fix for " + label + "."
+	case fixSkipped:
+		return "Skipped fix for " + label + "."
+	case fixManual:
+		return label + " still needs a manual fix."
+	}
+	return ""
 }
 
 func (p setupPlan) text() string {
@@ -163,7 +169,7 @@ func (r setupResult) text() string {
 	b.WriteString("Setup results\n")
 	for _, step := range r.Steps {
 		if sentence := r.outcomeSentence(step); sentence != "" {
-			fmt.Fprintf(&b, sentence+"\n", checkLabel(step.Check, step.Shared))
+			fmt.Fprintln(&b, sentence)
 		}
 	}
 	switch {
@@ -185,9 +191,8 @@ func (r interruptedSetupReport) text() string {
 	var b strings.Builder
 	b.WriteString("Setup results")
 	for _, step := range r.Steps {
-		label := checkLabel(step.Check, step.Shared)
 		b.WriteByte('\n')
-		fmt.Fprintf(&b, outcomeDescriptions[step.Outcome].sentence, label)
+		b.WriteString(step.outcomeText())
 		if step.Outcome == fixInterrupted {
 			b.WriteString(" Check whether it took effect.")
 		}
@@ -201,7 +206,7 @@ func (r interruptedSetupReport) text() string {
 // outcomeSentence reconciles the plan with the recheck. Omit a manual
 // step if it no longer needs the user's attention.
 func (r setupResult) outcomeSentence(step setupStep) string {
-	sentence := outcomeDescriptions[step.Outcome].sentence
+	sentence := step.outcomeText()
 	if step.Outcome == fixManual {
 		if finding := r.findingForStep(step); finding == nil || !finding.unmet() || finding.repair != nil {
 			return ""
@@ -213,12 +218,12 @@ func (r setupResult) outcomeSentence(step setupStep) string {
 	finding := r.findingForStep(step)
 	switch {
 	case finding == nil || finding.Status == statusError:
-		return "Ran fix for %s. The prerequisite's status could not be determined afterwards."
+		return "Ran fix for " + checkLabel(step.Check, step.Shared) + ". The prerequisite's status could not be determined afterwards."
 	case !finding.unmet() || finding.RestartPending:
 		return sentence
 	case step.RequiresRestart:
 		return sentence + " The recheck found a different fix."
 	default:
-		return "Ran fix for %s. The prerequisite is still unmet."
+		return "Ran fix for " + checkLabel(step.Check, step.Shared) + ". The prerequisite is still unmet."
 	}
 }

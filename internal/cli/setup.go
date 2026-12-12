@@ -12,42 +12,7 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/backend"
 )
 
-func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, preparePrompt promptPreparation) *cobra.Command {
-	var name string
-	var yes bool
-	cmd := showsDryRun(&cobra.Command{
-		Use:   "setup [options]",
-		Short: "Preview and apply fixes for a backend's prerequisites",
-		Long: `Preview and apply fixes for a backend and the workstation prerequisites
-shared by all backends. The plan lists the fixes, their sources, and whether
-they need administrator rights or a restart. It also lists manual steps.` + setupDefaultsHelp(registry.backends) + `
-
-Use --dry-run to print the plan and exit 0 without making changes, even
-when a prerequisite is unmet. The dry run exits 1 if a check reports ERROR
-or no checks are available.
-
-In text mode, setup shows the plan on stderr before applying fixes.
-Wait for the question before answering. Setup discards earlier input.
-Pass --yes to skip the question.
-Checks that report ERROR appear under "Checks without a result".
-
-With --output json, setup never prompts. Use --dry-run to review the plan
-or --yes to apply it. Choose one even if you expect no fixes. The JSON
-report includes the plan.
-
-After attempting fixes, setup checks the prerequisites again. A failed fix
-stops the remaining fixes. Setup exits 1 if no checks are available, a check
-reports ERROR, a fix fails, a prerequisite still needs a fix, or confirmation
-is missing or declined. Setup exits 0 if all checked prerequisites are met
-or the only remaining step is a restart after an applied fix.
-
-Ctrl-C asks the running automatic fix to stop. Setup skips later automatic
-fixes and reports each step's outcome. Setup exits 130 after Ctrl-C or
-Ctrl-Break on Windows and 143 after SIGTERM. A second signal forces
-prompt-jail to exit and can cut off the report. An installer started by
-a fix may keep running. Wait for it to finish, then check what remains
-with "prompt-jail setup --backend <name> --dry-run" for the same backend.
-
+const setupJSONReference = `
 JSON fields for scripts
 
 A JSON report includes "backend", "plan" and "backend_checks_available".
@@ -68,7 +33,44 @@ A check waiting for that restart has "restart_pending" set to true.
 After an interrupt, check "error.details" for errors from automatic fixes
 and possible restart requirements even when "restart_required" is false.
 "check_errors" lists initial checks with "status": "error". Each entry has
-the same fields as a doctor check and a "shared" flag.` + backendNamesHelp(registry.backends),
+the same fields as a doctor check and a "shared" flag.
+`
+
+func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, preparePrompt promptPreparation) *cobra.Command {
+	var name string
+	var yes bool
+	cmd := showsDryRun(&cobra.Command{
+		Use:   "setup [options]",
+		Short: "Preview and apply fixes for a backend's prerequisites",
+		Long: `Preview and apply fixes for a backend and the workstation prerequisites
+shared by all backends. The plan lists the fixes, their sources, and whether
+they need administrator rights or a restart. It also lists manual steps.` + setupDefaultsHelp(registry.backends) + `
+
+Use --dry-run to print the plan and exit 0 without making changes, even
+when a prerequisite is unmet. The dry run exits 1 if a check reports ERROR
+or no checks are available.
+
+In text mode, setup shows the plan on stderr before applying fixes.
+Wait for the question before answering. Setup discards earlier input.
+Pass --yes to skip the question.
+
+With --output json, setup never prompts. Use --dry-run to review the plan
+or --yes to apply it. Choose one even if you expect no fixes. The JSON
+report includes the plan.
+
+After attempting fixes, setup checks the prerequisites again. A failed fix
+stops the remaining fixes. Setup exits 1 if no checks are available, a check
+reports ERROR, a fix fails, a prerequisite still needs a fix, or confirmation
+is missing or declined. Setup exits 0 if all checked prerequisites are met
+or the only remaining step is a restart after an applied fix.
+In text mode, checks that report ERROR appear under "Checks without a result".
+
+Ctrl-C asks the running automatic fix to stop. Setup skips later automatic
+fixes and reports each step's outcome. Setup exits 130 after Ctrl-C or
+Ctrl-Break on Windows and 143 after SIGTERM. A second signal forces
+prompt-jail to exit and can cut off the report. An installer started by
+a fix may keep running. Wait for it to finish, then check what remains
+with "prompt-jail setup --backend <name> --dry-run" for the same backend.` + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
@@ -96,6 +98,8 @@ the same fields as a doctor check and a "shared" flag.` + backendNamesHelp(regis
 			return registry.runSetup(cmd, options, selected, yes, preparePrompt)
 		},
 	})
+	// Keep examples and options together before the field reference for scripts.
+	cmd.SetUsageTemplate(usageTemplate + setupJSONReference)
 	cmd.Flags().StringVar(&name, "backend", "", "Use this `backend` (see defaults above)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Apply fixes without asking for confirmation")
 	return cmd

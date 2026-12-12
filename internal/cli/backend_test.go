@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `No checks yet. "prompt-jail doctor" cannot determine readiness.
+const noDoctorChecksHint = `No checks in this version. "prompt-jail doctor" cannot determine readiness.
 `
 
 // These backends are made up, so that the list also shows what the
@@ -237,7 +237,7 @@ func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
 	b[0].DefaultSetupOn.goos = runtime.GOOS
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
 	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
-	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "No checks for podman. \"prompt-jail setup --backend podman\" has no fixes yet.\n") {
+	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "No checks for podman. \"prompt-jail setup --backend podman\" offers no fixes.\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 }
@@ -251,7 +251,7 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 		return executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), append([]string{"backend", "list"}, args...))
 	}
 	if got := list(); got.exitCode != 0 || !strings.Contains(got.stdout, "unknown") ||
-		!strings.Contains(got.stdout, "prompt-jail setup --backend podman") || !strings.Contains(got.stdout, "review and apply fixes only for workstation prerequisites shared by all backends") {
+		!strings.Contains(got.stdout, "prompt-jail setup --backend podman") || !strings.Contains(got.stdout, "review and apply shared fixes only") {
 		t.Errorf("want a hint limited to shared prerequisites: %+v", got)
 	}
 	if got := list("--help"); got.exitCode != 0 || strings.Contains(got.stdout, "This version has no checks") {

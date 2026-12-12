@@ -624,3 +624,12 @@ func TestSetupAcceptsAnOrdinaryWriter(t *testing.T) {
 		t.Errorf("setup with its own writer: %+v, %s", got, &stream)
 	}
 }
+
+func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
+	got := execute([]string{"setup", "--help"})
+	usage, fields, found := strings.Cut(got.stdout, "JSON fields for scripts")
+	if got.exitCode != 0 || !found || !strings.Contains(usage, "Options for every command") ||
+		!strings.Contains(fields, "backend_checks_available") {
+		t.Errorf("want the JSON field reference after setup usage and options: %s", got.stdout)
+	}
+}

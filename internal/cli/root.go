@@ -36,13 +36,13 @@ A failure adds "error" beside any report fields. It contains a stable "code",
 a "message" and "details" (one string per detail line, or an empty array).
 Success has no "error" field.
 
-Ctrl-C, Ctrl-Break on Windows or SIGTERM cancels the command. A second
-signal forces immediate exit and can leave output empty or incomplete.
-In text mode, a forced exit prints one final line on stderr.
-
 JSON error codes:` + errorCodesHelp() + `
 
 JSON mode never prompts, so it cannot return "cancelled" today.
+
+Ctrl-C, Ctrl-Break on Windows or SIGTERM cancels the command. A second
+signal forces immediate exit and can leave output empty or incomplete.
+In text mode, a forced exit prints one final line on stderr.
 
 Exit codes:
     0  the command succeeded

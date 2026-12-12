@@ -221,31 +221,31 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context) backendLi
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
-		result.hint = readinessHint(registry.backends, report)
+		result.hint = readinessHint(registry.backends, report, runtime.GOOS)
 	}
 	return result
 }
 
 // readinessHint points to setup where it has a default, otherwise to doctor.
 // Only recommend a command if it has checks it can run.
-func readinessHint(backends []backendRegistration, report prerequisiteReport) string {
-	selected, hasDefault := defaultSetupBackend(backends, runtime.GOOS)
+func readinessHint(backends []backendRegistration, report prerequisiteReport, operatingSystem string) string {
+	selected, hasDefault := defaultSetupBackend(backends, operatingSystem)
 	hasBackendChecks := slices.ContainsFunc(report.Backends, func(b backendReport) bool {
 		return (!hasDefault || b.Backend == selected.Name) && len(b.Checks) > 0
 	})
 	noChecks := !hasBackendChecks && len(report.Shared) == 0
 	if !hasDefault {
 		if noChecks {
-			return `No checks yet. "prompt-jail doctor" cannot determine readiness.`
+			return `No checks in this version. "prompt-jail doctor" cannot determine readiness.`
 		}
 		return `Run "prompt-jail doctor" to check prerequisites.`
 	}
 	command := backendCommand("setup", selected.Name)
 	switch {
 	case noChecks:
-		return fmt.Sprintf("No checks for %s. %q has no fixes yet.", selected.Name, command)
+		return fmt.Sprintf("No checks for %s. %q offers no fixes.", selected.Name, command)
 	case !hasBackendChecks:
-		return fmt.Sprintf("Run %q to review and apply fixes only for workstation prerequisites shared by all backends.", command)
+		return fmt.Sprintf("Run %q to review and apply shared fixes only.", command)
 	default:
 		return fmt.Sprintf("Run %q to review and apply fixes.", command)
 	}

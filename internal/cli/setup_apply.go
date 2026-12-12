@@ -16,6 +16,11 @@ const (
 	fixInterrupted fixOutcome = "interrupted"
 )
 
+// changeUncertain reports whether a repair may have partially succeeded.
+func (outcome fixOutcome) changeUncertain() bool {
+	return outcome == fixFailed || outcome == fixInterrupted
+}
+
 func (p *setupPlan) apply(ctx context.Context) error {
 	advice := fmt.Sprintf("A fix may be incomplete. Wait for any installer to finish, then run %q before retrying", setupPreviewCommand(p.Backend))
 	onInterrupt(ctx, p.interruptFailure, advice)
@@ -61,7 +66,7 @@ func (p setupPlan) restarts() restartStatus {
 		if !step.RequiresRestart {
 			continue
 		}
-		if outcomeDescriptions[step.Outcome].changeUncertain {
+		if step.Outcome.changeUncertain() {
 			status.restartUncertain = true
 		}
 		if step.Outcome == fixApplied {
@@ -78,11 +83,11 @@ func interruptBeforeApply(name string) func(error) error {
 	}
 }
 
-func (plan *setupPlan) interruptFailure(cause error) error {
-	report := interruptedSetupReport{setupPlan: *plan, Shared: nil, Checks: nil, restartStatus: plan.restarts()}
-	diagnostic := fmt.Errorf("%w. See what remains with %q", cause, setupPreviewCommand(plan.Backend))
+func (p *setupPlan) interruptFailure(cause error) error {
+	report := interruptedSetupReport{setupPlan: *p, Shared: nil, Checks: nil, restartStatus: p.restarts()}
+	diagnostic := fmt.Errorf("%w. See what remains with %q", cause, setupPreviewCommand(p.Backend))
 	var details []string
-	for _, step := range plan.Steps {
+	for _, step := range p.Steps {
 		if err := step.applyErr; err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, cause) {
 			details = append(details, fmt.Sprintf("The fix for %q reported: %s", step.Check, err))
 		}
