@@ -19,8 +19,8 @@ type setupResult struct {
 	setupPlan
 	setupInspection
 	restartStatus
-	applyFailed bool
-	newRepair   bool
+	applyFailed            bool
+	furtherRepairAvailable bool
 }
 
 // interruptedSetupReport has no final inspection. Its two nil lists
@@ -73,7 +73,7 @@ func (r *setupRun) complete(observed setupInspection) (setupResult, error) {
 	}
 	all := report.setupInspection.report().findings()
 	if err := all.setupFailure(); err != nil {
-		report.newRepair = p.hasNewRepair(report.setupInspection)
+		report.furtherRepairAvailable = p.hasNewRepair(report.setupInspection)
 		return setupResult{}, &failedReport{error: err, report: report}
 	}
 	return report, nil
@@ -93,7 +93,7 @@ func (r setupResult) failureGuidance(code errorCode) reportGuidance {
 	if code == codePrerequisitesUnmet {
 		guidance.textReference = "See the report above for fixes"
 	}
-	if r.newRepair {
+	if r.furtherRepairAvailable {
 		guidance.nextStep = r.previewAdvice()
 	}
 	return guidance
@@ -176,7 +176,7 @@ func (step setupStep) outcomeText() string {
 	case fixFailed:
 		return "Fix failed for " + label + "."
 	case fixInterrupted:
-		return "Interrupted fix for " + label + "."
+		return "Interrupted fix for " + label + ". Check whether it took effect."
 	case fixSkipped:
 		return "Skipped fix for " + label + "."
 	case fixManual:
@@ -232,6 +232,18 @@ func checkLabel(name string, shared bool) string {
 
 const restartBeforeRetry = "Restart your workstation before retrying setup."
 
+// writeOutcomes lists the steps in plan order. A recheck can change
+// the wording or omit a manual step that no longer needs attention.
+func (p setupPlan) writeOutcomes(b *strings.Builder, describe func(setupStep) string) {
+	b.WriteString("Setup results")
+	for _, step := range p.Steps {
+		if line := describe(step); line != "" {
+			b.WriteByte('\n')
+			b.WriteString(line)
+		}
+	}
+}
+
 func (r setupResult) text() string {
 	report := r.setupInspection.report()
 	if !r.hasAutomaticSteps() {
@@ -242,16 +254,12 @@ func (r setupResult) text() string {
 		return status + "\n\n" + report.text()
 	}
 	var b strings.Builder
-	b.WriteString("Setup results\n")
-	for _, step := range r.Steps {
-		if sentence := r.outcomeSentence(step); sentence != "" {
-			fmt.Fprintln(&b, sentence)
-		}
-	}
+	r.writeOutcomes(&b, r.outcomeSentence)
+	b.WriteByte('\n')
 	switch {
 	case r.RestartRequired && r.applyFailed:
 		b.WriteString(restartBeforeRetry + "\n")
-	case r.RestartRequired && !r.newRepair:
+	case r.RestartRequired && !r.furtherRepairAvailable:
 		fmt.Fprintf(&b, "Restart your workstation, then run %q to check the result.\n", backendCommand("doctor", r.Backend))
 	case r.restartUncertain:
 		b.WriteString("If the failed fix changed the workstation, restart before retrying setup.\n")
@@ -265,14 +273,7 @@ func (r setupResult) text() string {
 // There is no final inspection from which to infer the workstation's state.
 func (r interruptedSetupReport) text() string {
 	var b strings.Builder
-	b.WriteString("Setup results")
-	for _, step := range r.Steps {
-		b.WriteByte('\n')
-		b.WriteString(step.outcomeText())
-		if step.Outcome == fixInterrupted {
-			b.WriteString(" Check whether it took effect.")
-		}
-	}
+	r.writeOutcomes(&b, setupStep.outcomeText)
 	if r.RestartRequired {
 		b.WriteString("\n" + restartBeforeRetry)
 	}

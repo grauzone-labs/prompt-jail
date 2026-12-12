@@ -188,6 +188,11 @@ type diagnostic struct {
 	usage   string
 }
 
+// internalBug reports a violated CLI invariant and explains how to report it.
+func internalBug(message string) error {
+	return &detailedError{code: codeInternal, summary: message + ". " + commandline.BugReport}
+}
+
 // withCode classifies a failure without changing the existing diagnostic.
 func withCode(code errorCode, err error) error {
 	failure := &detailedError{code: code, summary: err.Error(), cause: err}
@@ -198,43 +203,54 @@ func withCode(code errorCode, err error) error {
 	return failure
 }
 
-// classifyFailure pairs a failure code with its process status (ADR 0024).
-// Interrupts and usage errors determine the exit status even when wrapped.
-// Otherwise use the first explicit code, starting with the outermost error.
-func classifyFailure(err error) (errorCode, int) {
-	if interrupted, ok := errors.AsType[*interruption](err); ok {
-		return codeInterrupted, interrupted.status
-	}
-	if _, ok := errors.AsType[*usageError](err); ok {
-		return codeUsage, commandline.ExitUsage
-	}
-	var failure *detailedError
-	for errors.As(err, &failure) {
-		if failure.code != codeUnset {
-			return failure.code, commandline.ExitFailure
-		}
-		err = failure.cause
-	}
-	return codeInternal, commandline.ExitFailure
+// classifiedFailure holds the decisions shared by text and JSON (ADR 0024).
+type classifiedFailure struct {
+	code   errorCode
+	status int
+	detail *detailedError
+	usage  *usageError
 }
 
-// describeFailure uses the outermost diagnostic's details even when its
-// cause supplies the code. A report adds guidance, never a classification.
+// classifyFailure takes details from the outermost diagnostic. An interrupt
+// or usage error takes priority over any code supplied by the command.
+func classifyFailure(err error) classifiedFailure {
+	failure := classifiedFailure{code: codeInternal, status: commandline.ExitFailure}
+	failure.detail, _ = errors.AsType[*detailedError](err)
+	if interrupted, ok := errors.AsType[*interruption](err); ok {
+		failure.code, failure.status = codeInterrupted, interrupted.status
+		return failure
+	}
+	if usage, ok := errors.AsType[*usageError](err); ok {
+		failure.code, failure.status, failure.usage = codeUsage, commandline.ExitUsage, usage
+		return failure
+	}
+	// A wrapper can explain the cause without replacing its code.
+	current := failure.detail
+	for current != nil && current.code == codeUnset {
+		current, _ = errors.AsType[*detailedError](current.cause)
+	}
+	if current != nil {
+		failure.code = current.code
+	}
+	return failure
+}
+
+// describeFailure renders the selected diagnostic and any report guidance.
 func describeFailure(format outputFormat, err error) (diagnostic, int) {
-	code, status := classifyFailure(err)
-	problem := diagnostic{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
+	failure := classifyFailure(err)
+	problem := diagnostic{Code: errorCodes[failure.code].name, Message: err.Error(), Details: []string{}}
 	var guidance reportGuidance
 	if failed, ok := errors.AsType[*failedReport](err); ok {
 		if report, ok := failed.report.(reportWithGuidance); ok {
-			guidance = report.failureGuidance(code)
+			guidance = report.failureGuidance(failure.code)
 		}
 	}
-	if detail, ok := errors.AsType[*detailedError](err); ok {
+	if detail := failure.detail; detail != nil {
 		problem.Details = append(problem.Details, detail.details...)
 		if format == formatText && detail.introducesList && len(detail.details) != 0 {
 			problem.Message += ":"
 		}
-	} else if usage, ok := errors.AsType[*usageError](err); ok && format == formatText {
+	} else if usage := failure.usage; usage != nil && format == formatText {
 		problem.usage = fmt.Sprintf("Run %q for usage.", usage.helpCommand)
 	}
 	if format == formatText && guidance.textReference != "" {
@@ -243,5 +259,5 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 	if guidance.nextStep != "" {
 		problem.Message += ". " + guidance.nextStep
 	}
-	return problem, status
+	return problem, failure.status
 }

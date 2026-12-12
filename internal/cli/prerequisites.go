@@ -78,25 +78,17 @@ func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) 
 	return false
 }
 
-// readinessNote explains a list of unknown results only if the entire
-// registry lacks checks. Other causes of unknown depend on individual findings.
-func (registry prerequisiteRegistry) readinessNote() string {
-	if registry.hasChecks(registry.backends...) {
-		return ""
-	}
-	return capitalised(noChecksMessage) + ", so readiness is unknown."
-}
-
-// noChecksHelp identifies selections with neither shared nor backend checks.
-// Help describes the registry without running checks.
-func noChecksHelp(registry prerequisiteRegistry) string {
-	if note := registry.readinessNote(); note != "" {
-		return `
+// checkGuidance explains missing checks in the list and command help.
+// Only a completely empty registry makes every example fail.
+func (registry prerequisiteRegistry) checkGuidance() (listNote, help string) {
+	if !registry.hasChecks(registry.backends...) {
+		listNote = capitalised(noChecksMessage) + ", so readiness is unknown."
+		return listNote, `
 
 The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.
 
-` + note + `
+` + listNote + `
 The examples below exit 1 without running checks or making changes.`
 	}
 	var unavailable []string
@@ -106,9 +98,10 @@ The examples below exit 1 without running checks or making changes.`
 		}
 	}
 	if len(unavailable) == 0 {
-		return ""
+		return "", ""
 	}
-	return "\n\nNo prerequisite checks are available for " + strings.Join(unavailable, ", ") + "."
+	listNote = "No prerequisite checks are available for " + strings.Join(unavailable, ", ") + "."
+	return listNote, "\n\n" + listNote
 }
 
 // inspect returns one backend report per selection, in the same order,

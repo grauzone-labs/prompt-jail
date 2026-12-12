@@ -342,7 +342,7 @@ func TestInterruptReportCannotBeReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := state.trackChanges(newSetupRun("wslc"))
-	if err == nil || state.reporter != first {
+	if err == nil || !state.reports(first) {
 		t.Fatal("a second registration must fail and preserve the original report")
 	}
 }
@@ -363,8 +363,8 @@ func TestInterruptedSetupOmitsPreviewAdviceForDryRunsAndMissingChecks(t *testing
 		root.SetArgs(args)
 		stop(&interruption{130})
 		err := executeCommand(root, nil, state)
-		if code, status := classifyFailure(err); code != codeInterrupted || status != 130 || strings.Contains(err.Error(), "--dry-run") {
-			t.Errorf("%s: want an interrupt without a preview suggestion, got %v (exit %d)", tc.option, err, status)
+		if failure := classifyFailure(err); failure.code != codeInterrupted || failure.status != 130 || strings.Contains(err.Error(), "--dry-run") {
+			t.Errorf("%s: want an interrupt without a preview suggestion, got %v (exit %d)", tc.option, err, failure.status)
 		}
 		var stdout bytes.Buffer
 		status := publishJSONFailure(&stdout, err)

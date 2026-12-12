@@ -106,8 +106,8 @@ func TestClassifyingAnErrorPreservesItsDetails(t *testing.T) {
 
 func TestExplicitInternalCodeOverridesWrappedFailure(t *testing.T) {
 	err := withCode(codeInternal, errNoPrerequisiteChecks)
-	if code, status := classifyFailure(err); code != codeInternal || status != 1 {
-		t.Errorf("explicit internal code lost, got %s, status %d", errorCodes[code].name, status)
+	if failure := classifyFailure(err); failure.code != codeInternal || failure.status != 1 {
+		t.Errorf("explicit internal code lost, got %s, status %d", errorCodes[failure.code].name, failure.status)
 	}
 }
 

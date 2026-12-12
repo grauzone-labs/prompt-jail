@@ -16,7 +16,7 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
-// A command that can make changes keeps its account until publication.
+// interruptReporter is a pointer to a command's record of changes.
 // Only the command goroutine calls interruptFailure, after execution ends.
 type interruptReporter interface {
 	interruptFailure(cause error) error
@@ -24,14 +24,15 @@ type interruptReporter interface {
 
 // interruptState connects one command to its signal listener.
 type interruptState struct {
-	// The listener cannot read globalOptions while cobra is still parsing.
-	// Keep the raw fallback until parsing succeeds, then publish the same
-	// flag value that commands use. A partial parse must never replace it.
-	jsonOutput   atomic.Bool
-	forcedAdvice atomic.Pointer[string]
-	// Only the command goroutine registers, verifies and reads the report.
-	// The listener must never inspect a plan while a repair is updating it.
+	output   signalOutput
 	reporter interruptReporter
+}
+
+// signalOutput is all the listener can see of the command. It cannot
+// read options while Cobra parses them or inspect a plan during repairs.
+type signalOutput struct {
+	json         atomic.Bool
+	forcedAdvice atomic.Pointer[string]
 }
 
 type interruptStateKey struct{}
@@ -44,7 +45,7 @@ func interruptStateFrom(ctx context.Context) *interruptState {
 
 // recordOutput publishes the selected mode to the signal listener.
 func (state *interruptState) recordOutput(format outputFormat) {
-	state.jsonOutput.Store(format == formatJSON)
+	state.output.json.Store(format == formatJSON)
 }
 
 // recordParsedOutput replaces the raw guess only after cobra has parsed
@@ -64,19 +65,23 @@ func (state *interruptState) recordParsedOutput(cmd *cobra.Command, err error) {
 // registration must fail before it can start any further changes.
 func (state *interruptState) trackChanges(reporter interruptReporter) error {
 	if state == nil {
-		return withCode(codeInternal, fmt.Errorf("cannot track changes without an interrupt handler. %s", commandline.BugReport))
+		return internalBug("cannot track changes without an interrupt handler")
 	}
 	if state.reporter != nil {
-		return withCode(codeInternal, fmt.Errorf("a command tried to replace its interrupt report. %s", commandline.BugReport))
+		return internalBug("a command tried to replace its interrupt report")
 	}
 	state.reporter = reporter
 	return nil
 }
 
-// The signal goroutine reads only immutable advice and the atomic format.
-// It never reads the live report.
+// reports checks that the handler will report this run's changes.
+func (state *interruptState) reports(run interruptReporter) bool {
+	return state != nil && run != nil && state.reporter == run
+}
+
+// setForcedExitAdvice publishes an immutable warning for the listener.
 func (state *interruptState) setForcedExitAdvice(advice string) {
-	state.forcedAdvice.Store(&advice)
+	state.output.forcedAdvice.Store(&advice)
 }
 
 // executeCommand must defer resolveInterrupt directly so recover can catch
@@ -105,9 +110,9 @@ type interruption struct{ status int }
 
 func (e *interruption) Error() string { return "interrupted" }
 
-// The first signal lets a repair stop safely. Keep listening in case it
-// cannot stop and the user explicitly chooses an immediate exit.
-func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) {
+// listen cancels the command on the first signal. Keep listening in case
+// a repair cannot stop and the user explicitly chooses an immediate exit.
+func (output *signalOutput) listen(stderr io.Writer) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -128,12 +133,12 @@ func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) 
 			case <-stop:
 				return
 			case second := <-signals:
-				if !state.jsonOutput.Load() {
+				if !output.json.Load() {
 					if sig == os.Interrupt || second == os.Interrupt {
 						finishInterruptLine(stderr)
 					}
 					line := "prompt-jail: interrupted again"
-					if advice := state.forcedAdvice.Load(); advice != nil && *advice != "" {
+					if advice := output.forcedAdvice.Load(); advice != nil && *advice != "" {
 						line += ". " + *advice
 					}
 					fmt.Fprintln(stderr, terminal.Line(line))
@@ -142,7 +147,7 @@ func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) 
 			}
 		}
 	}()
-	return context.WithValue(ctx, interruptStateKey{}, state), func() {
+	return ctx, func() {
 		signal.Stop(signals)
 		close(stop)
 		<-done

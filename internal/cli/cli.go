@@ -124,6 +124,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -148,7 +149,7 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 		// A Go program that panics ends with exit code 2, which here means a
 		// command line that was not understood. A panic is a failure.
 		if cause := recover(); cause != nil {
-			if state.jsonOutput.Load() {
+			if state.output.json.Load() {
 				// A panic can contain input data. Give scripts reporting guidance
 				// without copying the panic payload into their logs.
 				publishJSONFailure(stdout, &detailedError{
@@ -163,17 +164,18 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 	}()
 	format, refusal := scanEarlyOptions(root, args)
 	state.recordOutput(format)
-	ctx, stop := state.listen(stderr)
+	ctx, stop := state.output.listen(stderr)
 	defer stop()
 	// Commit one result only after the command has returned. An interrupt
 	// during a check must replace its result, never append a second document.
 	var out bytes.Buffer
+	ctx = context.WithValue(ctx, interruptStateKey{}, &state)
 	root.SetContext(withTypedWords(ctx, args))
 	root.SetArgs(args)
 	root.SetOut(&out)
 	root.SetErr(stderr)
 	err := executeCommand(root, refusal, &state)
-	return publishResult(stdout, stderr, &out, state.jsonOutput.Load(), err)
+	return publishResult(stdout, stderr, &out, state.output.json.Load(), err)
 }
 
 // executeCommand runs the selected command and resolves cancellation before publication.

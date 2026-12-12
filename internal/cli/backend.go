@@ -139,8 +139,9 @@ Use the first matching result below.
 
 The list exits 0 for all three results. When no backend is ready, the last
 line names setup for the default backend or doctor if there is no default.
-Check prerequisites by hand if that command has no checks. Compare your
-software and settings with the requirements in the backend's documentation.
+Check prerequisites by hand if no checks apply to that selection. Look up
+the requirements in the software vendor's documentation and compare them
+with your installed software and settings.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -223,7 +224,7 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
-		result.note = registry.readinessNote()
+		result.note, _ = registry.checkGuidance()
 		result.hint = readinessHint(registry, operatingSystem)
 	}
 	return result
@@ -240,7 +241,7 @@ func readinessHint(registry prerequisiteRegistry, operatingSystem string) string
 	}
 	command := backendCommand(subcommand, backendName)
 	if !registry.hasChecks(backends...) {
-		return fmt.Sprintf("%q has no checks. Check prerequisites by hand.", command)
+		return fmt.Sprintf("For %q, check prerequisites by hand.", command)
 	}
 	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }

@@ -1,11 +1,6 @@
 package cli
 
-import (
-	"context"
-	"errors"
-
-	"github.com/grauzone-labs/prompt-jail/internal/commandline"
-)
+import "context"
 
 type fixOutcome string
 
@@ -49,8 +44,8 @@ func newSetupRun(name string) *setupRun {
 // apply refuses to start unless the interrupt handler will report this
 // exact plan. Repair errors stay on the run so setup can recheck and report.
 func (r *setupRun) apply(ctx context.Context, state *interruptState) error {
-	if state == nil || state.reporter != r {
-		return withCode(codeInternal, errors.New("cannot apply fixes without the setup interrupt report. "+commandline.BugReport))
+	if !state.reports(r) {
+		return internalBug("cannot apply fixes without the setup interrupt report")
 	}
 	state.setForcedExitAdvice("A fix may be incomplete. Wait for any installer to finish before retrying. " + remainingFixes(r.plan.Backend))
 	p := &r.plan

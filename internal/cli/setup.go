@@ -59,6 +59,7 @@ type setupCommand struct {
 
 func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, preparePrompt promptPreparation) *cobra.Command {
 	var name string
+	_, checkHelp := registry.checkGuidance()
 	setup := setupCommand{options: options, registry: registry, preparePrompt: preparePrompt}
 	cmd := showsDryRun(&cobra.Command{
 		Use:   "setup [options]",
@@ -69,7 +70,7 @@ shows which fixes need administrator rights or a restart.
 
 Preview the plan with --dry-run. Once you have reviewed it, run setup and
 answer the question or use --yes to apply fixes without a prompt.
-JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + noChecksHelp(registry) + backendNamesHelp(registry.backends),
+JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + checkHelp + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 

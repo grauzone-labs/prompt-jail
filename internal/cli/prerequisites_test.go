@@ -826,8 +826,8 @@ func TestSetupApprovalNeverPromptsInJSONMode(t *testing.T) {
 		t.Fatal("JSON approval tried to ask a question")
 		return nil
 	}}
-	if code, status := classifyFailure(setup.approve(cmd, setupPlan{})); code != codeConfirmationRequired || status != 1 {
-		t.Errorf("missing --yes: code %v, status %d", code, status)
+	if failure := classifyFailure(setup.approve(cmd, setupPlan{})); failure.code != codeConfirmationRequired || failure.status != 1 {
+		t.Errorf("missing --yes: code %v, status %d", failure.code, failure.status)
 	}
 	setup.yes = true
 	if err := setup.approve(cmd, setupPlan{}); err != nil || stderr.Len() != 0 {
@@ -851,11 +851,11 @@ func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
 	b := knownBackends()[:2]
 	b[0].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteOK, "Installed.", "")}
 	registry := prerequisiteRegistry{backends: b}
-	if help := noChecksHelp(registry); !strings.Contains(help, "wslc") || strings.Contains(help, "podman") || strings.Contains(help, "proxmox") {
+	if _, help := registry.checkGuidance(); !strings.Contains(help, "wslc") || strings.Contains(help, "podman") || strings.Contains(help, "proxmox") {
 		t.Errorf("want only the unchecked registered backend, got %q", help)
 	}
 	registry.shared = b[0].Prerequisites
-	if help := noChecksHelp(registry); help != "" {
+	if _, help := registry.checkGuidance(); help != "" {
 		t.Errorf("shared checks run for every selection, got %q", help)
 	}
 }
@@ -881,8 +881,8 @@ func TestSetupRefusesUntrackedRepairs(t *testing.T) {
 				return nil
 			}}}
 			err := changes.apply(t.Context(), tc.state)
-			code, status := classifyFailure(err)
-			if code != codeInternal || status != 1 || err == nil || !strings.Contains(err.Error(), "interrupt report") || changes.applyStarted {
+			failure := classifyFailure(err)
+			if failure.code != codeInternal || failure.status != 1 || err == nil || !strings.Contains(err.Error(), "interrupt report") || changes.applyStarted {
 				t.Errorf("want internal failure before repairs, got %v, started=%t", err, changes.applyStarted)
 			}
 		})
