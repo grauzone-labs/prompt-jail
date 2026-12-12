@@ -8,6 +8,8 @@ A user who presses Ctrl-C during `setup` wants to stop and learn what changed. T
 
 The command reports the `interrupted` failure described in [ADR 0024](0024-json-output-is-one-document-on-stdout.md). It exits with 130 after SIGINT (Ctrl-C) or 143 after SIGTERM. On Windows, Ctrl-Break also gives 130. A second signal forces immediate exit with the first signal's exit code. In text mode the CLI writes one final line to stderr, which can interrupt a report already being written. In JSON mode a forced exit can leave stdout empty or truncate a document being written.
 
+On Windows, [Go reports console close, logoff and shutdown events as SIGTERM](https://pkg.go.dev/os/signal#hdr-Windows). Windows can terminate the process before it finishes reporting or exits with 143.
+
 ## Considered options
 
 - **Skip later steps without sending cancellation to the running repair.** Rejected: a package install can take minutes after the user asked to stop.

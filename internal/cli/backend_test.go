@@ -300,8 +300,14 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 	}
 	if got := list(); got.exitCode != 0 || !strings.Contains(got.stdout, "unknown") ||
 		!strings.Contains(got.stdout, "Only shared workstation checks apply to podman.") ||
+		!strings.Contains(got.stdout, "prompt-jail backend list --help") ||
 		!strings.Contains(got.stdout, "prompt-jail setup --backend podman") || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "podman --help") {
-		t.Errorf("want setup to offer available fixes for shared prerequisites: %+v", got)
+		t.Errorf("want both manual guidance and setup for shared prerequisites: %+v", got)
+	}
+	b[0].DefaultSetupOn = setupDefault{}
+	if got := list(); got.exitCode != 0 || !strings.Contains(got.stdout, "prompt-jail backend list --help") ||
+		!strings.Contains(got.stdout, `Run "prompt-jail doctor"`) {
+		t.Errorf("want manual guidance and doctor on a system without a setup default: %+v", got)
 	}
 	if got := list("--help"); got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") {
 		t.Errorf("help misrepresents available checks: %+v", got)
@@ -343,5 +349,12 @@ func TestManualChecksLinkToRegisteredVendors(t *testing.T) {
 				t.Errorf("%q should identify the platform and vendor documentation for %s", cmd, b.Name)
 			}
 		}
+	}
+}
+
+func TestManualHintIsSeparatedFromTheTableWithoutANote(t *testing.T) {
+	result := backendListResult{hints: readinessHints{manual: "Check by hand."}}
+	if got := result.text(); !strings.Contains(got, "\n\nCheck by hand.\n") {
+		t.Errorf("missing blank line before the manual hint: %q", got)
 	}
 }

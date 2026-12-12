@@ -152,7 +152,8 @@ Use the first matching result below.
 
 The list exits 0 for all three results. When no backend is ready, the last
 line names setup for the default backend or doctor if there is no default.
-If the command has no checks to run, the last line says so.` + manualChecksHelp + `
+If that command cannot run checks, the last line says so. Shared checks
+can still run when a backend has no checks of its own.` + manualChecksHelp + `
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").` + backendNamesHelp(registry.backends),
@@ -170,10 +171,9 @@ With --output json, "backends" lists each backend's "name", "description",
 
 // backendListResult reports the backends that prompt-jail knows.
 type backendListResult struct {
-	Backends   []listedBackend `json:"backends"`
-	hint       string
-	manualHint string
-	note       string
+	Backends []listedBackend `json:"backends"`
+	hints    readinessHints
+	note     string
 }
 
 // listedBackend is one backend in a backendListResult.
@@ -237,25 +237,36 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 	}
 	result.note = registry.readinessNote()
 	if !anyReady {
-		result.manualHint, result.hint = registry.readinessHints(operatingSystem)
+		result.hints = registry.readinessHints(operatingSystem)
 	}
 	return result
 }
 
-// readinessHints names the bare command on the final line. Only advise
-// running it if checks apply. Otherwise point to manual checks by the table.
-func (registry prerequisiteRegistry) readinessHints(operatingSystem string) (manual, hint string) {
-	command := "prompt-jail doctor"
-	if selected, ok := defaultSetupBackend(registry.backends, operatingSystem); ok {
-		command = backendCommand("setup", selected.Name)
-		if registry.hasApplicableChecks(selected) {
-			return "", fmt.Sprintf("Run %q to review available fixes.", command)
-		}
-	} else if registry.hasApplicableChecks(registry.backends...) {
-		return "", fmt.Sprintf("Run %q to check prerequisites.", command)
+type readinessHints struct {
+	manual  string // By the table, for prerequisites the CLI cannot check.
+	command string // The last line names setup or doctor without --help.
+}
+
+// readinessHints keeps manual guidance alongside any applicable shared
+// checks when a selected backend has no checks of its own.
+func (registry prerequisiteRegistry) readinessHints(operatingSystem string) readinessHints {
+	selected := registry.backends
+	command, purpose := "prompt-jail doctor", "check prerequisites"
+	if b, ok := defaultSetupBackend(selected, operatingSystem); ok {
+		selected = []backendRegistration{b}
+		command, purpose = backendCommand("setup", b.Name), "review available fixes"
 	}
-	return fmt.Sprintf("For manual checks, run %q.", helpCommand("prompt-jail backend list")),
-		fmt.Sprintf("%q cannot run checks in this version.", command)
+
+	var hints readinessHints
+	if registry.hasApplicableChecks(selected...) {
+		hints.command = fmt.Sprintf("Run %q to %s.", command, purpose)
+	} else {
+		hints.command = fmt.Sprintf("%q cannot run checks in this version.", command)
+	}
+	if len(selected) == 0 || slices.ContainsFunc(selected, func(b backendRegistration) bool { return !b.hasOwnChecks() }) {
+		hints.manual = fmt.Sprintf("For manual checks, run %q.", helpCommand("prompt-jail backend list"))
+	}
+	return hints
 }
 
 // text lays out a table with one line for every backend and one column for
@@ -281,11 +292,13 @@ func (r backendListResult) text() string {
 		fmt.Fprintln(table, "\t"+listed.Readiness.text())
 	}
 	table.Flush()
-	if r.note != "" {
-		fmt.Fprintln(&b, "\n"+terminal.Line(r.note))
+	if r.note != "" || r.hints.manual != "" {
+		b.WriteByte('\n')
 	}
-	if r.manualHint != "" {
-		fmt.Fprintln(&b, terminal.Line(r.manualHint))
+	for _, line := range []string{r.note, r.hints.manual} {
+		if line != "" {
+			fmt.Fprintln(&b, terminal.Line(line))
+		}
 	}
 	b.WriteString("\nCapabilities:\n")
 	meanings := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
@@ -294,8 +307,8 @@ func (r backendListResult) text() string {
 	}
 	meanings.Flush()
 
-	if r.hint != "" {
-		b.WriteString("\n" + terminal.Line(r.hint))
+	if r.hints.command != "" {
+		b.WriteString("\n" + terminal.Line(r.hints.command))
 	}
 	return b.String()
 }

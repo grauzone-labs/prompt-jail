@@ -13,6 +13,8 @@ Failure codes:` + errorCodesHelp() + `
 
 Press Ctrl-C to stop the command. SIGTERM and, on Windows, Ctrl-Break
 also stop it. In JSON mode the error code is "interrupted".
+On Windows, closing the console, signing out or shutting down can send
+SIGTERM. Windows may end the process before it reports the interruption.
 
 ` + forcedExitHelp + `
 
