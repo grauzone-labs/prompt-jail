@@ -135,7 +135,11 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	target := s.policy.routeFor(host)
 	if target.port == 0 {
 		s.mu.Unlock()
-		accessError(w, "No access route is configured for this request.", http.StatusNotFound)
+		message := "No access route is configured for this request."
+		if host == userFacingSSHAuthority {
+			message = "User-facing SSH is off for this sandbox. Check user_facing_ssh and user_facing_ssh_port in the access configuration."
+		}
+		accessError(w, message, http.StatusNotFound)
 		return
 	}
 	ctx, cancel := context.WithCancel(r.Context())

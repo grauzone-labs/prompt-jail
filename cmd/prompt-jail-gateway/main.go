@@ -206,6 +206,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	}
 	defer g.Close()
 	panicStatus = stoppedMessage
+	const retryInbound = "Egress is running. Resolve the error and send SIGHUP to retry inbound access."
 	var inbound *access.Server
 	var inboundDone <-chan struct{}
 	announceInbound := func() {
@@ -217,7 +218,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	if o.accessConfig != "" {
 		inbound, err = startOrReloadAccess(o.accessConfig, o.listen, nil)
 		if err != nil {
-			fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s\n", terminal.Line(err.Error()))
+			fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s. %s\n", terminal.Line(err.Error()), retryInbound)
 		}
 	}
 	defer func() {
@@ -244,7 +245,11 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		case <-reload:
 			inbound, err = startOrReloadAccess(o.accessConfig, o.listen, inbound)
 			if err != nil {
-				fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s\n", terminal.Line(err.Error()))
+				status := "The previous access policy remains in effect."
+				if inbound == nil {
+					status = "Inbound access remains closed. " + retryInbound
+				}
+				fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s. %s\n", terminal.Line(err.Error()), status)
 			} else if inboundDone == nil {
 				announceInbound()
 			}
