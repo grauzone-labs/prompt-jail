@@ -109,6 +109,10 @@ The format of a definition is described at
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			parsed, err := readDefinition(cmd.Context(), args[0])
+			var invalid *definition.InvalidError
+			if errors.As(err, &invalid) {
+				return invalidDefinition(options.output, args[0], invalid)
+			}
 			if err != nil {
 				return err
 			}
@@ -136,15 +140,7 @@ func readDefinition(ctx context.Context, path string) (*definition.Definition, e
 	if err != nil {
 		return nil, unreadableDefinition(path, err)
 	}
-	parsed, err := definition.Parse(data)
-	var invalid *definition.InvalidError
-	switch {
-	case errors.As(err, &invalid):
-		return nil, invalidDefinition(path, invalid)
-	case err != nil:
-		return nil, err
-	}
-	return parsed, nil
+	return definition.Parse(data)
 }
 
 // unreadableDefinition words the error of the operating system for a file
@@ -158,7 +154,7 @@ func unreadableDefinition(path string, err error) error {
 }
 
 // invalidDefinition lists the first problemsShown validation problems.
-func invalidDefinition(path string, invalid *definition.InvalidError) error {
+func invalidDefinition(format outputFormat, path string, invalid *definition.InvalidError) error {
 	problems := invalid.Problems
 	summary := fmt.Sprintf("%q is not a valid definition (%s reported)", path, counted(len(problems), "problem"))
 	var details []string
@@ -169,8 +165,11 @@ func invalidDefinition(path string, invalid *definition.InvalidError) error {
 		}
 		details = append(details, issue.String())
 	}
+	if format == formatText && len(details) > 0 {
+		summary += ":"
+	}
 	return withCode(codeDefinitionInvalid, &detailedError{
-		summary: summary, details: details, cause: invalid, textSuffix: ":",
+		summary: summary, details: details, cause: invalid,
 	})
 }
 
@@ -483,10 +482,10 @@ func commandLine(command []string) string {
 	return strings.Join(words, " ")
 }
 
-// capitalised returns word, an ASCII word, with a capital first letter.
-func capitalised(word string) string {
-	if word == "" {
-		return word
+// capitalised capitalises the first letter of ASCII text.
+func capitalised(text string) string {
+	if text == "" {
+		return text
 	}
-	return strings.ToUpper(word[:1]) + word[1:]
+	return strings.ToUpper(text[:1]) + text[1:]
 }

@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `"prompt-jail doctor" has no checks. See README.md under "Use".
+const noDoctorChecksHint = `For help with prerequisites, run "prompt-jail doctor --help".
 `
 
 // These backends are made up, so that the list also shows what the
@@ -50,6 +50,8 @@ func TestBackendListShowsWhatEachBackendDeclares(t *testing.T) {
 here     Containers on the workstation  yes             unknown
 there    Containers on a server         no              unknown
 
+This version has no prerequisite checks, so readiness is unknown.
+
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
@@ -60,6 +62,8 @@ Capabilities:
 		{
 			name: "no backend",
 			text: `BACKEND  DESCRIPTION  SHARED-FOLDERS  READINESS
+
+This version has no prerequisite checks, so readiness is unknown.
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
@@ -74,6 +78,8 @@ Capabilities:
 			},
 			text: `BACKEND  DESCRIPTION    SHARED-FOLDERS  READINESS
 odd      Something odd  yes             unknown
+
+This version has no prerequisite checks, so readiness is unknown.
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
@@ -109,6 +115,8 @@ func TestBackendListCannotSteerTheTerminalOrFakeALine(t *testing.T) {
 
 	wantText := `BACKEND      DESCRIPTION                                      SHARED-FOLDERS  READINESS
 evil\x1b[2J  Nothing\nproxmox  LXC containers  yes\u202e\x7f  yes             unknown
+
+This version has no prerequisite checks, so readiness is unknown.
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
@@ -237,8 +245,13 @@ func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
 	b[0].DefaultSetupOn.goos = runtime.GOOS
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
 	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
-	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "\"prompt-jail setup --backend podman\" has no checks. See README.md under \"Use\".\n") {
+	if got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") ||
+		!strings.HasSuffix(got.stdout, "For help with prerequisites, run \"prompt-jail setup --backend podman --help\".\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
+	}
+	help := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"setup", "--backend", "podman", "--help"})
+	if help.exitCode != 0 || !strings.Contains(help.stdout, "For a local backend") {
+		t.Error("the suggested command should still give manual guidance when other backends have checks")
 	}
 }
 
@@ -268,7 +281,7 @@ func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `"` + tc.command + `" has no checks. See README.md under "Use".`
+			hint := `For help with prerequisites, run "` + tc.command + ` --help".`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])

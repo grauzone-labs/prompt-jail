@@ -215,8 +215,8 @@ func TestProblemsBeyondThoseShownAreCounted(t *testing.T) {
 			problems = append(problems, definition.Problem{Line: line, Message: "wrong"})
 		}
 
-		err := invalidDefinition("x.yaml", &definition.InvalidError{Problems: problems})
 		for _, format := range []outputFormat{formatText, formatJSON} {
+			err := invalidDefinition(format, "x.yaml", &definition.InvalidError{Problems: problems})
 			problem, _ := describeFailure(format, err)
 			details := problem.Details
 			if len(details) == 0 || details[len(details)-1] != want {

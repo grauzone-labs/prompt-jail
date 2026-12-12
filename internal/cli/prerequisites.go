@@ -24,6 +24,8 @@ const noBackendChecks = "No checks are available for this backend."
 
 const noChecksMessage = "this version has no prerequisite checks"
 
+var noChecksReadiness = capitalised(noChecksMessage) + ", so readiness is unknown."
+
 var (
 	errPrerequisitesUnmet   = withCode(codePrerequisitesUnmet, errors.New("some prerequisites are unmet"))
 	errNoPrerequisiteChecks = withCode(codeNoChecks, errors.New(noChecksMessage))
@@ -53,16 +55,16 @@ func noChecksHelpHint(command, name string) string {
 
 // newNoChecksError keeps the one-line text diagnostic and gives scripts
 // the help command for the same selection.
-func newNoChecksError(command, name string) error {
+func newNoChecksError(format outputFormat, command, name string) error {
 	message := noChecksMessage
 	if name != "" {
 		message += " for " + name
 	}
-	return &detailedError{
-		summary:  message,
-		cause:    errNoPrerequisiteChecks,
-		jsonHint: noChecksHelpHint(command, name),
+	failure := &detailedError{summary: message, cause: errNoPrerequisiteChecks}
+	if format == formatJSON {
+		failure.details = []string{noChecksHelpHint(command, name)}
 	}
+	return failure
 }
 
 // hasChecks reports whether the selection includes any checks, without
@@ -79,19 +81,27 @@ func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) 
 	return false
 }
 
-// noChecksHelp explains unknown readiness without running checks for help.
+// noChecksHelp covers both an empty registry and individual backends
+// without checks. Help describes the registry without running checks.
 func noChecksHelp(registry prerequisiteRegistry) string {
-	if registry.hasChecks(registry.backends...) {
-		return ""
-	}
-	return `
+	const manual = `
+
+For a local backend, check that its software is installed and runs.
+For a remote backend, check that you can connect to its server.`
+	if !registry.hasChecks(registry.backends...) {
+		return `
 
 The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.
 
-` + capitalised(noChecksMessage) + `, so readiness is unknown.
-For vendor links, see "Use" in README.md for this version.
-The latest README is at https://github.com/grauzone-labs/prompt-jail#use`
+` + noChecksReadiness + manual
+	}
+	for _, registered := range registry.backends {
+		if !registry.hasChecks(registered) {
+			return manual
+		}
+	}
+	return ""
 }
 
 // inspect returns one backend report per selection, in the same order,

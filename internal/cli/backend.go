@@ -139,8 +139,9 @@ Readiness includes the shared workstation checks and the backend's checks.
 An ERROR result takes precedence over missing or outdated prerequisites.
 The command exits 0 for all three results. When no backend is ready,
 the last line in text mode points to setup for the default backend, or
-to doctor on systems without a default. If the command has no checks
-to run, the hint points to the README for manual checks.
+to doctor on systems without a default. If no prerequisite checks apply
+to that selection, the line gives the command's --help form for manual
+checks.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -160,6 +161,7 @@ With --output json, "backends" lists each backend's "name", "description",
 type backendListResult struct {
 	Backends []listedBackend `json:"backends"`
 	hint     string
+	noChecks bool
 }
 
 // listedBackend is one backend in a backendListResult.
@@ -222,13 +224,14 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
+		result.noChecks = !registry.hasChecks(registry.backends...)
 		result.hint = readinessHint(registry, operatingSystem)
 	}
 	return result
 }
 
 // readinessHint gives the last line to show when no backend is ready.
-// Name the command without suggesting a run when it has no checks.
+// Point to help when the suggested command cannot run any checks.
 func readinessHint(registry prerequisiteRegistry, operatingSystem string) string {
 	command, purpose := "prompt-jail doctor", "check prerequisites"
 	backends := registry.backends
@@ -237,7 +240,7 @@ func readinessHint(registry prerequisiteRegistry, operatingSystem string) string
 		backends = []backendRegistration{selected}
 	}
 	if !registry.hasChecks(backends...) {
-		return fmt.Sprintf("%q has no checks. See README.md under \"Use\".", command)
+		return fmt.Sprintf("For help with prerequisites, run %q.", helpCommand(command))
 	}
 	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }
@@ -265,6 +268,9 @@ func (r backendListResult) text() string {
 		fmt.Fprintln(table, "\t"+listed.Readiness.text())
 	}
 	table.Flush()
+	if r.noChecks {
+		fmt.Fprintln(&b, "\n"+noChecksReadiness)
+	}
 	b.WriteString("\nCapabilities:\n")
 	meanings := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	for _, capability := range backend.KnownCapabilities() {

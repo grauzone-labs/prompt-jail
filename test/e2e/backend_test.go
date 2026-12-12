@@ -12,13 +12,15 @@ podman   Podman on Linux                        yes             unknown
 wslc     WSL Containers on Windows 11           yes             unknown
 proxmox  LXC containers on a Proxmox VE server  no              unknown
 
+This version has no prerequisite checks, so readiness is unknown.
+
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
 `
 
 // The README shows the Linux example.
-const backendListText = backendListTable + `"prompt-jail setup --backend podman" has no checks. See README.md under "Use".
+const backendListText = backendListTable + `For help with prerequisites, run "prompt-jail setup --backend podman --help".
 `
 
 const backendListJSON = `{"backends":[` +
@@ -35,10 +37,10 @@ func TestBackendListShowsEachBackendWithItsCapabilities(t *testing.T) {
 			switch runtime.GOOS {
 			case "linux":
 			case "windows":
-				text = backendListTable + `"prompt-jail setup --backend wslc" has no checks. See README.md under "Use".
+				text = backendListTable + `For help with prerequisites, run "prompt-jail setup --backend wslc --help".
 `
 			default:
-				text = backendListTable + `"prompt-jail doctor" has no checks. See README.md under "Use".
+				text = backendListTable + `For help with prerequisites, run "prompt-jail doctor --help".
 `
 			}
 			want := invocation{stdout: text}

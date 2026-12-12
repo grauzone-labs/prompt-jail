@@ -35,12 +35,12 @@ Exit codes:
     0  all checks pass, only a restart remains, or a dry run finds
        missing or outdated prerequisites without a check failure
     1  setup failed or could not proceed
-       - A check or fix failed, or a prerequisite is still unmet.
-       - No checks are available.
-       - The plan was declined or the answer was unusable.
-       - JSON mode was used without --dry-run or --yes.
-       - Setup cannot ask because stdin or stderr is not a terminal
-         or because the terminal cannot discard pending input.
+       - a check or fix failed, or a prerequisite is still unmet
+       - no checks are available
+       - the plan was declined or the answer was unusable
+       - JSON mode was used without --dry-run or --yes
+       - setup cannot ask because stdin or stderr is not a terminal
+         or because the terminal cannot discard pending input
 ` + usageAndSignalExits + `
 
 JSON fields for scripts:
@@ -151,7 +151,7 @@ func (setup setupCommand) checkRequest(command string, selected backendRegistrat
 					capitalised(noChecksMessage), selected.Name),
 				noChecksHelpHint(command, selected.Name))
 		}
-		return newNoChecksError(command, selected.Name)
+		return newNoChecksError(setup.options.output, command, selected.Name)
 	}
 	return approvalErr
 }

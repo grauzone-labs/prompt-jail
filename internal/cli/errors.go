@@ -39,11 +39,6 @@ type detailedError struct {
 	summary string
 	details []string
 	cause   error
-
-	// Preserve existing text diagnostics when a list needs punctuation
-	// or a new help hint belongs only in the JSON details.
-	textSuffix string
-	jsonHint   string
 }
 
 func (e *detailedError) Error() string { return e.summary }
@@ -230,26 +225,17 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 		problem.Details = append(problem.Details, detail.details...)
 	}
 
-	var suffix string
-	switch format {
-	case formatText:
+	if format == formatText {
 		if guidance.textReference != "" {
 			problem.Message += ". " + guidance.textReference
 		}
 		var usage *usageError
-		if detail != nil && len(detail.details) > 0 {
-			suffix = detail.textSuffix
-		} else if detail == nil && errors.As(err, &usage) {
+		if detail == nil && errors.As(err, &usage) {
 			problem.usage = fmt.Sprintf("Run %q for usage.", usage.helpCommand)
-		}
-	case formatJSON:
-		if detail != nil && detail.jsonHint != "" {
-			problem.Details = append(problem.Details, detail.jsonHint)
 		}
 	}
 	if guidance.nextStep != "" {
 		problem.Message += ". " + guidance.nextStep
 	}
-	problem.Message += suffix
 	return problem, status
 }

@@ -654,10 +654,10 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 			t.Errorf("missing setup report field %q in help", field)
 		}
 	}
-	if !strings.Contains(reference, "Setup cannot ask") || !strings.Contains(reference, "JSON mode was used without --dry-run or --yes") {
+	if !strings.Contains(reference, "setup cannot ask") || !strings.Contains(reference, "JSON mode was used without --dry-run or --yes") {
 		t.Error("explain that setup exits 1 when it cannot ask for confirmation")
 	}
-	if !strings.Contains(reference, "The plan was declined") {
+	if !strings.Contains(reference, "the plan was declined") {
 		t.Error("explain that declining the plan exits with status 1")
 	}
 	if !hasUsage ||
@@ -683,8 +683,8 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		if !strings.HasSuffix(empty.stdout, "\n") {
 			t.Errorf("%s help must end on a complete line", command)
 		}
-		if !strings.Contains(empty.stdout, `"Use" in README.md`) || !strings.Contains(empty.stdout, "https://github.com/grauzone-labs/prompt-jail#use") {
-			t.Errorf("%s help should name the README section and include its URL", command)
+		if !strings.Contains(empty.stdout, "For a local backend") || !strings.Contains(empty.stdout, "connect to its server") || strings.Contains(empty.stdout, "README") {
+			t.Errorf("%s help must explain manual checks without requiring a source checkout", command)
 		}
 		if empty.exitCode != 0 || !strings.Contains(empty.stdout, "This version has no prerequisite checks, so readiness is unknown.") ||
 			!strings.Contains(empty.stdout, `"prompt-jail backend list"`) {

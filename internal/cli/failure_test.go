@@ -484,7 +484,7 @@ func TestEarlyScanHasNoShortOptionsThatConsumeValues(t *testing.T) {
 }
 
 func TestOnlyOutermostDiagnosticSuppliesDetails(t *testing.T) {
-	inner := newNoChecksError("doctor", "")
+	inner := newNoChecksError(formatJSON, "doctor", "")
 	err := fmt.Errorf("setup: %w", &detailedError{
 		summary: "inspection failed",
 		details: []string{"see the setup plan"},
