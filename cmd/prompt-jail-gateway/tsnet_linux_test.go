@@ -18,6 +18,8 @@ import (
 )
 
 // Inspect the options passed to tsnet without starting a real node.
+// On upgrades check tsnet's unmatched TCP and UDP handlers and the
+// inbound packet filter too. See ADR 0004, "Upgrading tsnet".
 func TestTailscaleNodeIsPrivateAndEphemeral(t *testing.T) {
 	key := rand.Text()
 	node := newTailscaleNode(t.TempDir(), "demo", key)
@@ -65,7 +67,7 @@ func TestTailnetEnrollmentAndCleanup(t *testing.T) {
 	if _, err := enroll(t.Context(), 7000, "/proc", func(string, string) privateNode {
 		t.Fatal("accepted non-tmpfs working directory")
 		return nil
-	}); err == nil {
+	}); !errors.Is(err, errTailscaleStorage) {
 		t.Fatal("expected tmpfs error")
 	}
 	var previous string
@@ -88,6 +90,9 @@ func TestTailnetEnrollmentAndCleanup(t *testing.T) {
 			if node.network != "tcp" || node.address != ":7000" || endpoint.address.String() != "[fd7a:115c:a1e0::1]:7000" || endpoint.name != previous {
 				t.Error("wrong private listener or announcement")
 			}
+		}
+		if node.failListen && !errors.Is(err, errTailscaleListen) {
+			t.Error("missing listener failure diagnostic")
 		}
 		if (node.failUp || node.failListen) != (err != nil) {
 			t.Fatalf("failUp=%t failListen=%t, got %v", node.failUp, node.failListen, err)

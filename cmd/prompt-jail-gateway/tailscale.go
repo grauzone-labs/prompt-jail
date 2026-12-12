@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -75,6 +76,28 @@ type tailscaleAccess struct {
 
 const restartTailscale = "Restart with a fresh Tailscale auth key to restore Tailscale access."
 
+var (
+	errTailscaleStorage = errors.New("Tailscale working directory unavailable")
+	errTailscaleListen  = errors.New("tailnet listener unavailable")
+)
+
+// Use only fixed messages. Library errors can contain private login details.
+// A nil error means enrollment succeeded but the listener then stopped.
+func tailscaleFailure(err error) string {
+	switch {
+	case err == nil:
+		return "The tailnet listener stopped."
+	case errors.Is(err, errTailscaleStorage):
+		return "Check that /dev/shm is writable and mounted as tmpfs."
+	case errors.Is(err, errTailscaleListen):
+		return "The tailnet listener could not open the configured access port."
+	case errors.Is(err, context.DeadlineExceeded):
+		return "Tailscale enrollment timed out. Check device approval and network connectivity."
+	default:
+		return "Tailscale enrollment failed. Check the Tailscale auth key and network connectivity."
+	}
+}
+
 // The first successful access configuration consumes the only enrollment
 // attempt. A later listener failure needs a new key even after SIGHUP.
 func (a *tailscaleAccess) recovery() string {
@@ -115,9 +138,8 @@ func (a *tailscaleAccess) start(server accessListener, stderr io.Writer) <-chan 
 				return
 			}
 		}
-		// Library errors can contain private login details.
 		if ctx.Err() == nil {
-			fmt.Fprintln(stderr, "prompt-jail-gateway: Tailscale access is closed. Check /dev/shm, network connectivity and device approval.", restartTailscale)
+			fmt.Fprintln(stderr, "prompt-jail-gateway: Tailscale access is closed.", tailscaleFailure(err), restartTailscale)
 		}
 	}()
 	return ready

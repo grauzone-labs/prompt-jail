@@ -45,16 +45,19 @@ func joinTailscale(ctx context.Context, key tailscaleAuthKey, port uint16) (tail
 func enroll(ctx context.Context, port uint16, root string, configure func(dir, name string) privateNode) (tailnetEndpoint, error) {
 	var fs unix.Statfs_t
 	if err := unix.Statfs(root, &fs); err != nil || fs.Type != unix.TMPFS_MAGIC {
-		return tailnetEndpoint{}, fmt.Errorf("Tailscale needs tmpfs at %s", root)
+		return tailnetEndpoint{}, errTailscaleStorage
 	}
 	dir, err := os.MkdirTemp(root, "prompt-jail-")
 	if err != nil {
-		return tailnetEndpoint{}, err
+		return tailnetEndpoint{}, errTailscaleStorage
 	}
 	name := "prompt-jail-" + strings.ToLower(rand.Text()[:12])
 	node := ephemeralNode{configure(dir, name), dir}
 	status, err := node.Up(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		node.Close()
 		return tailnetEndpoint{}, err
 	}
@@ -63,7 +66,7 @@ func enroll(ctx context.Context, port uint16, root string, configure func(dir, n
 	ln, err := node.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		node.Close()
-		return tailnetEndpoint{}, err
+		return tailnetEndpoint{}, errTailscaleListen
 	}
 	return tailnetEndpoint{listener: ln, node: node, name: name, address: netip.AddrPortFrom(status.TailscaleIPs[0], port)}, nil
 }

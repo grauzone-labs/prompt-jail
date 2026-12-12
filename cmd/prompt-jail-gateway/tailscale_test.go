@@ -479,3 +479,22 @@ func TestTailnetAcceptFailureKeepsWorkstationListener(t *testing.T) {
 	}
 	conn.Close()
 }
+
+func TestTailscaleFailureGuidanceIsPrivate(t *testing.T) {
+	private := rand.Text()
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{errTailscaleStorage, "/dev/shm"},
+		{errTailscaleListen, "port"},
+		{fmt.Errorf("%s: %w", private, context.DeadlineExceeded), "timed out"},
+		{errors.New(private), "enrollment failed"},
+		{nil, "listener stopped"},
+	} {
+		message := tailscaleFailure(tc.err)
+		if strings.Contains(message, private) || !strings.Contains(message, tc.want) {
+			t.Errorf("expected safe advice about %q", tc.want)
+		}
+	}
+}

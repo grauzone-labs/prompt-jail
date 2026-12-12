@@ -397,7 +397,9 @@ Use the private access file described above. Keep the existing workstation liste
 
 Use a short-lived, single-use Tailscale auth key for a temporary device (select **Ephemeral**). If your tailnet requires device approval, use a pre-approved key where your policy allows it or arrange for approval within one minute. Limit access to the gateway port in your tailnet policy. The Tailscale auth key enrolls the gateway. The embedded library can hold it in memory for the lifetime of the process. The separate access token in the private file signs you in to the gateway.
 
-To try this without containers, follow [Try inbound access directly on Linux](#try-inbound-access-directly-on-linux) through creation of the access file. In the second terminal, replace the gateway startup and `gateway_pid` lines with the command below. Leave the sample service running and skip the route change. This example uses systemd's password prompt to avoid echoing the key. Have the key ready before you start. The gateway starts its 10-second timer when it reads standard input, after parsing options and the allow-list. Answer the prompt within 10 seconds of starting the command. Keep the key out of command arguments, environment variables, files and logs.
+To try this without containers, follow [Try inbound access directly on Linux](#try-inbound-access-directly-on-linux) through creation of the access file. In the second terminal, replace the gateway startup and `gateway_pid` lines with the command below. Leave the sample service running and skip the route change. This example uses systemd's password prompt to avoid echoing the key.
+
+**Have the key ready before you start.** The gateway starts its 10-second timer when it reads standard input, after parsing options and the allow-list. Answer the prompt within 10 seconds of starting the command. Keep the key out of command arguments, environment variables, files and logs.
 
 ```sh
 systemd-ask-password 'Tailscale auth key' | bin/prompt-jail-gateway \
@@ -415,7 +417,18 @@ curl --noproxy '*' --user prompt-jail \
   http://editor.sandbox.localhost:7000/
 ```
 
-A browser normally resolves `.localhost` to its own device. For a browser, use a trusted TCP forwarder on that device bound only to loopback, forwarding to the printed address and port. Open the tool's configured name on the local port. For user-facing SSH, use the printed address and port as the HTTP proxy for the CONNECT client described below.
+**Open the demo in a browser**
+
+A browser resolves `.localhost` to its own device. Forward a loopback port on that device to the gateway. On a Linux device with systemd's socket tools, run the following in a terminal. Replace `100.80.20.10:7000` with the printed address and port, including brackets for IPv6. Keep the listening address on `127.0.0.1`.
+
+```sh
+systemd-socket-activate -l 127.0.0.1:7000 \
+  /usr/lib/systemd/systemd-socket-proxyd 100.80.20.10:7000
+```
+
+Open `http://editor.sandbox.localhost:7000/` and sign in as `prompt-jail` with the access token. If the local port is busy, change it in both the listening address and the browser URL. Stop the forwarder with Ctrl+C when finished.
+
+For user-facing SSH, use the printed address and port as the HTTP proxy for the CONNECT client described below.
 
 To finish the demo, stop the gateway with Ctrl+C in the second terminal and remove its file with `rm -r -- "$demo_access"`. Stop the sample service with Ctrl+C in the first terminal and run `rm -r -- "$demo_site"`.
 
@@ -427,7 +440,7 @@ Both listeners use the same authentication and live policy. Each allows up to 51
 
 Enrollment starts once the workstation listener opens and has a one-minute deadline. An invalid access file delays enrollment until a successful reload. The Tailscale auth key can expire while you correct the file.
 
-If enrollment fails, workstation access and egress continue. Check the tmpfs mount, connectivity and device approval. Restart with a fresh Tailscale auth key to retry enrollment or recover a stopped tailnet listener.
+If enrollment fails, workstation access and egress continue. The gateway distinguishes a working directory problem, an enrollment timeout, another enrollment failure and a listener failure. It suppresses library error details to protect the key. Check the tmpfs mount, connectivity, key validity and device approval as indicated. Restart with a fresh Tailscale auth key to retry enrollment or recover a stopped tailnet listener.
 
 If the workstation listener stops, the tailnet listener closes too. A reload can reopen only the workstation listener. The gateway reminds you that restoring Tailscale access requires a fresh key. Restart without `--tailscale` to disable Tailscale access.
 
