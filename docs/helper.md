@@ -106,7 +106,7 @@ To stop a service, the helper sends its process the signal SIGTERM, which asks a
 
 When the process of a service has ended, whether on request or by itself, the service has ended. The helper then sends SIGKILL to whatever is left of the service's process group. At this point `service stop` answers and `service list` shows `stopped` or `exited` with the original exit code or signal. During shutdown the helper waits for each service's own process to end. It can then exit even if other members of the group remain.
 
-A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only when that group is empty. If it is already empty, there is no extra wait. Otherwise the [start request](#requests) waits up to `--stop-timeout`.
+A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only when that group is empty. The [start request](#requests) fails if the group still has members after `--stop-timeout`.
 
 A descendant that has left the service's process group, for example by starting a session of its own, can keep running after the service ends, including after a successful `service stop`. When the helper runs as the first process of the container, Linux ends any such processes that are still running when the helper exits.
 
@@ -119,7 +119,10 @@ The helper acts on these signals:
 | `SIGTERM`, `SIGINT`, `SIGPWR` | The helper begins shutdown, stops every running service and ends with exit code 0. Podman sends SIGTERM to stop a container. LXC, the container technology of Proxmox VE, sends SIGPWR to shut one down and SIGINT to restart it. |
 | `SIGHUP`, `SIGQUIT`, `SIGUSR1`, `SIGUSR2` | It passes the signal on to the process of every running service, unchanged. |
 
-During startup the helper continues to pass signals on to running services. It keeps stop signals in a separate queue so a burst of other signals cannot crowd them out. A stop signal begins shutdown even if the helper is still [checking the service's user account or program](#how-a-service-runs). The helper checks for a queued stop before each launch and before it decides to serve the management endpoint. A signal arriving just after that decision can still let that step proceed. Once shutdown begins, the helper stops the running services and starts nothing else, even if a check finishes later.
+During startup the helper passes signals on to running services. It queues stop signals separately so a burst of other signals cannot crowd them out.
+
+- Before each service launch and before serving the management endpoint, the helper checks for a queued stop. If a stop signal arrives just after that check, the step may already be underway when the helper reads the signal.
+- When the helper reads the stop signal, it begins shutdown. It stops all running services and starts nothing else. It does not wait for a [user account or program check](#how-a-service-runs) to finish. A check that finishes later cannot start a service.
 
 Only the services get time to end. When the first process of a container ends, Linux kills every process left in the container, including the agent and any processes a service left behind.
 
@@ -175,7 +178,7 @@ If the previous run is still stopping, `service start` first waits for that run'
 
 - If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the group number and how long the helper waited. You can try `service start` again.
 - If shutdown begins during the wait, the start returns exit status `4`.
-- During the group wait there is no running service to stop. A `service stop` request reports the current state, usually `stopped` or `exited` with the previous exit code or signal. It does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
+- During the group wait the previous run has ended. A `service stop` request reports the current state, usually `stopped` or `exited` with the previous exit code or signal. It does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
 
 A result is one JSON object on one line. `<service>` is an object with these fields:
 

@@ -36,7 +36,7 @@ type preparedProcess struct {
 
 // prepareProcess can wait on the account database or a mounted file
 // system. It reads only the immutable declaration and runs without the lock.
-func prepareProcess(service declaration, check func(string) error) (preparedProcess, error) {
+func prepareProcess(service declaration, check programCheck) (preparedProcess, error) {
 	account, err := user.Lookup(service.User)
 	var unknown user.UnknownUserError
 	switch {
@@ -49,7 +49,7 @@ func prepareProcess(service declaration, check func(string) error) (preparedProc
 	if err != nil {
 		return preparedProcess{}, err
 	}
-	if err := check(service.Command[0]); err != nil {
+	if err := check(service); err != nil {
 		return preparedProcess{}, err
 	}
 	return preparedProcess{service, account, credential}, nil
@@ -120,11 +120,16 @@ func (s started) launchProblem() string {
 	return string(said)
 }
 
+// programCheck checks a service's executable without starting it. It must
+// be safe to run for different services at the same time.
+type programCheck func(declaration) error
+
 // checkProgram reports what the helper can see is wrong with the program
 // of a service before it starts the launcher. What only shows when the
 // service's user runs the program, such as a folder that user may not
 // enter, is reported by the launcher.
-func checkProgram(program string) error {
+func checkProgram(service declaration) error {
+	program := service.Command[0]
 	info, err := os.Stat(program)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

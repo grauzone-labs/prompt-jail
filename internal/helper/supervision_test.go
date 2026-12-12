@@ -25,6 +25,16 @@ func request(s *helper.TestServices, line string) <-chan answer {
 	return result
 }
 
+// assertPending lets every runnable goroutine finish its work. A request
+// writes its answer to a buffered channel, so an early answer stays there.
+func assertPending(t *testing.T, result <-chan answer, when string) {
+	t.Helper()
+	synctest.Wait()
+	if len(result) != 0 {
+		t.Errorf("start answered %s", when)
+	}
+}
+
 // startDatabase returns the process group ID of the new service.
 func startDatabase(t *testing.T, s *helper.TestServices) int {
 	t.Helper()
@@ -44,7 +54,7 @@ func TestSlowProgramCheckDoesNotDelayListStopOrReaping(t *testing.T) {
 	inBothPlaces(t, func(t *testing.T) {
 		dir := t.TempDir()
 		file := servicesFile(t, dir, service(t, "database", "stubborn", dir), service(t, "slow", "exit", "0"))
-		pause := helper.NewProgramCheckPause()
+		pause := helper.NewProgramCheckPause("slow")
 		s := helper.NewTestServices(t, file, 100*time.Millisecond, pause)
 		s.WatchChildren()
 		startDatabase(t, s)
@@ -78,12 +88,7 @@ func TestStopAndStartAtTheSameTimeAreEachAnsweredWithTheirOwnResult(t *testing.T
 			stop := request(s, "service stop database")
 			synctest.Wait()
 			start := request(s, "service start database")
-			synctest.Wait()
-			select {
-			case got := <-start:
-				t.Fatalf("start answered before the stopping run was collected: %+v", got)
-			default:
-			}
+			assertPending(t, start, "before the stopping run was collected")
 
 			s.ReapChild(t)
 			if got := <-stop; got.exitStatus != 0 || !strings.Contains(got.stdout, `"state":"stopped"`) {
@@ -122,12 +127,7 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 					t.Fatalf("expected a member of the previous group: %v", err)
 				}
 				start := request(s, "service start database")
-				synctest.Wait()
-				select {
-				case got := <-start:
-					t.Fatalf("start answered with the old group still present: %+v", got)
-				default:
-				}
+				assertPending(t, start, "with the old group still present")
 				const ended = `{"name":"database","state":"exited","exitCode":0}`
 				if got := <-request(s, "service stop database"); got.stdout != ended+"\n" {
 					t.Errorf("stop = %+v", got)
@@ -176,6 +176,33 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 				}
 				start.services.ReapChild(t)
 			})
+		})
+	})
+}
+
+// Pause the first start at its program check. The second request must
+// wait for the same result, including the same process ID.
+func TestConcurrentStartsShareOneLaunch(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		file := servicesFile(t, t.TempDir(), service(t, "database", "exit", "0"))
+		synctest.Test(t, func(t *testing.T) {
+			pause := helper.NewProgramCheckPause("database")
+			s := helper.NewTestServices(t, file, time.Minute, pause)
+			first := request(s, "service start database")
+			select {
+			case <-pause.Blocked:
+			case got := <-first:
+				s.ReapChild(t)
+				t.Fatalf("start answered before the program check was released: %+v", got)
+			}
+			second := request(s, "service start database")
+			assertPending(t, second, "before the first program check finished")
+			close(pause.Release)
+			a, b := <-first, <-second
+			if a.exitStatus != 0 || !strings.Contains(a.stdout, `"state":"running"`) || a != b {
+				t.Fatalf("concurrent starts = %+v and %+v, want the same running service", a, b)
+			}
+			s.ReapChild(t)
 		})
 	})
 }

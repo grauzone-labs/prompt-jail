@@ -113,7 +113,7 @@ func exitCodeOfWrite(_ int, err error) int {
 // account or program check is blocked.
 // The SIGCHLD handler keeps cleaning up children while the services stop.
 // output holds the helper's stdout and stderr.
-func runHelper(parsed options, output [2]*sink, log func(format string, args ...any), check func(string) error) (runErr error) {
+func runHelper(parsed options, output [2]*sink, log func(format string, args ...any), check programCheck) (runErr error) {
 	var listener net.Listener
 	defer func() {
 		if runErr != nil {
@@ -206,8 +206,12 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	// Only this loop decides to launch a service or serve the endpoint.
 	// Shutdown waits only for running services. If a blocked check
 	// finishes later, startService sees that shutdown has begun.
-	// The first token lets startup begin. Each launch returns the token
-	// for the next step, even if the loop has left for shutdown.
+	//
+	// A value on ready means no launch is in progress. Start with one
+	// value so the first service can start. Only the current launch can
+	// send the next one. Its send fits in the buffer even if shutdown
+	// has ended the loop. After the last step nothing sends again, so
+	// the loop only handles signals.
 	ready := make(chan struct{}, 1)
 	ready <- struct{}{}
 	remaining := supervised.declared

@@ -15,28 +15,25 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ProgramCheckPause holds the second service's check open until the test
-// releases it. The tests start the two checks in order.
+// ProgramCheckPause holds one service's program check open. Each test
+// releases it once. A duplicate launch would try to close Blocked twice.
 type ProgramCheckPause struct {
+	name    string
 	Blocked chan struct{}
 	Release chan struct{}
-	checks  int
 }
 
-// NewProgramCheckPause gives the test both ends of a pause.
-func NewProgramCheckPause() *ProgramCheckPause {
-	return &ProgramCheckPause{Blocked: make(chan struct{}), Release: make(chan struct{})}
+// NewProgramCheckPause selects the service by name, regardless of launch order.
+func NewProgramCheckPause(name string) *ProgramCheckPause {
+	return &ProgramCheckPause{name: name, Blocked: make(chan struct{}), Release: make(chan struct{})}
 }
 
-func (p *ProgramCheckPause) check(path string) error {
-	if p != nil {
-		p.checks++
-		if p.checks == 2 {
-			close(p.Blocked)
-			<-p.Release
-		}
+func (p *ProgramCheckPause) check(service declaration) error {
+	if p != nil && service.Name == p.name {
+		close(p.Blocked)
+		<-p.Release
 	}
-	return checkProgram(path)
+	return checkProgram(service)
 }
 
 // testLog collects complete lines from the signal loop and the services.
@@ -49,8 +46,8 @@ func testLog(output io.Writer) func(string, ...any) {
 	}
 }
 
-// RunWithSecondCheckBlocked runs the helper at the startup signal boundary.
-func RunWithSecondCheckBlocked(file, key string, pause *ProgramCheckPause, output io.Writer) error {
+// RunWithBlockedCheck runs the helper at the startup signal boundary.
+func RunWithBlockedCheck(file, key string, pause *ProgramCheckPause, output io.Writer) error {
 	parsed := options{servicesFile: file, managementListen: "127.0.0.1:0", managementKeyFile: key, stopTimeout: 3 * time.Second}
 	return runHelper(parsed, [2]*sink{newSink(io.Discard), newSink(io.Discard)}, testLog(output), pause.check)
 }
