@@ -217,12 +217,5 @@ When you finish the local trial, remove the temporary working directory
 and its disposable keys. Rebuild without the overlay to restore the
 regular source build in `bin/`.
 
-## Download failures
-
-The [offline rule](catalogue.md#choosing-the-catalogue-source) covers
-DNS and dial failures, timeouts before response headers, and connections
-that close or reset before headers arrive, including during the TLS
-handshake. An HTTP/2 stream reset cancels an individual request and
-counts as a protocol error. Redirects and HTTP errors from the server
-or proxy count as replies. See [troubleshooting downloads](catalogue.md#troubleshooting-downloads)
-for the corresponding messages.
+See the catalogue guide for [build errors](catalogue.md#build-errors)
+and [download failures](catalogue.md#troubleshooting-downloads).

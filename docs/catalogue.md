@@ -8,7 +8,8 @@ version and source, then the name, version and description of each match.
 A **source build** uses the repository defaults. It has no catalogue
 server and reads the signed copy in the program, called the **embedded
 baseline**. The initial baseline is empty. A **configured build** includes
-a server URL and the public key for verifying catalogue downloads.
+a catalogue server URL, a trusted public key and an embedded baseline
+signed with the matching private key.
 
 To check your build without contacting a server, run
 `prompt-jail module list --offline --output json`. Look for
@@ -54,9 +55,8 @@ the headers arrive, the CLI has the rest of that minute to read the body.
 
 ## Troubleshooting downloads
 
-Find the part of the message that matches your terminal output.
-Numbers in the examples may differ. If a proxy replies
-with an error because it cannot reach the server, the CLI reports the
+The table lists common messages. Numbers in your output may differ.
+If a proxy replies with an error because it cannot reach the server, the CLI reports the
 proxy error. Add `--offline` to skip the proxy and read the baseline.
 
 | Message on standard error | What to do |
@@ -72,10 +72,24 @@ proxy error. Add `--offline` to skip the proxy and read the baseline.
 | `catalogue signature must be a keyed Cosign v0.3 blob bundle` | Ask the catalogue maintainer to check the signature format. |
 | `catalogue document has an unknown field at byte offset` or another document error | Send the maintainer the error, including the byte offset if present. |
 | `catalogue definition 1 is invalid` | Report the definition number and the listed problems to the maintainer. |
-| `invalid embedded baseline` or `invalid embedded catalogue server settings` | Obtain a corrected build. These checks also run with `--offline`. |
 
-The [build guide](catalogue-build.md#download-failures) explains how
-the CLI handles connection failures and protocol errors.
+For network diagnostics, a connection that closes or resets before
+response headers arrive counts as an outage, including during the TLS
+handshake. An HTTP/2 stream reset cancels an individual request and
+counts as a protocol error. Redirects and HTTP errors count as replies.
+
+## Build errors
+
+The CLI checks its embedded settings and baseline even with `--offline`.
+If you see one of these messages, ask the provider of your CLI for a
+corrected build. If you built it yourself, [check the build inputs](catalogue-build.md#check-the-revision-and-build-the-cli).
+
+| Message on standard error | What to check in the build |
+| --- | --- |
+| `invalid embedded catalogue server settings` | Check the JSON in `server.json` for invalid syntax or unexpected fields. |
+| `catalogue server URL is invalid` or `catalogue server URL must use HTTPS without user information or a fragment` | Supply a direct HTTPS URL with a host and no credentials or fragment. |
+| `catalogue public key is not base64-encoded` or `catalogue public key must be a DER-encoded ECDSA P-256 public key` | Convert the public key to DER and encode it in standard base64. |
+| `invalid embedded baseline` | Check the rest of the message for a format or signature error. Verify that the baseline was signed with the matching private key. |
 
 ## Limits of verification
 

@@ -19,7 +19,7 @@ func newAgentCommand(options *globalOptions) *cobra.Command {
 		Short: "Commands about AI coding agents",
 		Long: `An agent is an AI coding program that runs in a sandbox.
 
-Use agent list --available to see the catalogue. The agent list command
+Use prompt-jail agent list --available to see the catalogue. This command
 does not yet show installed agents.`,
 		Example: "  prompt-jail agent list --available",
 	})
