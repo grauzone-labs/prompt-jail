@@ -10,7 +10,7 @@ import (
 )
 
 // OpenAudit opens one gateway's private audit file for append. The writer
-// refuses events that would exceed AuditFileLimit without discarding history.
+// refuses events that would exceed AuditFileLimit and retains existing records.
 func OpenAudit(path string, warnings io.Writer) (*AuditFile, error) {
 	flags := unix.O_RDWR | unix.O_APPEND | unix.O_CREAT | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK
 	fd, err := unix.Open(path, flags, 0o600)

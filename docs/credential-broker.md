@@ -154,7 +154,7 @@ The audit file contains no authorization headers or request bodies. Out-of-scope
 
 Each file holds up to 16 MiB in total. The gateway syncs audit records to disk before contacting a provider. If a sync fails, the gateway tries to undo the append and refuses the request. If Git reports a 503 for an audit write failure, check `broker status` for an exhausted allowance, `moved: true`, or an audit `problem` message. An audit problem blocks Git while DNS and forwarding continue.
 
-`moved: true` means the active file was moved, replaced, or deleted. Restore the original file to its configured path if it still exists. If it was deleted, its history is gone unless you saved a copy. Restart the gateway to open a new audit file and hand over each token again with `broker put`.
+`moved: true` means the active file was moved, replaced, or deleted. Restore the original file to its configured path if it still exists. If it was deleted, its audit records are gone unless you saved a copy. Restart the gateway to open a new audit file and hand over each token again with `broker put`.
 
 For an exhausted allowance or an audit `problem`, use `broker rotate-audit` through the management channel to preserve the file and start a fresh one with the tokens still in memory.
 
