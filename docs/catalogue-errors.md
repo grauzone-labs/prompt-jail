@@ -1,11 +1,8 @@
 # Catalogue errors and warnings
 
-A [list command](catalogue.md) with a [warning](#connection-warnings) already shows the baseline.
-For [download errors](#download-errors), retry with `--offline`. If that fails, see [build errors](#build-errors).
+A [list command](catalogue.md) with a [warning](#connection-warnings) already shows the baseline. For [download errors](#download-errors), retry with `--offline`. If that fails, see [build errors](#build-errors).
 
-Your **CLI provider** distributed your copy of `prompt-jail`. The **catalogue publisher**
-serves signed revisions. If you’re unsure who publishes the signed catalogue, ask your CLI provider.
-For **network support**, contact whoever manages your network or proxy.
+Your **CLI provider** distributed your copy of `prompt-jail`. The **catalogue publisher** serves signed revisions. If you’re unsure who publishes the signed catalogue, ask your CLI provider. For **network support**, contact whoever manages your network or proxy.
 
 ## Connection warnings
 
@@ -29,38 +26,24 @@ For **network support**, contact whoever manages your network or proxy.
 | `unsupported catalogue schema` | Use `--offline`. Request a compatible CLI from your CLI provider or schema 1 from the catalogue publisher. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 
-Report other HTTP codes from the server to the catalogue publisher and from
-the proxy to network support.
+Report other HTTP codes from the server to the catalogue publisher and from the proxy to network support.
 
 ## Rejected catalogues
 
-Send the catalogue publisher the full error and `prompt-jail version` output.
-Names and numbers are examples.
+Send the catalogue publisher the full error and `prompt-jail version` output. Names and numbers are examples.
 
-- **Files** — `the file "requirements.txt" is missing`,
-  `no step references the file "extra"` or
-  `the catalogue contains a file that no step references`.
-- **Definitions** — `catalogue definition 1 is invalid` or
-  `catalogue defines module "example" more than once`.
-- **Signature** — `catalogue signature rejected` or
-  `catalogue signature is missing or uses an unsupported format`.
-- **Download** — `signed catalogue is missing or malformed` or
-  `signed catalogue exceeds the 16 MiB limit` (after decompression).
-- **Version** — `downloaded catalogue version 1 is older than embedded version 2` or
-  `downloaded catalogue differs from the embedded baseline at version 2`.
-- **Required fields** — `catalogue purpose must be prompt-jail/catalogue`
-  or `catalogue must contain a positive version and a definitions array`.
-- **JSON** — `catalogue document` followed by `is not valid JSON`,
-  `has invalid JSON at byte offset`, `has an invalid value at byte offset`,
-  `has an unknown field at byte offset` or `has a duplicate field at byte offset`.
+- **Files** — `the file "requirements.txt" is missing`, `no step references the file "extra"` or `the catalogue contains a file that no step references`.
+- **Definitions** — `catalogue definition 1 is invalid` or `catalogue defines module "example" more than once`.
+- **Signature** — `catalogue signature rejected` or `catalogue signature is missing or uses an unsupported format`.
+- **Download** — `signed catalogue is missing or malformed` or `signed catalogue exceeds the 16 MiB limit` (after decompression).
+- **Version** — `downloaded catalogue version 1 is older than embedded version 2` or `downloaded catalogue differs from the embedded baseline at version 2`.
+- **Required fields** — `catalogue purpose must be prompt-jail/catalogue` or `catalogue must contain a positive version and a definitions array`.
+- **JSON** — `catalogue document` followed by `is not valid JSON`, `has invalid JSON at byte offset`, `has an invalid value at byte offset`, `has an unknown field at byte offset` or `has a duplicate field at byte offset`.
 
 ## Build errors
 
-Request a corrected build from your CLI provider or
-[check the embedded settings, key and baseline](catalogue-build.md#build-errors).
+Request a corrected build from your CLI provider or [check the embedded settings, key and baseline](catalogue-build.md#build-errors).
 
 ## Proxy settings and time limits
 
-The CLI uses `HTTPS_PROXY` and `NO_PROXY` or their lowercase forms.
-Connection, TLS and headers each have a five-second limit. The full request,
-including the proxy tunnel and response body, has one minute.
+The CLI uses `HTTPS_PROXY` and `NO_PROXY` or their lowercase forms. Connection, TLS and headers each have a five-second limit. The full request, including the proxy tunnel and response body, has one minute.

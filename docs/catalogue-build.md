@@ -1,13 +1,12 @@
 # Building a signed catalogue
 
-[List agents and modules](catalogue.md) or [try a local download](#try-a-download-with-go).
+This guide is for maintainers who sign catalogues or build the CLI. To explore the catalogue, [list agents and modules](catalogue.md) or [try a local download](#try-a-download-with-go).
 
 ## Catalogue document
 
-Use UTF-8 JSON with the purpose and schema shown below, a positive integer version
-and a definitions array. The CLI rejects unknown fields, duplicate keys and repeated kind/name pairs.
-Keep serving schema 1 for `agent list --available` and `module list`.
-One option is a separate URL per schema.
+Use UTF-8 JSON with the purpose and schema shown below, a positive integer version and a definitions array. The CLI rejects unknown fields, duplicate keys and repeated kind/name pairs.
+
+Keep serving schema 1 for `agent list --available` and `module list`. One option is a separate URL per schema. The URL is built into the CLI, so changing it requires a new CLI build.
 
 ```json
 {
@@ -24,33 +23,24 @@ One option is a separate URL per schema.
 }
 ```
 
-One signature covers the document, including each [definition](definitions.md) and its `files`.
-Include exactly the `lockfile` and `from` paths, matching case. Use standard
-base64 for contents (`""` for zero bytes). The example encodes `ruff==0.6.9` plus a newline.
+One signature covers the document, including each [definition](definitions.md) and its `files`. Include exactly the `lockfile` and `from` paths, matching case. Use standard base64 for contents (`""` for zero bytes). The example encodes `ruff==0.6.9` plus a newline.
 
 ## Sign a catalogue and build the CLI
 
 Use Bash on Linux with Go, jq 1.7 (decimal support), OpenSSL 3 and Cosign 3.1.6.
 
-- `catalogue_dir` — Absolute path to a private directory outside the repository.
-  Save the [document](#catalogue-document) there as `document.json`.
+- `catalogue_dir` — Absolute path to a private directory outside the repository. Save the [document](#catalogue-document) there as `document.json`.
 - `catalogue_url` — Direct HTTPS URL for `catalogue.json` (HTTP 200, no redirects).
 
-The CLI requires an ECDSA P-256 key. Use a key dedicated to this catalogue.
-Anyone who can sign arbitrary documents with that key can also sign a catalogue.
+The CLI requires an ECDSA P-256 key. Use a key dedicated to this catalogue. Anyone who can sign arbitrary documents with that key can also sign a catalogue.
 
-For a new key, run `cosign generate-key-pair` in a separate empty private directory outside the repository.
-Keep `cosign.key` there, password-protected. For existing keys, obtain `cosign.pub`
-independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
+For a new key, run `cosign generate-key-pair` in a separate empty private directory outside the repository. Keep `cosign.key` there, password-protected. For existing keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
 
 ### Sign a new revision
 
-Skip if you already have the signed `catalogue.json`. Set `signing_dir` to the absolute
-directory path for `cosign.key` and `previous_version` to the highest version published
-or shipped (0 initially). The new version must be higher.
+Skip if you already have the signed `catalogue.json`. Set `signing_dir` to the absolute directory path for `cosign.key` and `previous_version` to the highest version published or shipped (0 initially). The new version must be higher.
 
-Cosign writes the signature and digest to `bundle.json` (Sigstore bundle format v0.3)
-without a transparency log or timestamp authority. See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
+Cosign writes the signature and digest to `bundle.json` (Sigstore bundle format v0.3) without a transparency log or timestamp authority. See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
 ```sh
 (
@@ -68,14 +58,11 @@ without a transparency log or timestamp authority. See [ADR 0024](adr/0024-verif
 )
 ```
 
-Applying `@base64` to the whole document encodes file contents twice.
-The 16 MiB limit after decompression leaves less than 9 MiB for raw files.
+Applying `@base64` to the whole document encodes file contents twice. The 16 MiB limit after decompression leaves less than 9 MiB for raw files.
 
 ### Check the signed catalogue offline
 
-From the repository root, check size and signature. Stop on failure.
-The Go overlay (`overlay.json`) substitutes your baseline and settings without editing
-repository files. `-require-catalogue-server` rejects `null` in `server.json`.
+From the repository root, check size and signature. Stop on failure. The Go overlay (`overlay.json`) substitutes your baseline and settings without editing repository files. `-require-catalogue-server` rejects `null` in `server.json`.
 
 ```sh
 (
@@ -97,14 +84,11 @@ repository files. `-require-catalogue-server` rejects `null` in `server.json`.
 )
 ```
 
-After the offline check passes, continue for a first configured build or a change
-to the embedded URL, key or baseline. To publish for an existing CLI,
-skip to [Check the download](#check-the-download).
+After the offline check passes, continue for a first configured build or a change to the embedded URL, key or baseline. To publish for an existing CLI, skip to [Check the download](#check-the-download).
 
 ### Build a new CLI
 
-Choose one command at the repository root. Stop on failure.
-See [Build](../README.md#build) for the `pjail` alias.
+Choose one command at the repository root. Stop on failure. See [Build](../README.md#build) for the `pjail` alias.
 
 **Local build**
 
@@ -120,8 +104,7 @@ go build -overlay "$catalogue_dir/overlay.json" \
   -o bin/ ./cmd/...
 ```
 
-A version stamp alone leaves the server unconfigured.
-After either build, require this check to pass before distribution.
+A version stamp alone leaves the server unconfigured. After either build, require this check to pass before distribution.
 
 ```sh
 (
@@ -134,9 +117,7 @@ After either build, require this check to pass before distribution.
 
 ### Check the download
 
-Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build
-directory off the server. Verify the downloaded version after every publication.
-Use your CLI’s path for `bin/prompt-jail`. The check fails on fallback.
+Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build directory off the server. Verify the downloaded version after every publication. Use your CLI’s path for `bin/prompt-jail`. The check fails on fallback.
 
 ```sh
 (
@@ -149,13 +130,9 @@ Use your CLI’s path for `bin/prompt-jail`. The check fails on fallback.
 
 ## Replace the source baseline
 
-Keep `server.json` set to `null`. Copy `catalogue.json` to `internal/catalogue/baseline.json`
-and set `sourcePublicKey` in `internal/catalogue/client.go` to the independently trusted
-public key (base64-encoded DER). Reuse it for revisions signed with the same key.
+Keep `server.json` set to `null`. Copy `catalogue.json` to `internal/catalogue/baseline.json` and set `sourcePublicKey` in `internal/catalogue/client.go` to the independently trusted public key (base64-encoded DER). Reuse it for revisions signed with the same key.
 
-Update the [README](../README.md#build), [JSON example](catalogue.md#reading-json-output)
-and [source build tests](../test/e2e/catalogue_test.go) (`TestCatalogueExplainsEmptySourceBuild`,
-`TestCatalogueListsEmbeddedBaseline`). `TestCatalogueGuideMatchesJSONOutput` checks the example.
+Update the [README](../README.md#build), [JSON example](catalogue.md#reading-json-output) and [source build tests](../test/e2e/catalogue_test.go) (`TestCatalogueExplainsEmptySourceBuild`, `TestCatalogueListsEmbeddedBaseline`). `TestCatalogueGuideMatchesJSONOutput` checks the example.
 
 ## Build errors
 
