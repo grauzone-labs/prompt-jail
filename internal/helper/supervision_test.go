@@ -3,7 +3,9 @@
 package helper
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"os/user"
 	"strings"
 	"syscall"
@@ -147,4 +149,90 @@ func TestStopAndStartAtTheSameTimeAreEachAnsweredWithTheirOwnResult(t *testing.T
 		}
 		reapChild(t, s)
 	})
+}
+
+// Collect the leader and its adopted child separately. The child remains
+// in the process group until the second wait, even if SIGKILL has already
+// ended it. Run in a child so adopting orphans cannot affect other tests.
+func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
+	const child = "PROMPT_JAIL_TEST_PREVIOUS_GROUP"
+	if os.Getenv(child) == "" {
+		program, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(program, "-test.run=^TestStartWaitsForPreviousProcessGroup$", "-test.timeout=30s")
+		cmd.Env = append(os.Environ(), child+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("group test: %v\n%s", err, out)
+		}
+		return
+	}
+	if err := adoptOrphans(); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"empty", "timeout", "shutdown"} {
+		t.Run(event, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(dir+"/leave", nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Test(t, func(t *testing.T) {
+				var log strings.Builder
+				const timeout = 5 * time.Second
+				s := newServices([]declaration{testService(t, "database", "abandon", dir)}, timeout, [2]*os.File{os.Stdout, os.Stderr}, func(format string, args ...any) { fmt.Fprintf(&log, format+"\n", args...) })
+				before, err := s.start("database")
+				if err != nil {
+					t.Fatal(err)
+				}
+				reapChild(t, s)
+				if err := syscall.Kill(-before.PID, 0); err != nil {
+					t.Fatalf("expected a member of the previous group: %v", err)
+				}
+				start := request(s, "service start database")
+				synctest.Wait()
+				select {
+				case got := <-start:
+					t.Fatalf("start answered with the old group still present: %+v", got)
+				default:
+				}
+				const ended = `{"name":"database","state":"exited","exitCode":0}`
+				if got := s.answerRequest("service stop database"); got.stdout != ended+"\n" {
+					t.Errorf("stop = %+v", got)
+				}
+				if got := s.answerRequest("service list"); got.stdout != `{"services":[`+ended+"]}\n" {
+					t.Errorf("list = %+v", got)
+				}
+				switch event {
+				case "timeout":
+					then := time.Now()
+					got := <-start
+					const cause = "processes of the previous run are still running"
+					if time.Since(then) != timeout || got.exitStatus != 1 || !strings.Contains(got.stderr, cause) || !strings.Contains(log.String(), cause) {
+						t.Fatalf("start after %v = %+v, log %q", time.Since(then), got, log.String())
+					}
+					if failed := s.list()[0]; failed.State != stateFailed || !strings.Contains(failed.Error, cause) {
+						t.Fatalf("after timeout: %+v", failed)
+					}
+				case "shutdown":
+					s.shutDown(syscall.SIGTERM)
+					if got := <-start; got.exitStatus != 4 {
+						t.Fatalf("start during shutdown: %+v", got)
+					}
+					reapChild(t, s)
+					return
+				}
+				then := time.Now()
+				reapChild(t, s)
+				if event == "timeout" {
+					start = request(s, "service start database")
+				}
+				if got := <-start; got.exitStatus != 0 || !strings.Contains(got.stdout, `"state":"running"`) || !time.Now().Equal(then) {
+					t.Fatalf("start after group emptied = %+v after %v", got, time.Since(then))
+				}
+				reapChild(t, s)
+				reapChild(t, s)
+			})
+		})
+	}
 }
