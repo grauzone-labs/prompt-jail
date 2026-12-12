@@ -69,8 +69,8 @@ func (o *globalOptions) checkDryRun(cmd *cobra.Command) error {
 	if declared(cmd, readOnlyAnnotation) {
 		return nil
 	}
-	typed, known := cmd.Context().Value(typedWordsKey{}).([]string)
-	typedDryRun, lastAsks := dryRunWordsTyped(cmd, optionWords(cmd, typed))
+	words, known := typedOptionWords(cmd.Context(), cmd)
+	typedDryRun, lastAsks := dryRunWordsTyped(cmd, words)
 	switch {
 	case hidesDryRun(cmd):
 		return fmt.Errorf("%q, or a command above it, is set up so that a --dry-run on its command line could go unnoticed; it was not run", cmd.CommandPath())
@@ -308,6 +308,15 @@ func isDryRunWord(cmd *cobra.Command, word string) bool {
 // command that needs a context of its own derives it from cmd.Context() in
 // its RunE; in the constructor, cmd.Context() is still nil.
 type typedWordsKey struct{}
+
+// typedOptionWords reads the original line up to the option terminator.
+func typedOptionWords(ctx context.Context, cmd *cobra.Command) ([]string, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	typed, known := ctx.Value(typedWordsKey{}).([]string)
+	return optionWords(cmd, typed), known
+}
 
 func withTypedWords(ctx context.Context, words []string) context.Context {
 	return context.WithValue(ctx, typedWordsKey{}, words)

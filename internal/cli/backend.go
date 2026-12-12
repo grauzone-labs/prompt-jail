@@ -12,10 +12,11 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
-// backendRegistration puts the adapter's checks alongside its declaration.
+// backendRegistration pairs a declaration with its optional adapter and checks.
 // DefaultSetupOn is the operating system where setup selects it by default.
 type backendRegistration struct {
 	backend.Declaration
+	Adapter        backend.Backend
 	Prerequisites  []backend.PrerequisiteCheck
 	DefaultSetupOn setupDefault
 }
@@ -76,7 +77,7 @@ func namedBackend(cmd *cobra.Command, backends []backendRegistration, name strin
 			return registered, nil
 		}
 	}
-	return backendRegistration{}, newUsageError(cmd, "unknown backend %q. %s", name, backendNamesHint)
+	return backendRegistration{}, newUsageError(cmd, "unknown backend %q. %s.", name, backendNamesHint)
 }
 
 func backendNamesHelp(backends []backendRegistration) string {
@@ -105,7 +106,7 @@ on every backend and need not know how a backend works.`
 const notAboutThisWorkstation = `This early version of prompt-jail cannot create a sandbox on any backend yet.
 The list does not say which backends you can use from your workstation.`
 
-func newBackendCommand(options *globalOptions, backends []backend.Declaration) *cobra.Command {
+func newBackendCommand(options *globalOptions, registry prerequisiteRegistry) *cobra.Command {
 	cmd := commandGroup(&cobra.Command{
 		Use:   "backend [command] [options]",
 		Short: "Commands about the backends, the technologies that run sandboxes",
@@ -115,11 +116,11 @@ func newBackendCommand(options *globalOptions, backends []backend.Declaration) *
 		Example: `  # Show each backend with its capabilities
   prompt-jail backend list`,
 	})
-	cmd.AddCommand(newBackendListCommand(options, backends))
+	cmd.AddCommand(newBackendListCommand(options, registry))
 	return cmd
 }
 
-func newBackendListCommand(options *globalOptions, backends []backend.Declaration) *cobra.Command {
+func newBackendListCommand(options *globalOptions, registry prerequisiteRegistry) *cobra.Command {
 	return readOnly(&cobra.Command{
 		Use:   "list [options]",
 		Short: "Show each backend with its capabilities",
@@ -145,6 +146,13 @@ names of the capabilities it has.
   pjail backend list --output json`,
 		Args: noArguments,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := registry.validateRegistrations(registry.backends); err != nil {
+				return err
+			}
+			backends := make([]backend.Declaration, 0, len(registry.backends))
+			for _, registered := range registry.backends {
+				backends = append(backends, registered.Declaration)
+			}
 			return options.print(cmd.OutOrStdout(), newBackendListResult(backends))
 		},
 	})

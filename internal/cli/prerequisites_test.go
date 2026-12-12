@@ -19,6 +19,12 @@ import (
 
 type prerequisiteChecks map[string][]backend.PrerequisiteCheck
 
+func newRootCommandWithPrerequisites(registry prerequisiteRegistry, canPrompt func(io.Reader, io.Writer) bool) *cobra.Command {
+	return newRootCommandWithDependencies(registry, canPrompt, func() (string, error) {
+		return "", errors.New("this prerequisite test has no sandbox state store")
+	})
+}
+
 func newRootCommandWithChecks(checks prerequisiteChecks, canPrompt func(io.Reader, io.Writer) bool) *cobra.Command {
 	backends := knownBackends()
 	for i := range backends {

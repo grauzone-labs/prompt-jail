@@ -46,6 +46,9 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 				}
 				selected = []backendRegistration{registered}
 			}
+			if err := registry.validateRegistrations(selected); err != nil {
+				return err
+			}
 			report := doctorResult{registry.inspect(cmd.Context(), selected)}
 			all := report.findings()
 			if len(all) == 0 {

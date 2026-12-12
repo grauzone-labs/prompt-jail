@@ -200,6 +200,7 @@ func (r rule) checkOn(ctx context.Context, b backend.Backend, declaration backen
 		declaration: declaration,
 		run:         strings.ToLower(rand.Text()[:8]),
 		created:     map[backend.ID]createdSandbox{},
+		names:       map[backend.ID]backend.SandboxName{},
 	}
 	defer func() {
 		if err := s.cleanUp(); err != nil {
@@ -235,6 +236,8 @@ type scenario struct {
 	// rule's ownership. The record stays in case a later Create collides
 	// with a possible remnant.
 	created map[backend.ID]createdSandbox
+	// Record the expected name before Create, even if it leaves a partial sandbox.
+	names map[backend.ID]backend.SandboxName
 	// possibleRemnants holds errors for sandboxes the suite reports but
 	// leaves alone because another run may own them.
 	possibleRemnants []error
@@ -243,8 +246,8 @@ type scenario struct {
 	folders []madeFolder
 }
 
-// createdSandbox holds the expected shared folders of a successful
-// Create and whether Delete has since released its identifier.
+// createdSandbox holds the expected folders of a successful Create
+// and whether Delete has since released its identifier.
 type createdSandbox struct {
 	folders  []backend.SharedFolder
 	released bool
@@ -355,7 +358,7 @@ func (s *scenario) removeAndLook(ctx context.Context, id backend.ID) error {
 			err = timedOut
 			return
 		}
-		if deleteErr := s.backend.Delete(ctx, id); deleteErr != nil && !errors.Is(deleteErr, backend.ErrNotFound) {
+		if deleteErr := s.deleteEverything(ctx, id); deleteErr != nil && !errors.Is(deleteErr, backend.ErrNotFound) {
 			err = failed("Delete", deleteErr)
 			return
 		}
@@ -505,7 +508,16 @@ func (s *scenario) folderIfShared() ([]backend.SharedFolder, error) {
 // builds its requests here, so that what a later issue adds to a request
 // is added in one place.
 func (s *scenario) request(id backend.ID, folders ...backend.SharedFolder) backend.SandboxRequest {
-	return backend.SandboxRequest{ID: id, SharedFolders: folders}
+	return backend.SandboxRequest{ID: id, Name: scenarioName(id), SharedFolders: folders}
+}
+
+func scenarioName(id backend.ID) backend.SandboxName {
+	name := backend.SandboxName("sandbox-" + strings.TrimPrefix(string(id), "contract-"))
+	if name.Validate() != nil {
+		// Rules that submit invalid identifiers still use a valid name.
+		name = "contract-sandbox"
+	}
+	return name
 }
 
 // failed returns the error for a call that returned err where it had to
@@ -535,6 +547,9 @@ func (s *scenario) createWithContext(ctx context.Context, request backend.Sandbo
 	// Keep the expectation even if the backend rewrites the request slice.
 	expected := slices.Clone(request.SharedFolders)
 	previous, wasCreated := s.created[request.ID]
+	if !wasCreated || previous.released {
+		s.names[request.ID] = request.EffectiveName()
+	}
 	if previous.released {
 		// Record a new attempt before Create in case it leaves a part.
 		s.trackForCleanUp(request.ID)
@@ -555,24 +570,35 @@ func (s *scenario) createWithContext(ctx context.Context, request backend.Sandbo
 }
 
 func (s *scenario) start(id backend.ID) error {
-	if err := s.backend.Start(s.ctx, id); err != nil {
+	if err := s.backend.Start(s.ctx, id, s.names[id]); err != nil {
 		return failed("Start", err)
 	}
 	return nil
 }
 
 func (s *scenario) stop(id backend.ID) error {
-	if err := s.backend.Stop(s.ctx, id); err != nil {
+	if err := s.backend.Stop(s.ctx, id, s.names[id]); err != nil {
 		return failed("Stop", err)
 	}
 	return nil
 }
 
+// The suite removes its temporary sandboxes and their volumes.
+func (s *scenario) deleteEverything(ctx context.Context, id backend.ID) error {
+	name := s.names[id]
+	if name == "" {
+		name = scenarioName(id)
+	}
+	return s.backend.Delete(ctx, id, name, backend.DeleteOptions{RemoveVolumes: true})
+}
+
+const deleteEverythingRule = "Delete with RemoveVolumes removes a sandbox even while it runs, preserves shared folders, and frees the identifier for a sandbox with fresh storage"
+
 // remove calls Delete and verifies absence with Status. A successful
 // Delete releases the identifier from clean-up. If Status cannot confirm
 // absence, the suite reports a possible remnant without deleting again.
 func (s *scenario) remove(id backend.ID) error {
-	if err := s.backend.Delete(s.ctx, id); err != nil {
+	if err := s.deleteEverything(s.ctx, id); err != nil {
 		return failed("Delete", err)
 	}
 	s.skipCleanUpFor(id)
@@ -598,13 +624,15 @@ func (s *scenario) remove(id backend.ID) error {
 // of its request, in any order, and no other. when says after which step;
 // the error names the step and the sandbox.
 //
-// Every look at a sandbox checks all three, so that no step of any rule
-// can change one of them unseen.
+// Every look at a sandbox also checks its name and identifier labels.
 func (s *scenario) expect(id backend.ID, running bool, when string) error {
 	where := fmt.Sprintf("%s, sandbox %q", when, string(id))
 	status, err := s.backend.Status(s.ctx, id)
 	if err != nil {
 		return fmt.Errorf("%s: %w", where, failed("Status", err))
+	}
+	if want := s.names[id]; status.Name != want || status.ID != id {
+		return fmt.Errorf("%s: the backend reports name %q and identifier %q, want %q and %q", where, status.Name, status.ID, want, id)
 	}
 	if status.Running != running {
 		return fmt.Errorf("%s: the sandbox %s, want that it %s", where, runs(status.Running), runs(running))
@@ -769,6 +797,25 @@ var rules = []rule{
 			func() error { return s.expect(id, true, "after Stop and a second Start") },
 		)
 	}},
+	{says: "Status reports each sandbox's name and identifier", check: func(s *scenario) error {
+		named, sameName, unnamed := s.id("named"), s.id("same-name"), s.id("unnamed")
+		name := s.request(named).Name
+		create := func(id backend.ID, name backend.SandboxName) func() error {
+			return func() error {
+				if err := s.createWithContext(s.ctx, backend.SandboxRequest{ID: id, Name: name}); err != nil {
+					return failed("Create", err)
+				}
+				return nil
+			}
+		}
+		return steps(
+			create(named, name),
+			create(sameName, name),
+			create(unnamed, ""),
+			func() error { return s.expectBoth(named, sameName, false, "after Create with the same name") },
+			func() error { return s.expect(unnamed, false, "after Create with an empty name") },
+		)
+	}},
 	{says: "Start of a running sandbox and Stop of a stopped sandbox succeed and change nothing", check: func(s *scenario) error {
 		id := s.id("a")
 		return steps(
@@ -787,7 +834,7 @@ var rules = []rule{
 	// is started. The other sandbox is created while the one with the
 	// folder exists, and must not get the folder either. The folder itself
 	// is the user's: it must be on the workstation as it was.
-	{says: "Delete removes a sandbox, also one that runs, leaves a folder that was shared with it as it is, and frees its identifier for a sandbox that has nothing of the deleted one", check: func(s *scenario) error {
+	{says: deleteEverythingRule, check: func(s *scenario) error {
 		shared, err := s.folderIfShared()
 		if err != nil {
 			return err
@@ -812,6 +859,64 @@ var rules = []rule{
 			},
 		)
 	}},
+	{says: "Start and Stop refuse a different sandbox name without changing the sandbox", check: func(s *scenario) error {
+		id := s.id("guard")
+		return steps(
+			func() error { return s.create(id) },
+			func() error {
+				return expectError(s.backend.Start(s.ctx, id, "another-name"), backend.ErrIdentityMismatch, "ErrIdentityMismatch", "Start with the wrong name")
+			},
+			func() error { return s.expect(id, false, "after refusing Start") },
+			func() error { return s.start(id) },
+			func() error {
+				return expectError(s.backend.Stop(s.ctx, id, "another-name"), backend.ErrIdentityMismatch, "ErrIdentityMismatch", "Stop with the wrong name")
+			},
+			func() error { return s.expect(id, true, "after refusing Stop") },
+		)
+	}},
+	{says: "Delete keeps volumes by default, and removing them frees the identifier", check: func(s *scenario) error {
+		id := s.id("kept-volumes")
+		refuseWrongName := func(target string) error {
+			for _, name := range []backend.SandboxName{"another-name", ""} {
+				err := s.backend.Delete(s.ctx, id, name, backend.DeleteOptions{RemoveVolumes: true})
+				if failure := expectError(err, backend.ErrIdentityMismatch, "ErrIdentityMismatch", "Delete "+target+" with the wrong or missing name"); failure != nil {
+					return failure
+				}
+			}
+			return nil
+		}
+		return steps(
+			func() error { return s.create(id) },
+			func() error { return refuseWrongName("a sandbox") },
+			func() error {
+				if err := s.backend.Delete(s.ctx, id, s.names[id], backend.DeleteOptions{}); err != nil {
+					return failed("Delete without removing volumes", err)
+				}
+				return s.expectGone(id, "after Delete without removing volumes")
+			},
+			func() error { return refuseWrongName("retained volumes") },
+			func() error {
+				err := s.backend.Delete(s.ctx, id, "another-name", backend.DeleteOptions{})
+				return expectError(err, backend.ErrIdentityMismatch, "ErrIdentityMismatch", "Retry Delete with the wrong name on retained volumes")
+			},
+			func() error {
+				err := s.createWithContext(s.ctx, s.request(id))
+				return expectError(err, backend.ErrExists, "ErrExists", "Create with retained volumes")
+			},
+			func() error {
+				if err := s.backend.Delete(s.ctx, id, s.names[id], backend.DeleteOptions{}); err != nil {
+					return failed("Retry Delete with retained volumes", err)
+				}
+				return nil
+			},
+			func() error { return s.remove(id) },
+			func() error {
+				err := s.deleteEverything(s.ctx, id)
+				return expectError(err, backend.ErrNotFound, "ErrNotFound", "Delete after removing retained volumes")
+			},
+			func() error { return s.create(id) },
+		)
+	}},
 	{says: "Start, Stop, Delete and Status fail with ErrNotFound for a sandbox the backend does not have", check: func(s *scenario) error {
 		id := s.sandboxID("missing")
 		_, statusErr := s.backend.Status(s.ctx, id)
@@ -827,9 +932,12 @@ var rules = []rule{
 			return expectError(err, backend.ErrNotFound, "ErrNotFound", call+" for a sandbox the backend does not have")
 		}
 		return steps(
-			func() error { return missing("Start", s.backend.Start(s.ctx, id)) },
-			func() error { return missing("Stop", s.backend.Stop(s.ctx, id)) },
-			func() error { return missing("Delete", s.backend.Delete(s.ctx, id)) },
+			func() error { return missing("Start", s.backend.Start(s.ctx, id, scenarioName(id))) },
+			func() error { return missing("Stop", s.backend.Stop(s.ctx, id, scenarioName(id))) },
+			func() error {
+				return missing("Delete without volumes", s.backend.Delete(s.ctx, id, scenarioName(id), backend.DeleteOptions{}))
+			},
+			func() error { return missing("Delete", s.deleteEverything(s.ctx, id)) },
 			func() error {
 				_, err := s.backend.Status(s.ctx, id)
 				return missing("Status", err)
@@ -919,9 +1027,9 @@ var rules = []rule{
 					}
 					return invalid("Create", err)
 				},
-				func() error { return invalid("Start", s.backend.Start(s.ctx, id)) },
-				func() error { return invalid("Stop", s.backend.Stop(s.ctx, id)) },
-				func() error { return invalid("Delete", s.backend.Delete(s.ctx, id)) },
+				func() error { return invalid("Start", s.backend.Start(s.ctx, id, scenarioName(id))) },
+				func() error { return invalid("Stop", s.backend.Stop(s.ctx, id, scenarioName(id))) },
+				func() error { return invalid("Delete", s.deleteEverything(s.ctx, id)) },
 			); err != nil {
 				return err
 			}
@@ -958,12 +1066,12 @@ var rules = []rule{
 				func() error { return s.create(id) },
 				func() error { return refused("Create", s.createWithContext(done.ctx, s.request(never))) },
 				func() error { return s.expectGone(never, "after Create "+done.with) },
-				func() error { return refused("Start", s.backend.Start(done.ctx, id)) },
+				func() error { return refused("Start", s.backend.Start(done.ctx, id, scenarioName(id))) },
 				func() error { return s.expect(id, false, "after Start "+done.with) },
 				func() error { return s.start(id) },
-				func() error { return refused("Stop", s.backend.Stop(done.ctx, id)) },
+				func() error { return refused("Stop", s.backend.Stop(done.ctx, id, scenarioName(id))) },
 				func() error { return s.expect(id, true, "after Stop "+done.with) },
-				func() error { return refused("Delete", s.backend.Delete(done.ctx, id)) },
+				func() error { return refused("Delete", s.deleteEverything(done.ctx, id)) },
 				func() error { return s.expect(id, true, "after Delete "+done.with) },
 				func() error {
 					_, err := s.backend.Status(done.ctx, id)
