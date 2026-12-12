@@ -49,9 +49,14 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 			if unknown.RCode != dnsmessage.RCodeNameError {
 				t.Errorf("DNS reply for an unknown workstation name = %v, want NXDOMAIN", unknown)
 			}
-			status, _ := request(t, g, "GET / HTTP/1.1\r\nHost: "+alias+"\r\n\r\n")
-			if status != http.StatusForbidden {
-				t.Errorf("HTTP to the internal name = %d, want 403", status)
+			for _, refusal := range []struct{ name, reason string }{
+				{alias, "connect to its dedicated port"},
+				{"unknown.workstation.internal", "no workstation service is configured"},
+			} {
+				status, body := request(t, g, "GET / HTTP/1.1\r\nHost: "+refusal.name+"\r\n\r\n")
+				if status != http.StatusForbidden || !strings.Contains(body, refusal.reason) {
+					t.Errorf("HTTP to %s = %d %q, want 403 mentioning %q", refusal.name, status, body, refusal.reason)
+				}
 			}
 			world.expectUntouched(t)
 

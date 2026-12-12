@@ -33,6 +33,7 @@ const (
 	hostPublicOnly
 	hostBlockedByMode
 	hostWorkstationName
+	hostWorkstationService
 	hostContainerAlias
 	hostLoopbackName
 	hostInvalid
@@ -82,6 +83,11 @@ func (outbound outboundAccess) accessForName(named string) (string, hostAccess) 
 	name, listed := outbound.allowList.allowed(named)
 	restriction := nameRestriction(name)
 	switch {
+	case restriction == hostWorkstationName:
+		if _, configured := outbound.dedicatedNames[name]; configured {
+			return name, hostWorkstationService
+		}
+		return name, hostWorkstationName
 	case restriction != hostUnlisted:
 		return name, restriction
 	case listed:
@@ -104,7 +110,9 @@ func (access hostAccess) denial(named string) string {
 	case hostBlockedByMode:
 		return "the network mode of this sandbox is none"
 	case hostWorkstationName:
-		return fmt.Sprintf("the name %q is reserved for workstation services: use the workstation service's internal name and configured port", named)
+		return fmt.Sprintf("no workstation service is configured for %q", named)
+	case hostWorkstationService:
+		return fmt.Sprintf("for workstation service %q, connect to its dedicated port. The HTTP and TLS listeners refuse workstation service names", named)
 	case hostContainerAlias, hostLoopbackName:
 		return fmt.Sprintf("the name %q %s", named, access.configurationProblem())
 	case hostInvalid:
@@ -116,6 +124,9 @@ func (access hostAccess) denial(named string) string {
 
 func (outbound outboundAccess) answersName(named string) bool {
 	name, access := outbound.accessForName(named)
-	_, dedicated := outbound.dedicatedNames[name]
-	return access.permitsForwarding() || (dedicated && (access == hostUnlisted || access == hostWorkstationName))
+	if access == hostUnlisted {
+		_, forwarded := outbound.dedicatedNames[name]
+		return forwarded
+	}
+	return access.permitsForwarding() || access == hostWorkstationService
 }

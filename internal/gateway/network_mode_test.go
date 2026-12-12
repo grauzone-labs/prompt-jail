@@ -237,7 +237,7 @@ func TestOutboundAccessDecidesNameAccessAndDNSAnswers(t *testing.T) {
 		{ModeAllowList, "LISTED.EXAMPLE.", hostExplicitlyAllowed, true},
 		{ModeAllowList, "unlisted.example", hostUnlisted, false},
 		{ModeAllowList, "forward.example", hostUnlisted, true},
-		{ModeAllowList, "model.workstation.internal", hostWorkstationName, true},
+		{ModeAllowList, "Model.Workstation.Internal.", hostWorkstationService, true},
 		{ModeFull, "listed.example", hostExplicitlyAllowed, true},
 		{ModeFull, "unlisted.example", hostPublicOnly, true},
 		{ModeFull, "unconfigured.workstation.internal", hostWorkstationName, false},
