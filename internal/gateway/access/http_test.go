@@ -427,6 +427,49 @@ func TestAccessKeepsBrowserRestrictionsOnToolResponses(t *testing.T) {
 	}
 }
 
+func TestAccessRemovesBrowserReportingButKeepsToolRestrictions(t *testing.T) {
+	const policy = "Content-Security-Policy"
+	reportHeaders := []string{"Reporting-Endpoints", "Report-To", "NEL", "Content-Security-Policy-Report-Only"}
+	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		for _, name := range reportHeaders {
+			w.Header().Set(name, "tool-reporting")
+		}
+		w.Header().Add(policy, "script-src 'none'; Report-Uri /reports; img-src 'self'")
+		w.Header().Add(policy, "REPORT-TO\tgroup; object-src 'none', report-uri /reports; font-src 'self'")
+		w.Header().Add(policy, "report-to group")
+		w.WriteHeader(http.StatusProcessing)
+		w.WriteHeader(http.StatusOK)
+	}))
+	server := proxyAccessTo(t, upstream)
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	check := func(status int, header http.Header) {
+		for _, name := range reportHeaders {
+			if header.Values(name) != nil {
+				t.Errorf("status %d forwarded %s", status, name)
+			}
+		}
+		got := strings.Join(header.Values(policy), ", ")
+		if strings.Contains(strings.ToLower(got), "report-") ||
+			!strings.HasPrefix(got, "script-src 'none'; img-src 'self', object-src 'none', font-src 'self'") {
+			t.Errorf("status %d should keep the tool's restrictions without reporting directives, got %q", status, got)
+		}
+	}
+	req := newToolRequest(t, server, "/")
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, header textproto.MIMEHeader) error {
+			check(code, http.Header(header))
+			return nil
+		},
+	}))
+	response, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	check(response.StatusCode, response.Header)
+}
+
 func TestAccessToolResponseStaysUncacheableAfterEarlyHints(t *testing.T) {
 	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusProcessing)
