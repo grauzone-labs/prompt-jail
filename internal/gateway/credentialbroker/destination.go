@@ -11,20 +11,23 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/gateway"
 )
 
+// ProviderKind identifies the URL rules for a connected Git provider.
+type ProviderKind string
+
 // Provider configures the destination the gateway can use a brokered secret for.
 type Provider struct {
-	ID           string `json:"id"`
-	Kind         string `json:"kind"`
-	Host         string `json:"host"`
-	Organisation string `json:"organisation"`
+	ID           string       `json:"id"`
+	Kind         ProviderKind `json:"kind"`
+	Host         string       `json:"host"`
+	Organisation string       `json:"organisation"`
 }
 
 const (
-	github            = "github"
-	githubEnterprise  = "github-enterprise"
-	azureDevOps       = "azure-devops"
-	azureHost         = "dev.azure.com"
-	legacyAzureSuffix = ".visualstudio.com"
+	github            ProviderKind = "github"
+	githubEnterprise  ProviderKind = "github-enterprise"
+	azureDevOps       ProviderKind = "azure-devops"
+	azureHost                      = "dev.azure.com"
+	legacyAzureSuffix              = ".visualstudio.com"
 )
 
 type scope struct {
@@ -65,7 +68,7 @@ func (p Provider) normalize() (Provider, error) {
 		return Provider{}, errors.New("subdomains of github.com are unsupported as Git providers")
 	}
 	if p.Kind != kind {
-		return Provider{}, errors.New("the Git provider kind for this host must be " + kind)
+		return Provider{}, errors.New("the Git provider kind for this host must be " + string(kind))
 	}
 	if legacyOrg != "" && legacyOrg != p.Organisation {
 		return Provider{}, errors.New("the Git provider organisation must match the prefix of its visualstudio.com host")
@@ -191,7 +194,7 @@ func parseDestination(r *http.Request) (destination, bool) {
 }
 
 // providerKind also returns the organisation encoded in a legacy Azure host.
-func providerKind(host string) (kind, legacyOrg string) {
+func providerKind(host string) (kind ProviderKind, legacyOrg string) {
 	switch {
 	case host == "github.com":
 		return github, ""

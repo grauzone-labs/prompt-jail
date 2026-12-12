@@ -68,12 +68,13 @@ const brokerUsage = `Usage:
   prompt-jail-gateway broker delete <socket> <provider-id>
   prompt-jail-gateway broker rotate-audit <socket>
 
-These commands run as the gateway user on Linux.
+Run these commands as the gateway user on Linux. Use an absolute socket path.
 put hands over or replaces a token from standard input, with 1 to 4096
 visible ASCII characters. It refuses terminal input.
 delete withdraws the token for a connected Git provider.
-status prints provider and audit status as JSON.
-rotate-audit prints the location of the previous audit file.
+status prints provider and audit status as JSON and warnings on standard error.
+rotate-audit keeps the current file as the .previous archive, starts a new audit
+file and prints the archive path.
 
 Exit codes:
   0  success

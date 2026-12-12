@@ -2,19 +2,37 @@
 
 A connected Git provider gives Git in the agent container access to a host and organisation using a brokered secret. The Git remote points to a dedicated HTTP endpoint on the gateway's internal network. The gateway checks each Git request against the connected provider and authenticates a separate HTTPS request using the token. Git receives the provider's Git protocol response.
 
-The gateway verifies provider certificates against the system trust store. It uses the public CA roots built into the binary only when the system has no roots. For a private certificate authority, set `SSL_CERT_FILE` before starting the gateway. In a binary-only image, this bundle replaces the fallback roots. If you also use GitHub.com or Azure DevOps, include the public roots those providers need alongside your private CA certificate. Keep the bundle on the gateway and restart it after changing the bundle. [Go fallback roots](https://pkg.go.dev/golang.org/x/crypto/x509roots/fallback)
-
 The credential broker options and `broker` management commands require Linux. You can try the gateway binary on a Linux workstation. Starting the sandbox and gateway from the workstation CLI is part of the planned Podman lifecycle. [Issue #22](https://github.com/grauzone-labs/prompt-jail/issues/22)
 
 The project glossary and ADRs describe the gateway, explicit Git endpoint, and token handover. [Glossary](../CONTEXT.md) · [ADR 0002](adr/0002-dns-steered-egress-filtered-by-host-name.md) · [ADR 0009](adr/0009-brokered-secrets-pushed-at-start-in-memory-only.md)
 
 The gateway's DNS and TLS forwarding services are separate from this endpoint. Connecting a Git provider creates no allow-list entry and requires no certificate in the agent container.
 
+## Troubleshoot a Git failure
+
+Read the `remote:` message from Git alongside the HTTP status code. Run [`broker status`](#manage-tokens-in-a-running-gateway) as the gateway user to see the current provider and audit state.
+
+| HTTP status | What to check |
+| --- | --- |
+| 400 | Use the [Git remote format](#set-the-git-remote). Leave out the provider's `https://` prefix and check the repository name. |
+| 403 | Check the host and organisation against the connected Git providers. |
+| 404 | Verify that the repository exists at this URL and the token has access to it. |
+| 502 | Look up the provider's [`lastResult`](#provider-results) for certificate, network, access or response errors. |
+| 503 | If the gateway holds no token, use `broker put`. If it cannot record the request, [check the audit file](#recover-git-access). |
+
+[GitHub clone errors](https://docs.github.com/en/repositories/creating-and-managing-repositories/troubleshooting-cloning-errors) · [Azure Repos checkout errors](https://learn.microsoft.com/en-us/azure/devops/pipelines/repos/azure-repos-git#failing-checkout)
+
 ## Start the gateway
 
-Keep the provider file, management socket and audit file in gateway-owned paths outside the agent container. Use an absolute socket path in a directory dedicated to that gateway process. Create the directory with mode `0700` and give the gateway user ownership. Choose a path on the gateway's audit volume so events survive replacement of the gateway container. The gateway creates the audit file with mode `0600` if it is missing. An existing file must be a private regular file. Collection and storage of runtime audit events are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
+Keep the provider file, management socket and audit file in gateway-owned paths outside the agent container.
 
-Give the gateway user write access to the audit file's parent directory. Use a filesystem that supports syncing directories to disk. Live rotation also needs hard links so the gateway can preserve the previous file while it installs the replacement.
+**Management socket.** Use an absolute socket path in a directory dedicated to this gateway process. Create the directory with mode `0700` and give the gateway user ownership.
+
+**Audit file.** Choose a path on the gateway's audit volume so events survive replacement of the gateway container. The gateway creates the file with mode `0600` if it is missing. An existing file must be a private regular file.
+
+Give the gateway user write access to the audit file's parent directory. Use a filesystem that supports syncing directories to disk and Linux user extended attributes. The gateway uses those attributes to recover blocked-request totals after a crash. Live rotation also needs hard links so the gateway can preserve the previous file while it installs the replacement.
+
+The gateway verifies provider certificates against the system trust store. It uses the public CA roots built into the binary only when the system has no roots. For a private certificate authority, set `SSL_CERT_FILE` before starting the gateway. In a binary-only image, this bundle replaces the fallback roots. If you also use GitHub.com or Azure DevOps, include the public roots those providers need alongside your private CA certificate. Keep the bundle on the gateway and restart it after changing the bundle. [Go fallback roots](https://pkg.go.dev/golang.org/x/crypto/x509roots/fallback)
 
 If the gateway fails to start, check the following.
 
@@ -53,6 +71,8 @@ prompt-jail-gateway --listen 10.89.0.2 \
   --broker-socket /run/prompt-jail/credentials.sock \
   --broker-audit /var/log/prompt-jail/git.jsonl
 ```
+
+## Set the Git remote
 
 The Git endpoint listens for HTTP on port 8081 by default. Set `--broker-port` to choose a different HTTP port. From the agent container, use `http://<gateway>:8081/git/<provider-host>/<repository-path>` as the Git remote. Keep the provider's host and repository path, including any escaped spaces, and omit the provider URL's user information. These remotes use the gateway from the preceding command.
 
@@ -105,6 +125,7 @@ curl --noproxy '*' -i 'http://127.0.0.1:8081/git/github.com/example-team/project
 cat "$broker_dir/git.jsonl"
 kill "$gateway_pid"
 wait "$gateway_pid"
+rm -r "$broker_dir"
 ```
 
 To see a successful clone, push and fetch on Linux, run the integration test from the repository root with Git and Go installed. It starts local HTTPS fixtures, generates test tokens and repeats the Git operations across token replacement and withdrawal. You can run it without a container or a provider account.
@@ -139,15 +160,19 @@ podman exec example-gateway \
 
 The first `put` hands the token over. A subsequent `put` replaces it, and `delete` withdraws it. A request that already acquired the previous token may finish with it. Status reports token presence in the `providers` array, sorted by ID.
 
-The `audit` object shows usage and allowances in bytes. `broker status` warns on standard error when an allowance is at least 80% used so you can rotate before it fills. When an event cannot fit, status reports `exhausted: true` for that allowance and warns that it is full. A fresh gateway with the example configuration and an empty audit file reports the following.
+The `audit` object shows usage and allowances in bytes. `broker status` warns on standard error when an allowance is at least 80% used so you can rotate before it fills. When an event cannot fit, status reports `exhausted: true` for that allowance and warns that it is full.
+
+A fresh gateway with the four-provider file in [Start the gateway](#start-the-gateway) and an empty audit file reports the following.
 
 ```json
 {"providers":[{"id":"azure-legacy","hasToken":false},{"id":"azure-work","hasToken":false},{"id":"enterprise-work","hasToken":false},{"id":"github-work","hasToken":false}],"audit":{"moved":false,"archivePending":false,"credentialUse":{"bytes":0,"limit":12582912,"exhausted":false},"destinationRefusals":{"bytes":0,"limit":3145728,"exhausted":false},"otherRefusals":{"bytes":0,"limit":1048576,"exhausted":false}}}
 ```
 
+Status omits `lastResult` until a result is available. The audit fields `directorySyncPending`, `archiveCheckFailed` and `problem` and the allowance field `countSyncFailed` only appear on faults. An allowance includes `blockedRequests` only when requests have been blocked for lack of space and `recentDestinations` only when their destinations are known.
+
 Tokens live only in memory. The gateway clears its input buffers and discards the stored authorization header on replacement, withdrawal or shutdown. Temporary copies in the HTTP and TLS libraries can remain in process memory. After the gateway restarts, `broker status` shows `hasToken: false`, and Git receives 503 until you hand the token over again with `broker put`.
 
-Git receives 400 for an unsupported request and 403 for a host or organisation outside the configured scope. A 503 means the gateway holds no token or could not write a required event to its audit file. A 404 means the provider could not find the repository or the token cannot see it. A 502 means the provider refused the request, could not be reached, or did not return a Git response. [Audit file](#audit-file) · [GitHub clone errors](https://docs.github.com/en/repositories/creating-and-managing-repositories/troubleshooting-cloning-errors) · [Azure Repos checkout errors](https://learn.microsoft.com/en-us/azure/devops/pipelines/repos/azure-repos-git#failing-checkout)
+## Provider results
 
 After a Git request with the current token, the provider's entry in `broker status` shows `lastResult`. Replacing or withdrawing the token clears the label.
 
@@ -163,7 +188,7 @@ After a Git request with the current token, the provider's entry in `broker stat
 
 ## Audit file
 
-The gateway appends Git events as JSON lines. Each event has a schema `version` (currently 1), a UTC timestamp (`at`) and an `event` name. The validated repository URL is `destination`, and `operation` is `info/refs`, `git-upload-pack` or `git-receive-pack`.
+This section covers capacity and recovery for people running the gateway. The gateway appends Git events as JSON lines. Each event has a schema `version` (currently 1), a UTC timestamp (`at`) and an `event` name. The validated repository URL is `destination`, and `operation` is `info/refs`, `git-upload-pack` or `git-receive-pack`.
 
 | Event | When it is written | Additional fields |
 | --- | --- | --- |
@@ -184,9 +209,11 @@ The audit file holds up to 16 MiB. It contains no authorization headers or reque
 | `destination-refusals` | `destinationRefusals` | 3 MiB | Requests outside the connected scope |
 | `other-refusals` | `otherRefusals` | 1 MiB | Malformed requests and requests for a Git provider with no token |
 
+Warnings use the allowance name from the event with spaces in place of hyphens. For example, `credential-use` appears as “credential use”.
+
 At 200 bytes per event, the credential-use allowance holds about 62,000 requests. Actual capacity depends on the lengths of repository addresses. A single Git command can make several requests.
 
-The gateway admits four requests per second across all connected destinations and another 20 per second for malformed and out-of-scope requests combined. Excess requests wait before the gateway reads a token or writes an audit event. Management commands can still run.
+The gateway admits four requests per second across all connected destinations, including those without a token, and another 20 per second for malformed and out-of-scope requests combined. Excess requests wait before the gateway reads a token or writes an audit event. Management commands can still run.
 
 At startup, the gateway prints the same audit warnings as `broker status` on standard error. While running, it warns when usage reaches 80% of an allowance and again when an event first fails to fit. Capacity warnings name only the allowance. The gateway also warns when it detects a new audit fault. A listening Git endpoint can still return 503.
 
@@ -194,18 +221,25 @@ An agent can deliberately fill an allowance even with these limits. Repeated req
 
 When an allowance fills, `broker status` reports `blockedRequests` for that allowance, including the first request that failed to fit. The total includes requests with no identifiable destination. Where available, `recentDestinations` counts requests for the eight most recent distinct repository URLs or validated host names, most recent first. A destination's count starts again if it drops off the list and returns.
 
-Rotation saves these counts in the new file before switching. A failed rotation that leaves the old file in place keeps the counts in memory. An orderly shutdown saves a summary in the active file. Repeated restarts without rotation can exhaust the reserved space, in which case shutdown reports a write failure. A crash can lose counts since the last rotation or restart. Restarting clears the in-memory counts but preserves recorded exhaustion.
+Rotation saves these counts in the new file before switching. A failed rotation that leaves the old file in place keeps the counts in memory. An orderly shutdown saves a summary in the active file. Repeated restarts without rotation can exhaust the reserved space, in which case shutdown reports a write failure. After either a rotation or a successful shutdown summary, the next count starts at zero.
+
+For every request blocked by a full allowance, the gateway saves its total in a 16-byte extended attribute on the active file and syncs it to disk. After a crash the gateway recovers that total and the exhaustion marker. The list of recent destinations starts empty. A completed summary changes the allowance byte count, so the gateway ignores the old total when it reads the file again.
 
 ### Recover Git access
 
 If Git reports an audit failure, run `broker status` and check the `audit` object.
 
-- If `moved: true`, the active file was moved, replaced or deleted. Restore the original file to its configured path to resume logging without restarting. If it is gone, leave the path vacant and rotate while the gateway still has the file open. The gateway copies the records into the archive and creates a new active file. It refuses to overwrite a replacement file. Stopping the gateway first can lose the deleted file's records.
+- If `moved: true`, the active file was moved, replaced or deleted. Restore the original file to its configured path to resume logging without restarting.
+- If the original is gone, leave the path vacant and rotate while the gateway still has the file open. The gateway copies the records into the archive and creates a new active file. It refuses to overwrite a replacement file. Stopping the gateway first can lose the deleted file's records.
+- If an allowance shows `countSyncFailed: true`, check free space, disk errors and support for user extended attributes. The total may be incomplete after a crash. Rotate to save the available counts. The affected requests still fail with 503.
+- If `archiveCheckFailed: true`, check access to the audit directory before relying on `archivePending`.
 - If `directorySyncPending: true`, check whether the filesystem can sync the audit directory. Git requests retry that sync and return 503 while it continues to fail.
 - An audit `problem` blocks Git while DNS and forwarding continue. Check for malformed records, unsupported versions or events, or a file over 16 MiB. The gateway trims an incomplete final line on startup. If a sync fails after a write, it attempts to roll back the append and refuses the request.
 - If no problem or exhausted allowance appears, check free space and write permissions on the audit volume. Once writes succeed again, the next request can proceed without rotation.
 
 ### Rotate the audit file
+
+If `archivePending: true` appears in status, collect the previous file and move it off the audit volume before rotating again. On Proxmox, ask the server administrator to do this. The gateway retains only one archive and never overwrites it.
 
 For an exhausted allowance or an audit `problem`, use `broker rotate-audit` through the management channel. It preserves the previous file and keeps tokens in memory.
 
@@ -214,7 +248,7 @@ podman exec example-gateway \
   prompt-jail-gateway broker rotate-audit /run/prompt-jail/credentials.sock
 ```
 
-The command prints the archive path, which ends in `.previous`. If `archivePending: true` appears in status, have the workstation or server administrator collect the previous file from the audit volume and move it to storage outside that volume before rotating again. On Proxmox this requires the server administrator. The gateway retains only one archive and never overwrites it.
+The command prints the archive path, which ends in `.previous`. If a crash leaves the active path and archive pointing to the same file, startup removes the redundant archive link and resumes appending to the active file.
 
 If the gateway installs a new file but cannot confirm the directory change reached disk, the command prints the archive path and warns on standard error. Check `directorySyncPending` before using Git.
 
@@ -222,6 +256,8 @@ If rotation fails before it prints an archive path, check for an uncollected arc
 
 ### Unattended collection
 
+The credential broker writes its own file on the audit volume. The collector will also need to collect separate files for other runtime events such as refused host names and SSH connections. [Proposed audit handoff](adr/0024-credential-broker-audit-handoff.md)
+
 Before [#22](https://github.com/grauzone-labs/prompt-jail/issues/22) enables unattended use of the credential broker, [#14](https://github.com/grauzone-labs/prompt-jail/issues/14) must provide collection and acknowledgement through the management channel. The collector needs to check `archivePending` and the per-allowance `exhausted` flags, preserve uncollected records and reclaim space after acknowledgement.
 
-The workstation CLI will collect runtime events into its audit log and record operator actions, including token handover, replacement, withdrawal and audit rotation. Today the gateway does not record manual `put`, `delete` or `rotate-audit` commands as operator actions. [ADR 0010](adr/0010-audit-log-from-two-sources.md)
+The workstation CLI will collect runtime events into its audit log and record the developer’s actions, including token handover, replacement, withdrawal and audit rotation. Today the gateway does not record manual `put`, `delete` or `rotate-audit` commands. [ADR 0010](adr/0010-audit-log-from-two-sources.md)

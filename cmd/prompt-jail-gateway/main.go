@@ -90,6 +90,12 @@ Examples:
   # In a gateway container: allow the host names in a file
   prompt-jail-gateway --listen 10.89.0.2 --allow-list /etc/allow-list
 
+  # Enable the Git endpoint on the sandbox's internal network.
+  prompt-jail-gateway --listen 10.89.0.2 \
+      --broker-providers /etc/prompt-jail/git-providers.json \
+      --broker-socket /run/prompt-jail/credentials.sock \
+      --broker-audit /var/log/prompt-jail/git.jsonl
+
 Options:
 %s
 --listen takes an address that the machine or container of the gateway has:

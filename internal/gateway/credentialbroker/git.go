@@ -72,7 +72,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	}
 	if !valid {
 		if b.recordAuditOrRefuse(w, auditEvent{Event: auditInvalidRequest, Host: dest.host}) {
-			http.Error(w, "the credential broker expects a Git smart HTTP request", http.StatusBadRequest)
+			http.Error(w, "the credential broker expects a Git smart HTTP request. Use /git/<host>/<repository-path> without the provider scheme.", http.StatusBadRequest)
 		}
 		return
 	}

@@ -104,7 +104,11 @@ func TestCredentialBrokerRefusesAndAuditsOtherDestinations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body, readErr := io.ReadAll(response.Body)
 	response.Body.Close()
+	if readErr != nil || !strings.Contains(string(body), "/git/<host>/<repository-path>") {
+		t.Error("missing guidance for an unsupported Git remote")
+	}
 	if response.StatusCode != http.StatusBadRequest {
 		t.Errorf("unsupported repository path returned %d, want 400", response.StatusCode)
 	}

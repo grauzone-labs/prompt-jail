@@ -146,6 +146,15 @@ _Avoid_: Injected secret, mounted secret
 The gateway function through which Git in the agent container reaches a connected provider: it checks host and organisation and adds the token.
 _Avoid_: Git broker, Git proxy, token proxy
 
+**Connected Git provider**:
+A Git host and organisation that the credential broker is configured to serve. The connection remains configured when the gateway holds no token.
+
+**Git endpoint**:
+The HTTP address on the gateway that Git in the agent container uses to reach the credential broker.
+
+**Management socket**:
+The private Unix socket inside the gateway through which the gateway commands manage the credential broker.
+
 **Management channel**:
 The path the CLI uses to run commands in a sandbox, copy files in and hand over secrets: the runtime's native exec on the local backends, and SSH through the gateway on Proxmox.
 _Avoid_: Control channel, admin SSH, exec channel
@@ -165,6 +174,12 @@ _Avoid_: SSH (unqualified), management SSH
 **Network pool**:
 The set of isolated networks an administrator creates once on a Proxmox server for prompt-jail to use, one per sandbox or build container.
 _Avoid_: VNet pool, bridge pool
+
+**Audit file**:
+A gateway-owned file of runtime events on the audit volume. The CLI collects these events into the workstation audit log.
+
+**Audit allowance**:
+The space set aside in the credential broker's audit file for one class of events, such as credential use.
 
 **Audit log**:
 The record on the workstation of what happened to and in a sandbox: the CLI's own actions plus the runtime events the gateway wrote and the CLI collected.
