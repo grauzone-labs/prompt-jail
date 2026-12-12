@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -81,7 +82,7 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 		case errors.As(err, &syntax):
 			return config, fmt.Errorf("invalid JSON at byte %d in the access configuration", syntax.Offset)
 		case errors.As(err, &wrongType):
-			return config, fmt.Errorf("invalid JSON value at byte %d in the access configuration", wrongType.Offset)
+			return config, accessValueProblem(wrongType)
 		case strings.HasPrefix(err.Error(), "json: unknown field "):
 			return config, errors.New("the access configuration has an unknown field. See Inbound access in README.md for the supported fields")
 		default:
@@ -103,6 +104,29 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 		return config, errors.New("the access listener and agent container cannot use a gateway egress address")
 	}
 	return config, nil
+}
+
+// accessValueProblem names only known top-level fields. A decoder error
+// can otherwise include a private value or a user-supplied route key.
+func accessValueProblem(err *json.UnmarshalTypeError) error {
+	field, _, _ := strings.Cut(err.Field, ".")
+	var expected string
+	switch field {
+	case "listen", "agent_container", "token":
+		expected = "a JSON string"
+	case "user_facing_ssh":
+		expected = "true or false"
+	case "user_facing_ssh_port":
+		expected = "a whole number from 0 to 65535"
+	case "routes":
+		expected = "a JSON object that maps tool host names to port numbers"
+		if err.Type.Kind() == reflect.Uint16 {
+			expected = "port numbers from 1 to 65535"
+		}
+	default:
+		return fmt.Errorf("invalid JSON value at byte %d in the access configuration", err.Offset)
+	}
+	return fmt.Errorf("invalid JSON value at byte %d in the access configuration. The %s field needs %s.", err.Offset, field, expected)
 }
 
 // checkAccessFileMode checks that the access configuration is an owner-only

@@ -207,6 +207,9 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	defer g.Close()
 	panicStatus = stoppedMessage
 	const retryInbound = "Egress is running. Resolve the error and send SIGHUP to retry inbound access."
+	reportInboundClosed := func(err error) {
+		fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s. %s\n", terminal.Line(fmt.Sprint(err)), retryInbound)
+	}
 	var inbound *access.Server
 	var inboundDone <-chan struct{}
 	announceInbound := func() {
@@ -218,7 +221,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	if o.accessConfig != "" {
 		inbound, err = startOrReloadAccess(o.accessConfig, o.listen, nil)
 		if err != nil {
-			fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s. %s\n", terminal.Line(err.Error()), retryInbound)
+			reportInboundClosed(err)
 		}
 	}
 	defer func() {
@@ -254,7 +257,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 				announceInbound()
 			}
 		case <-inboundDone:
-			fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s\n", terminal.Line(fmt.Sprint(inbound.Err())))
+			reportInboundClosed(inbound.Err())
 			inbound.Close()
 			inbound, inboundDone = nil, nil
 		case <-g.Failed():

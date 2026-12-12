@@ -115,7 +115,7 @@ Run "prompt-jail --help" for usage.
 
 A sandbox runs two containers. The agent runs in the agent container, and its network traffic goes through the gateway beside it. The gateway container runs `prompt-jail-gateway`. For now, running that program directly is the only way to start it. Startup through the `prompt-jail` CLI is planned.
 
-The gateway handles egress, the agent container's outbound traffic, and [inbound access](#inbound-access) from the workstation. For egress, it decides by host name what an agent may reach. It holds an allow-list of host names such as `api.example.com`.
+The gateway handles egress (the agent container's outbound traffic) and [inbound access](#inbound-access) from the workstation. For egress, it decides by host name what an agent may reach. It holds an allow-list of host names such as `api.example.com`.
 
 | The agent container | What the gateway does |
 | --- | --- |
@@ -228,7 +228,7 @@ Each complete access configuration requires `listen`, `agent_container` and `tok
 
 Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes `Authorization` and `Proxy-Authorization` before forwarding and replaces the tool's cache policy with `Cache-Control: no-store`. It issues the Basic challenge itself and suppresses authentication challenges from the tool. A tool can use its own session cookies for authentication.
 
-Route names must end in `.localhost`. They match exactly, ignoring case and a trailing dot. A request to an unknown host gets 404 after authentication. Each tool's service must listen on the agent container's internal address. Use a distinct host name for each sandbox, such as `editor.<sandbox-name>.localhost`. Browsers can share cookies across ports that use the same host name.
+Route names must end in `.localhost`. They match exactly, ignoring case and a trailing dot. A request to a `.localhost` name with no configured route gets 404 after authentication. Requests to other names get 400 before any sign-in challenge. Each tool's service must listen on the agent container's internal address. Use a distinct host name for each sandbox, such as `editor.<sandbox-name>.localhost`. Browsers can share cookies across ports that use the same host name.
 
 #### Try inbound access directly on Linux
 
