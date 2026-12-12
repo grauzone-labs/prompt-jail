@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"syscall"
 	"time"
 )
 
@@ -26,7 +25,7 @@ var ErrConnection = errors.New("could not complete the exchange with the catalog
 // ErrCertificate means the identity of the server or proxy could not be verified.
 var ErrCertificate = errors.New("could not verify the TLS certificate for the catalogue connection")
 
-var errUnavailable = errors.New("could not reach the catalogue server or proxy")
+var errUnavailable = errors.New("could not get a reply from the catalogue server or proxy")
 
 func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.server.URL, nil)
@@ -74,7 +73,7 @@ func connectionError(err error) error {
 	}
 	var network net.Error
 	if errors.Is(err, errUnavailable) || (errors.As(err, &network) && network.Timeout()) ||
-		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || isConnectionReset(err) {
 		return errUnavailable
 	}
 	return ErrConnection

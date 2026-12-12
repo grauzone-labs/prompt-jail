@@ -40,6 +40,12 @@ baseline before using it.
 
 ### Troubleshooting downloads
 
+If the connection drops, look at the message on standard error. A
+warning that the CLI could not get a reply means it used the embedded
+baseline. If you see “could not complete the exchange”, the command
+stopped without listing anything. Check your network and proxy settings
+or use `--offline` to list the baseline.
+
 By default, a build configured with a catalogue server requests the entire
 signed catalogue over HTTPS each time you list components. The CLI uses
 `HTTPS_PROXY` and `NO_PROXY` (or their lowercase forms) for proxy settings.
@@ -52,8 +58,8 @@ the headers arrive, the CLI has the rest of that minute to read the body.
 | --- | --- |
 | The download passes all checks. | The command shows the verified download from the catalogue server. |
 | The server or proxy is unreachable, or the request times out before a reply. | The command shows the embedded baseline. |
-| The TCP connection closes or resets before a reply, for example during the TLS handshake. | The command shows the embedded baseline. |
-| A protocol error interrupts the exchange, such as a plain HTTP reply to an HTTPS request or an HTTP/2 stream reset. | The command fails with exit code 1. |
+| The whole TCP connection closes or resets before a reply, for example during the TLS handshake. | The command shows the embedded baseline. |
+| The server or proxy sends a protocol error, such as an HTTP/2 reset for one request on a shared connection, or replies in plain HTTP to an HTTPS request. | The command fails with exit code 1. |
 | The certificate is invalid, or the catalogue server or proxy returns a redirect or an HTTP error (including 5xx). | The command fails with exit code 1. |
 | The server sends a malformed response, the body is incomplete, the one-minute deadline passes while reading it, or verification fails. | The command fails with exit code 1. |
 
