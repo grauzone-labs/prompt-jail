@@ -101,7 +101,7 @@ Both commands show the catalogue version and where it came from. A regular sourc
 
 A configured build includes a catalogue server URL and a public key for verifying downloads. Run `prompt-jail module list --offline --output json` and check `server_configured` to see whether your build has a server.
 
-By default, a configured build fetches and verifies the catalogue. If the connection fails or times out before a reply, the command warns you and uses the baseline. HTTP errors, protocol errors and failed security checks stop the command. Add `--offline` to skip the download. See the [catalogue guide](docs/catalogue.md) for [download outcomes](docs/catalogue.md#troubleshooting-downloads) and JSON output. The [build guide](docs/catalogue-build.md) includes a local trial.
+By default, a configured build fetches and verifies the catalogue. Add `--offline` to skip the download. The catalogue guide explains [when the CLI uses the baseline](docs/catalogue.md#choosing-the-catalogue-source), [how to resolve download errors](docs/catalogue.md#troubleshooting-downloads) and [what the JSON fields mean](docs/catalogue.md). The [build guide](docs/catalogue-build.md) includes a local trial.
 
 Every command follows the same rules:
 

@@ -44,37 +44,31 @@ baseline before using it.
 
 ### Proxy settings and time limits
 
-By default, a build configured with a catalogue server requests the entire
-signed catalogue over HTTPS each time you list components. The CLI uses
+By default, a configured build requests the entire signed catalogue
+over HTTPS each time you list components. The CLI uses
 `HTTPS_PROXY` and `NO_PROXY` (or their lowercase forms) for proxy settings.
 Connecting, negotiating TLS and waiting for response headers each have
 a separate five-second limit. The whole request, including opening a
 proxy tunnel and downloading the body, has a one-minute deadline. Once
 the headers arrive, the CLI has the rest of that minute to read the body.
 
-### Troubleshooting downloads
+## Troubleshooting downloads
 
-Look at the message on standard error. Explicit `--offline` use and
-builds without a server produce no warning.
+Find the part of the message that matches your terminal output.
+The HTTP status code may differ from the examples.
 
-| What you see | What to do |
+| Message on standard error | What to do |
 | --- | --- |
-| A warning that the list may be out of date | The CLI used the embedded baseline. Check your connection and retry for a current list. |
-| “could not complete the exchange” | Check your network and proxy settings. The server may have cancelled the request or replied in plain HTTP instead of HTTPS. |
-| A certificate error | If your network requires a sign-in, complete it and retry. If the error persists, ask your network administrator to check the certificate. |
-| An HTTP error such as 503 (service unavailable) | Check whether the catalogue server or proxy is down and retry later. |
-| An incomplete reply | Retry on a stable connection. |
-| A rejected signature or catalogue revision | The CLI refused the download. Report the error to the catalogue maintainer. |
+| `could not get a reply from the catalogue server or proxy` | Check your connection and retry for a current list. The warning means you are seeing the embedded baseline. |
+| `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. The server may have cancelled the request or replied in plain HTTP instead of HTTPS. |
+| `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask your network administrator to check the certificate. |
+| `catalogue server returned HTTP 503` or `proxy returned HTTP 503` | The service is temporarily unavailable. Retry later. For other codes, report the code to the catalogue or proxy administrator. |
+| `could not read the complete catalogue response` | Retry on a stable connection. |
+| `catalogue signature rejected because it does not match the catalogue and public key` | Report the failed signature check to the catalogue maintainer. |
+| `is older than embedded version` or `differs from the embedded baseline at version` | Report the version numbers to the catalogue maintainer. |
 
-Only the warning leaves a list on standard output. The errors above
-stop the command with exit code 1. You can still add `--offline` to
-choose the verified baseline.
-
-A connection that closes before a reply, including during the TLS
-handshake that sets up the secure connection, triggers fallback. A
-server that replies with an error or redirects the request has
-answered, so the CLI stops. See the [build guide](catalogue-build.md#download-failures)
-for the precise rules.
+The [build guide](catalogue-build.md#download-failures) explains how
+the CLI handles connection failures and protocol errors.
 
 ## Limits of verification
 

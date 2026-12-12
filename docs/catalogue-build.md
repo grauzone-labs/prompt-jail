@@ -242,9 +242,10 @@ regular source build in `bin/`.
 
 ## Download failures
 
-The list commands warn and use the baseline on DNS or connection failure,
-timeout before headers, or a connection close or TCP reset before headers.
-An HTTP/2 stream reset cancels an individual request and counts as a
-protocol error. Protocol errors, redirects, HTTP errors from the catalogue
-server or proxy, certificate failures and invalid or incomplete downloads
-all stop the command with exit code 1. See [troubleshooting downloads](catalogue.md#troubleshooting-downloads).
+The [offline rule](catalogue.md#choosing-the-catalogue-source) covers
+DNS and dial failures, timeouts before response headers, and connections
+that close or reset before headers arrive, including during the TLS
+handshake. An HTTP/2 stream reset cancels an individual request and
+counts as a protocol error. Redirects and HTTP errors from the server
+or proxy count as replies. See [troubleshooting downloads](catalogue.md#troubleshooting-downloads)
+for the corresponding messages.
