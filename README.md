@@ -485,7 +485,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `CONTEXT.md` | The glossary: the words the project uses for its parts. |
 | `docs/adr` | Architecture decision records. |
 | `docs/catalogue.md` | List components and troubleshoot downloads. |
-| `docs/catalogue-build.md` | Sign a catalogue, replace the source baseline and build a configured CLI. |
+| `docs/catalogue-build.md` | Sign a catalogue, replace the embedded baseline for source builds and build a configured CLI. |
 | `docs/concept` | The concept document. |
 | `docs/definitions.md` | The format of a definition and its preview. |
 | `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |

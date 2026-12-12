@@ -178,7 +178,7 @@ type catalogueFixture struct {
 }
 
 // Tests using this fixture call run with its configured binary because
-// promptJail uses the source baseline and has no catalogue server.
+// promptJail is a source build, so it always uses the embedded baseline.
 func newCatalogueFixture(t *testing.T, embedded []byte) *catalogueFixture {
 	t.Helper()
 	fixture := &catalogueFixture{

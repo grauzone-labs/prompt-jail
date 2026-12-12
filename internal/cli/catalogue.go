@@ -68,10 +68,14 @@ A source build shows "no catalogue server configured" and always uses
 the signed embedded baseline. A configured build downloads the entire
 catalogue unless you use --offline.
 
-If no reply arrives from the server or proxy, the CLI warns and shows
-the baseline, which may be out of date ("fallback": true in JSON).
-Other connection errors stop the command. So do certificate failures,
-HTTP errors, redirects and invalid or incomplete downloads.
+If a hostname lookup or connection attempt fails, or the connection
+closes or times out before a reply, the CLI warns and shows the embedded
+baseline. It may be out of date ("fallback": true in JSON).
+
+The command stops on certificate failures, HTTP errors, redirects and
+invalid or incomplete downloads. A "could not finish the request" error
+also stops the command. Check your network and proxy settings or retry
+with --offline to see the embedded baseline.
 
 Troubleshooting
 %s`, kind, catalogueGuide),

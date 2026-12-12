@@ -5,7 +5,7 @@ For list commands and download errors, see the [catalogue guide](catalogue.md).
 - To try a nonempty catalogue in a repository checkout, [run the local Go test](#try-a-download-with-go).
 - To diagnose a configured build, [verify the baseline offline](#check-the-signed-catalogue-offline), then [check the download](#check-the-download).
 - To publish a revision or configure a new CLI, [start with the signing instructions](#sign-a-catalogue-and-build-the-cli).
-- To update the repository copy, [sign the catalogue](#sign-a-catalogue-and-build-the-cli), then [replace the source baseline](#replace-the-source-baseline).
+- For source builds, [sign the catalogue](#sign-a-catalogue-and-build-the-cli), then [replace the embedded baseline](#replace-the-embedded-baseline-for-source-builds).
 
 ## Try a download with Go
 
@@ -82,7 +82,7 @@ Cosign writes the signature and digest to `bundle.json` (Sigstore bundle format 
 
 Applying `@base64` to the whole document encodes file contents twice. The 16 MiB limit on the decompressed HTTP response leaves less than 9 MiB for raw files.
 
-If you're updating the repository copy, [replace and verify the source baseline](#replace-the-source-baseline) now. That procedure needs no server URL or overlay.
+For source builds, [replace and verify the embedded baseline](#replace-the-embedded-baseline-for-source-builds) now. That procedure needs no server URL or overlay.
 
 ### Check the signed catalogue offline
 
@@ -156,7 +156,7 @@ Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build
 )
 ```
 
-## Replace the source baseline
+## Replace the embedded baseline for source builds
 
 Use the signed `catalogue.json` and independently trusted `cosign.pub` in `catalogue_dir` from [the signing instructions](#sign-a-catalogue-and-build-the-cli). Run the commands from the repository root.
 
@@ -170,7 +170,7 @@ Leave `internal/catalogue/server.json` set to `null`. Replace the baseline with 
 )
 ```
 
-Paste the output into `sourcePublicKey` in `internal/catalogue/client.go`. Keep that value for revisions signed with the same key. After each replacement, verify the source baseline without an overlay.
+Paste the output into `sourcePublicKey` in `internal/catalogue/client.go`. Keep that value for revisions signed with the same key. After each replacement, verify the embedded baseline without an overlay.
 
 ```bash
 go test -count=1 -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalogue
