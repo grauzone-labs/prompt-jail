@@ -29,9 +29,9 @@ var (
 
 // reportGuidance joins the report reference and any next step once.
 // Only text reports precede the diagnostic. JSON fields have no order.
-func (o *globalOptions) reportGuidance(err error, next string) error {
+func reportGuidance(format outputFormat, err error, next string) error {
 	var advice []string
-	if o.output == formatText {
+	if format == formatText {
 		switch {
 		case errors.Is(err, errInspectionFailed):
 			advice = append(advice, "See the details above")
@@ -69,7 +69,13 @@ func (registry prerequisiteRegistry) noChecksHelp() string {
 
 This version has no workstation or backend checks, so readiness is unknown
 for every backend. Neither doctor nor setup can verify your workstation.
-For system requirements, see the backend vendor's official documentation.`
+See the official documentation for your backend.
+  Podman installation
+    https://podman.io/docs/installation
+  WSL Containers
+    https://learn.microsoft.com/en-us/windows/wsl/wsl-container
+  Proxmox VE system requirements
+    https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements`
 }
 
 // inspect returns one backend report per selection, in the same order,

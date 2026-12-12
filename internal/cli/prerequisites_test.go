@@ -640,8 +640,17 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		args := []string{command, "--help"}
 		empty := executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), args)
 		const unavailable = "This version has no workstation or backend checks"
-		if empty.exitCode != 0 || !strings.Contains(empty.stdout, unavailable) || !strings.Contains(empty.stdout, "readiness is unknown") || !strings.Contains(empty.stdout, "official documentation") {
+		if empty.exitCode != 0 || !strings.Contains(empty.stdout, unavailable) || !strings.Contains(empty.stdout, "readiness is unknown") {
 			t.Errorf("%s help should explain why readiness is unknown", command)
+		}
+		for _, guide := range []string{
+			"https://podman.io/docs/installation",
+			"https://learn.microsoft.com/en-us/windows/wsl/wsl-container",
+			"https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements",
+		} {
+			if !strings.Contains(empty.stdout, guide) {
+				t.Errorf("%s help does not point to %s", command, guide)
+			}
 		}
 		checks := prerequisiteChecks{"podman": {checkResult("Tool", backend.PrerequisiteOK, "Present.", "")}}
 		available := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), args)

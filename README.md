@@ -113,7 +113,7 @@ Every command follows the same rules:
 | Ctrl-C | Press Ctrl-C to cancel the command. Press it again to force an immediate exit, which can leave output empty or incomplete in either mode. SIGTERM works the same way, as does Ctrl-Break on Windows. |
 | Exit codes | `0` means success and `1` means failure. `2` means the command line was not understood and nothing ran. Ctrl-C (SIGINT) gives `130`. On Windows, Ctrl-Break also gives `130`. SIGTERM gives `143`. |
 
-For example:
+In these examples, `version` succeeds with exit code 0, `doctor` reports `no_checks` and exits 1, and the mistyped `versio` exits 2.
 
 ```console
 $ pjail version --output json
@@ -131,9 +131,9 @@ Run "prompt-jail --help" for usage.
 
 In text mode, a successful dry run prints the plan on stdout. If a check reports ERROR, the plan goes to stderr. When applying fixes, setup writes the plan and any prompt to stderr.
 
-With `--output json`, setup never prompts. Pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report.
+With `--output json`, setup never prompts. Pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report. An automatic fix is also called a repair. If one fails, setup returns `repair_failed` and exits 1.
 
-If you interrupt the initial checks, the JSON object contains only `error`. Once setup starts applying fixes, an interrupt leaves `shared` and `checks` as `null` because no final results are available. Look in `error.details` for repair errors or restart warnings. Run `prompt-jail setup --help` for the full list of fields.
+If you interrupt the initial checks, the JSON object contains only `error`. Once setup starts applying fixes, an interrupt leaves `shared` and `checks` as `null` because no final results are available. Look in `error.details` for errors from automatic fixes or restart warnings. Run `prompt-jail setup --help` for the full list of fields.
 
 ## The gateway
 
@@ -541,7 +541,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 
 ### Test setup in a Linux terminal
 
-The [terminal test](internal/cli/terminal_linux_test.go) checks that typing `y` before the question cannot approve a fix. It also checks that setup refuses if it cannot clear pending input. The test uses a Linux pseudo-terminal. If it cannot open `/dev/ptmx`, it skips locally and fails on GitHub Actions.
+The [terminal test](internal/cli/terminal_linux_test.go) checks that typing `y` before the question cannot approve a fix. It also checks that setup refuses if it cannot clear pending input. The test uses a Linux pseudo-terminal. If `/dev/ptmx` cannot be opened, Go skips the test unless `CI` is true (for example, `CI=true` or `CI=1`) or `GITHUB_ACTIONS=true`. In those environments, a missing terminal fails the test.
 
 ```sh
 go test -count=1 -v -run '^TestSetupDiscardsInputBeforeAsking$' ./internal/cli
@@ -558,7 +558,7 @@ PROMPT_JAIL_INTERRUPT_TEST=manual-setup-twice-text "$tmp/cli.test" -test.run='^T
 echo "Exit code $?"
 ```
 
-The first run reports an applied fix, an interrupted fix and a skipped fix. The second asks for another Ctrl-C while the repair is stopping. It exits immediately with a warning that a fix may be incomplete.
+The first run reports an applied fix, an interrupted fix and a skipped fix. The second asks for another Ctrl-C while the repair is stopping. It exits immediately with a warning that a fix may be incomplete. After both runs, use `rm "$tmp/cli.test"` and `rmdir "$tmp"` in the same shell to remove the test binary and its temporary directory.
 
 ## Layout
 

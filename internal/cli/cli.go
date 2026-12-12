@@ -118,7 +118,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -166,33 +165,13 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 	root.SetArgs(args)
 	root.SetOut(&out)
 	root.SetErr(stderr)
-	err := state.execute(ctx, root, words)
+	err := executeCommand(root, words, &state)
 	return publishResult(stdout, stderr, &out, state.jsonOutput.Load(), err)
 }
 
-// execute resolves cancellation before publishing anything. Even a panic
-// during shutdown must preserve the signal status and the setup report.
-func (state *interruptState) execute(ctx context.Context, root *cobra.Command, words []string) (err error) {
-	defer func() {
-		crash := recover()
-		cause := context.Cause(ctx)
-		if cause == nil {
-			if crash != nil {
-				panic(crash) // Use run's normal panic diagnostic.
-			}
-			return
-		}
-		if crash != nil {
-			// A panic payload can contain sensitive input.
-			cause = fmt.Errorf("%w. An internal error occurred while stopping. %s", cause, commandline.BugReport)
-		}
-		err = cause
-		// Only the command goroutine registers and invokes this callback.
-		// The signal listener never reads the plan or its outcomes.
-		if state.buildError != nil {
-			err = state.buildError(cause)
-		}
-	}()
+// executeCommand runs the selected command and resolves cancellation before publication.
+func executeCommand(root *cobra.Command, words []string, state *interruptState) (err error) {
+	defer state.resolveInterrupt(root.Context(), &err)
 
 	if err := rejectTestOptions(root, words); err != nil {
 		return err

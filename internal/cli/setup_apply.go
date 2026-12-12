@@ -55,7 +55,7 @@ func (r *setupRun) apply(ctx context.Context) error {
 		step.Outcome = fixInterrupted
 		err := repair.apply(ctx)
 		if err != nil {
-			r.repairDiagnostic = fmt.Errorf("The fix for %q reported: %w", step.Check, err)
+			r.repairDiagnostic = fmt.Errorf("the fix for %q reported: %w", step.Check, err)
 		}
 		if cause := context.Cause(ctx); cause != nil {
 			return cause

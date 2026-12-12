@@ -152,13 +152,13 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	run := newSetupRun(observed)
 	if options.dryRun {
 		if err := initial.inspectionFailure(); err != nil {
-			return &failedReport{options.reportGuidance(err, ""), run.plan}
+			return &failedReport{reportGuidance(options.output, err, ""), run.plan}
 		}
 		return options.print(cmd.OutOrStdout(), run.plan)
 	}
 
 	var applyErr error
-	if len(run.repairs) > 0 {
+	if run.plan.hasAutomaticSteps() {
 		if options.output == formatText {
 			if err := printReport(cmd.ErrOrStderr(), run.plan); err != nil {
 				return fmt.Errorf("show setup plan: %w", err)
@@ -177,7 +177,11 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 			return err
 		}
 	}
-	return options.completeSetup(cmd.OutOrStdout(), run.plan, observed, applyErr)
+	report, err := run.plan.complete(observed, applyErr, options.output)
+	if err != nil {
+		return &failedReport{err, report}
+	}
+	return options.print(cmd.OutOrStdout(), report)
 }
 
 type setupPlan struct {

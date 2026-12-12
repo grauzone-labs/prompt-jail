@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"io"
 	"strings"
 
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
@@ -25,24 +24,24 @@ type interruptedSetupReport struct {
 	restartStatus
 }
 
-// completeSetup reports the final inspection, even when a repair failed.
-func (options *globalOptions) completeSetup(out io.Writer, plan setupPlan, observed setupInspection, applyErr error) error {
+// complete reports the final inspection, even when a repair failed.
+func (p setupPlan) complete(observed setupInspection, applyErr error, format outputFormat) (setupResult, error) {
 	report := setupResult{
-		setupPlan: plan, setupInspection: observed,
-		restartStatus: plan.restarts(), applyFailed: applyErr != nil,
+		setupPlan: p, setupInspection: observed,
+		restartStatus: p.restarts(), applyFailed: applyErr != nil,
 	}
 	if report.RestartRequired {
 		report.markPendingRestarts()
 	}
 	if applyErr != nil {
-		applyErr = fmt.Errorf("%w. Resolve the error, then run %q again to retry available fixes", applyErr, backendCommand("setup", plan.Backend))
-		return &failedReport{withCode(codeRepairFailed, applyErr), report}
+		applyErr = fmt.Errorf("%w. Resolve the error, then run %q again to retry available fixes", applyErr, backendCommand("setup", p.Backend))
+		return report, withCode(codeRepairFailed, applyErr)
 	}
 	all := report.setupInspection.report().findings()
 	if err := all.setupFailure(); err != nil {
 		var next string
-		if plan.hasNewRepair(report.setupInspection) {
-			preview := setupPreviewCommand(plan.Backend)
+		if p.hasNewRepair(report.setupInspection) {
+			preview := setupPreviewCommand(p.Backend)
 			report.previewAfterRestart = report.RestartRequired
 			if report.previewAfterRestart {
 				next = fmt.Sprintf("Restart your workstation, then preview remaining fixes with %q", preview)
@@ -50,9 +49,9 @@ func (options *globalOptions) completeSetup(out io.Writer, plan setupPlan, obser
 				next = fmt.Sprintf("Preview remaining fixes with %q", preview)
 			}
 		}
-		return &failedReport{options.reportGuidance(err, next), report}
+		return report, reportGuidance(format, err, next)
 	}
-	return options.print(out, report)
+	return report, nil
 }
 
 // Only a matching unmet prerequisite can be waiting for a restart.

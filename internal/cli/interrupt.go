@@ -48,6 +48,29 @@ func onInterrupt(ctx context.Context, buildError func(error) error, forcedAdvice
 	}
 }
 
+// resolveInterrupt runs on return from executeCommand. It preserves the
+// signal status and any setup report even if a repair panics while stopping.
+func (state *interruptState) resolveInterrupt(ctx context.Context, result *error) {
+	crash := recover()
+	cause := context.Cause(ctx)
+	if cause == nil {
+		if crash != nil {
+			panic(crash) // Use run's normal panic diagnostic.
+		}
+		return
+	}
+	if crash != nil {
+		// A panic payload can contain sensitive input.
+		cause = fmt.Errorf("%w. An internal error occurred while stopping. %s", cause, commandline.BugReport)
+	}
+	*result = cause
+	// Only the command goroutine registers and invokes this callback.
+	// The signal listener never reads the plan or its outcomes.
+	if state.buildError != nil {
+		*result = state.buildError(cause)
+	}
+}
+
 type interruption struct{ status int }
 
 func (e *interruption) Error() string { return "interrupted" }
