@@ -28,9 +28,9 @@ type server struct {
 // baseline. They have no catalogue server and never download revisions.
 const sourcePublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmMjSFW2yF2RwKqYdXYhJvG6Kze8vcxdDYdj8zj/2HpqGEi5fvwuc4FWdu0zyePwJdyxp8Iuvmw1g3EfppsQ2bQ=="
 
-// ErrRemote identifies a failed attempt to use a catalogue download after
+// ErrDownload identifies a failed attempt to use a catalogue download after
 // the embedded baseline passed verification.
-var ErrRemote = errors.New("catalogue download failed")
+var ErrDownload = errors.New("catalogue download failed")
 
 // Options selects how to obtain the catalogue.
 type Options struct {
@@ -107,7 +107,7 @@ func (c client) load(ctx context.Context) (Revision, error) {
 		err = checkRevisionOrder(remote, embedded)
 	}
 	if err != nil {
-		return Revision{}, fmt.Errorf("%w: %w", ErrRemote, err)
+		return Revision{}, fmt.Errorf("%w: %w", ErrDownload, err)
 	}
 	remote.source = Remote
 	return remote, nil

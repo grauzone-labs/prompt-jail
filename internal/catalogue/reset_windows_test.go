@@ -20,7 +20,7 @@ func TestCatalogueFallsBackOnWinsockResetBeforeHeaders(t *testing.T) {
 		t.Fatalf("got %q, %v, want fallback", r.Source(), err)
 	}
 	c.options.AllowFallback = false
-	if _, err := c.load(t.Context()); !errors.Is(err, ErrRemote) {
+	if _, err := c.load(t.Context()); !errors.Is(err, ErrDownload) {
 		t.Fatalf("got %v, want a download error without automatic fallback", err)
 	}
 }

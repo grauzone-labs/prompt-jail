@@ -224,7 +224,7 @@ func TestCatalogueRequiresOptInForAutomaticFallback(t *testing.T) {
 		}),
 	}
 	r, err := c.load(t.Context())
-	if !errors.Is(err, ErrRemote) || !errors.Is(err, ErrUnavailable) || r.Source() == Fallback {
+	if !errors.Is(err, ErrDownload) || !errors.Is(err, ErrUnavailable) || r.Source() == Fallback {
 		t.Fatalf("got %q, %v, want an outage reported without automatic fallback", r.Source(), err)
 	}
 }
@@ -471,7 +471,7 @@ func TestCatalogueChecksHTTP2RepliesAndRejectsStreamResets(t *testing.T) {
 		{"/unavailable", "HTTP 503"},
 	} {
 		c := testClient(server.URL+tc.path, transport)
-		if _, err := c.load(t.Context()); !errors.Is(err, ErrRemote) || !strings.Contains(err.Error(), tc.want) {
+		if _, err := c.load(t.Context()); !errors.Is(err, ErrDownload) || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v, want a download error containing %q", tc.path, err, tc.want)
 		}
 	}
@@ -489,7 +489,7 @@ func TestCatalogueRejectsRedirectsAndHTTPFailures(t *testing.T) {
 			t.Cleanup(server.Close)
 			c := testClient(server.URL, server.Client().Transport)
 			_, err := c.load(t.Context())
-			if !errors.Is(err, ErrRemote) || !strings.Contains(err.Error(), fmt.Sprintf("HTTP %d", status)) {
+			if !errors.Is(err, ErrDownload) || !strings.Contains(err.Error(), fmt.Sprintf("HTTP %d", status)) {
 				t.Fatalf("got %v, want HTTP %d error", err, status)
 			}
 		})
@@ -527,7 +527,7 @@ func TestCatalogueFallsBackOnlyWhenTheProxyCannotBeReached(t *testing.T) {
 			c := testClient("https://127.0.0.1/catalogue", transport)
 			revision, err := c.load(t.Context())
 			if tc.status != 0 {
-				if !errors.Is(err, ErrRemote) || !strings.Contains(err.Error(), fmt.Sprintf("proxy returned HTTP %d", tc.status)) {
+				if !errors.Is(err, ErrDownload) || !strings.Contains(err.Error(), fmt.Sprintf("proxy returned HTTP %d", tc.status)) {
 					t.Fatalf("got %v, want proxy HTTP %d error", err, tc.status)
 				}
 				return

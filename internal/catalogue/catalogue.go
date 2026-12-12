@@ -73,14 +73,14 @@ type definitionDocument struct {
 	Files map[string][]byte `json:"files"`
 }
 
-// InvalidDefinition identifies a definition that failed validation in a
+// InvalidDefinitionError identifies a definition that failed validation in a
 // signed catalogue. Keep individual problems available for CLI diagnostics.
-type InvalidDefinition struct {
+type InvalidDefinitionError struct {
 	Position int // One-based position in the definitions array.
 	Problems []definition.Problem
 }
 
-func (e *InvalidDefinition) Error() string {
+func (e *InvalidDefinitionError) Error() string {
 	return fmt.Sprintf("catalogue definition %d is invalid", e.Position)
 }
 
@@ -155,7 +155,7 @@ func parse(data []byte) (Revision, error) {
 		def, err := definition.Parse([]byte(doc.YAML))
 		var invalid *definition.InvalidError
 		if errors.As(err, &invalid) {
-			return Revision{}, &InvalidDefinition{Position: i + 1, Problems: invalid.Problems}
+			return Revision{}, &InvalidDefinitionError{Position: i + 1, Problems: invalid.Problems}
 		}
 		if err != nil {
 			return Revision{}, err
@@ -200,7 +200,9 @@ func checkFiles(paths []string, files map[string][]byte) error {
 		}
 		// Extra keys have never passed the definition path checks.
 		// Avoid printing unbounded text or possible URL credentials.
-		if len(path) > 80 || strings.ContainsAny(path, ":?#@") {
+		const maxDisplayedPathBytes = 80
+		const urlDelimiters = ":?#@"
+		if len(path) > maxDisplayedPathBytes || strings.ContainsAny(path, urlDelimiters) {
 			return errors.New("the catalogue contains a file that no step references")
 		}
 		return fmt.Errorf("no step references the file %q", path)

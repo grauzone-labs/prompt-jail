@@ -106,7 +106,7 @@ Troubleshooting
 
 func catalogueError(err error) error {
 	report := &detailedError{summary: err.Error()}
-	var invalid *catalogue.InvalidDefinition
+	var invalid *catalogue.InvalidDefinitionError
 	if errors.As(err, &invalid) {
 		summary := fmt.Sprintf("%s (%s reported):", err, counted(len(invalid.Problems), "problem"))
 		report = definitionProblems(summary, invalid.Problems)
@@ -117,7 +117,7 @@ func catalogueError(err error) error {
 	if errors.Is(err, catalogue.ErrCertificate) {
 		report.details = append(report.details, "If your network requires you to sign in, do so before retrying")
 	}
-	if errors.Is(err, catalogue.ErrRemote) {
+	if errors.Is(err, catalogue.ErrDownload) {
 		report.details = append(report.details, "Retry with --offline to use the verified embedded baseline")
 	}
 	return report
