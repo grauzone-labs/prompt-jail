@@ -6,18 +6,18 @@ status: proposed
 
 [ADR 0021](0021-signed-catalogue-published-separately-with-gated-bumps.md) calls for a signed catalogue that also works offline. Changing a lockfile or a file named by a definition can change an install even when the YAML stays the same. Sign one catalogue document containing the YAML and every named file, and verify both downloads and the embedded baseline against the same ECDSA P-256 public key included in the CLI.
 
+ADR 0021 says the binary embeds only the trust root and the baseline. This proposal also embeds the catalogue server URL in configured builds. The URL tells the CLI where to fetch the catalogue. It grants no authority to sign it.
+
 ADR 0021 calls the embedded baseline a “baseline snapshot”. The [glossary](../../CONTEXT.md) reserves “snapshot” for saved sandbox state, so this proposal uses “embedded baseline” for the same signed catalogue copy.
 
 [ADR 0019](0019-definitions-are-declarative-yaml-with-typed-steps.md) makes the definition the unit of trust. The catalogue signature covers each definition together with its files. The CLI verifies the whole document before it offers any definition. A YAML file copied out of the catalogue carries no separate signature.
 
 ## Considered options
 
-This proposal rejects the following alternatives.
-
-- **Sign each definition's YAML alone.** A changed file beside it would still pass.
-- **Sign a list of file digests and fetch the files separately.** This reduces download size for listing, but requires additional requests and a way to keep all the verified files together for offline use.
-- **Trust a public key supplied by the catalogue server.** Anyone who could replace a download could also supply a matching key. The build pins the key independently so that control of the server alone cannot authorise changes.
-- **Require a transparency log.** A log could provide independent evidence of publication. A pinned key lets the CLI verify a keyed Cosign signature offline without a second trust root. The CLI ignores log entries, timestamps and key hints in the bundle.
+- **Sign each definition's YAML alone.** Rejected. A changed file beside it would still pass.
+- **Sign a list of file digests and fetch the files separately.** Rejected. This reduces download size for listing, but requires additional requests and a way to keep all the verified files together for offline use.
+- **Trust a public key supplied by the catalogue server.** Rejected. Anyone who could replace a download could also supply a matching key. The build pins the key independently so that control of the server alone cannot authorise changes.
+- **Require a transparency log.** Rejected. A log could provide independent evidence of publication. A pinned key lets the CLI verify a keyed Cosign signature offline without a second trust root. The CLI ignores log entries, timestamps and key hints in the bundle.
 
 ## Consequences
 

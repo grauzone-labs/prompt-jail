@@ -24,9 +24,9 @@ func TestCatalogueGuideMatchesJSONOutput(t *testing.T) {
 	if len(blocks) != 1 {
 		t.Fatalf("got %d JSON examples, want one", len(blocks))
 	}
-	got := promptJail(t, "module", "list", "--output", "json")
+	got := promptJail(t, "module", "list", "--offline", "--output", "json")
 	if got != (invocation{stdout: blocks[0]}) {
-		t.Errorf("prompt-jail module list --output json = %v, guide shows %q", got, blocks[0])
+		t.Errorf("prompt-jail module list --offline --output json = %v, guide shows %q", got, blocks[0])
 	}
 }
 
@@ -77,9 +77,10 @@ var catalogueListCommands = []struct {
 }
 
 func TestAgentListRequiresAvailable(t *testing.T) {
+	const message = `agent list requires --available. Run "prompt-jail agent list --available" to see the catalogue.`
 	for _, args := range [][]string{{"agent", "list"}, {"agent", "list", "--available=false"}} {
 		out := promptJail(t, args...)
-		if out.exitCode != 2 || out.stdout != "" || !strings.Contains(out.stderr, "agent list requires --available") {
+		if out.exitCode != 2 || out.stdout != "" || !strings.Contains(out.stderr, message) {
 			t.Errorf("prompt-jail %q = %v, want usage error about --available", args, out)
 		}
 	}

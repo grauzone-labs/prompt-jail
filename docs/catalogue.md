@@ -5,10 +5,14 @@ workstation to see available agents or modules. Neither command lists tools.
 You can do this before creating a sandbox. The commands show the catalogue
 version and source, then the name, version and description of each match.
 
-The regular source build uses a signed copy of the catalogue included in
-the program, called the **embedded baseline**. The initial baseline is empty.
-For example, `prompt-jail module list --output json` prints the following
-in a source build.
+A **source build** uses the repository defaults. It has no catalogue
+server and reads the signed copy in the program, called the **embedded
+baseline**. The initial baseline is empty. A **configured build** includes
+a server URL and the public key for verifying catalogue downloads.
+
+To check your build without contacting a server, run
+`prompt-jail module list --offline --output json`. Look for
+`server_configured`. A source build prints the following result.
 
 ```json
 {"source":"embedded","catalogue_version":1,"server_configured":false,"fallback":false,"modules":[]}
@@ -52,7 +56,10 @@ the headers arrive, the CLI has the rest of that minute to read the body.
 
 If the connection drops, look at the message on standard error. A
 warning that the CLI could not get a reply means it used the embedded
-baseline. If you see “could not complete the exchange”, the command
+baseline. The result on standard output still has the same format.
+Explicit `--offline` use and builds without a server produce no warning.
+
+If you see “could not complete the exchange”, the command
 stopped without listing anything. Check your network and proxy settings
 or use `--offline` to list the baseline.
 
@@ -60,20 +67,15 @@ or use `--offline` to list the baseline.
 | --- | --- |
 | The download passes all checks. | The command shows the verified download from the catalogue server. |
 | The server or proxy is unreachable, or the request times out before a reply. | The command shows the embedded baseline. |
-| The whole TCP connection closes or resets before a reply, for example during the TLS handshake. | The command shows the embedded baseline. |
-| The server or proxy sends a protocol error, such as an HTTP/2 reset for one request on a shared connection, or replies in plain HTTP to an HTTPS request. | The command fails with exit code 1. |
-| The certificate is invalid, or the catalogue server or proxy returns a redirect or an HTTP error (including 5xx). | The command fails with exit code 1. |
-| The server sends a malformed response, the body is incomplete, the one-minute deadline passes while reading it, or verification fails. | The command fails with exit code 1. |
+| The connection closes before a reply, even while the CLI is setting up a secure connection. | The command shows the embedded baseline. |
+| The server cancels just the catalogue request while keeping the connection open, or sends a plain HTTP reply to an HTTPS request. | The command fails with exit code 1. |
+| The certificate is invalid, or the server or proxy redirects the request or returns an HTTP error such as 503 (service unavailable). | The command fails with exit code 1. |
+| The reply is malformed or incomplete, reading it takes longer than the time limit, or verification fails. | The command fails with exit code 1. |
 
 A certificate error means the CLI reached a server or proxy but could
 not verify its identity. On a network that requires a sign-in, complete
 that step and retry. To use the verified embedded baseline without
 connecting, add `--offline`.
-
-If a download attempt falls back to the baseline, the command also warns
-on standard error that the list may be out of date. The result on standard
-output still has the same format. Explicit `--offline` use and builds
-without a catalogue server skip the request and produce no warning.
 
 ## Limits of verification
 
@@ -123,13 +125,36 @@ explains the signature coverage, trust root and limits of offline use.
 [Catalogue publication](https://github.com/grauzone-labs/prompt-jail/issues/45)
 and [release automation](https://github.com/grauzone-labs/prompt-jail/issues/57)
 are planned. The following manual example uses Bash on Linux, Go,
-Cosign 3.1.6, OpenSSL and jq.
-Run it from the repository root with `catalogue_dir` set to the absolute
-path of a private working directory outside the repository. Put the
-catalogue document in `document.json` there and supply an ECDSA P-256
-Cosign key pair as `cosign.key` and `cosign.pub`. Reserve this key pair for
-signing catalogues only. For a local trial, generate
-a disposable pair with `cosign generate-key-pair` in that directory.
+Cosign 3.1.6, OpenSSL 3 and jq. Run the commands from the repository root.
+
+### Prepare a document and key
+
+For a release, set `catalogue_dir` to the absolute path of a private
+working directory outside the repository. Put the catalogue document
+in `document.json` there and supply an ECDSA P-256 Cosign key pair as
+`cosign.key` and `cosign.pub`. Reserve this key pair for signing catalogues
+only. Set `catalogue_url` to the direct HTTPS URL for `catalogue.json`.
+
+For a local trial, use the following disposable key and example module
+instead. Keep this terminal open for the signing and build steps.
+
+```sh
+catalogue_dir=$(mktemp -d)
+catalogue_url=https://127.0.0.1:8443/catalogue.json
+(
+  set -e
+  cd "${catalogue_dir:?}"
+  cosign generate-key-pair
+  cat > document.json <<'EOF'
+{"schema":1,"version":1,"definitions":[
+  {"yaml":"schema: 1\nkind: module\nname: example\nversion: '1'\ndescription: Local example module\n"}
+]}
+EOF
+)
+printf 'catalogue_dir=%q\n' "$catalogue_dir"
+```
+
+### Sign the document
 
 Cosign's default signing configuration can contact public services,
 including the Rekor transparency log. This example creates a local
@@ -153,13 +178,13 @@ The `catalogue` field in `catalogue.json` holds the exact signed bytes
 in base64 and `bundle` holds the signature bundle. Keep the signing key
 private.
 
-Set `catalogue_url` to the direct HTTPS URL where you will serve
-`catalogue.json`. A release needs the URL, the public key and a
-signed baseline. The example uses one Go build overlay to
-supply all three. It takes the key from the local key pair independently
-of the catalogue server. Both the embedded baseline and every download
-must verify with that key. A mismatch with the baseline makes both list
-commands fail, even with `--offline`.
+### Check the revision and build the CLI
+
+A release needs the URL, the public key and a signed baseline. The
+example uses one Go build overlay to supply all three. Take the key
+from the local key pair independently of the catalogue server. Both the
+embedded baseline and every download must verify with that key. A key
+mismatch makes both list commands fail, even with `--offline`.
 
 The overlay replaces two build inputs. The first, `server.json`, contains
 the URL and the base64-encoded DER public key. The second, `baseline.json`,
@@ -167,9 +192,10 @@ is a copy of the signed response. Before building, run the focused test
 with the same overlay on the build machine. It requires a configured
 catalogue server and checks the signed baseline offline. It reports the
 size of the complete signed response and how many bytes remain before
-the size limit. Run this check before publishing each revision, even
-when the CLI itself is unchanged. The final command verifies the
-configuration and version in the built CLI.
+the size limit.
+
+Before publishing each new revision, use its signed `catalogue.json`
+as the overlay's `baseline.json` and run the following check.
 
 ```sh
 (
@@ -188,6 +214,15 @@ configuration and version in the built CLI.
   PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1 go test -v -count=1 \
     -overlay "$catalogue_dir/overlay.json" \
     -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalogue
+)
+```
+
+If you are building a CLI, use the same overlay to build the binary
+and verify its configuration and version.
+
+```sh
+(
+  set -eo pipefail
   go build -overlay "$catalogue_dir/overlay.json" -o bin/ ./cmd/prompt-jail
   bin/prompt-jail module list --offline --output json |
     jq -e --slurpfile doc "$catalogue_dir/document.json" \
@@ -195,9 +230,11 @@ configuration and version in the built CLI.
 )
 ```
 
-Once the offline checks pass, serve only `catalogue.json` at that URL
-with HTTP 200. Before distributing the CLI, run this check from the
-repository root. It fails if the built CLI cannot download and verify
+For a local trial, continue with [Try a download on loopback](#try-a-download-on-loopback).
+
+For a release, serve only `catalogue.json` at the configured URL with
+HTTP 200. Before distributing the CLI, run this check from the repository
+root. It fails if the built CLI cannot download and verify
 the published revision, including when a mistyped host causes fallback.
 
 ```sh
@@ -209,11 +246,7 @@ the published revision, including when a mistyped host causes fallback.
 )
 ```
 
-For a local trial, stop the test server and run
-`bin/prompt-jail module list --output json` again. Expect a warning on
-standard error and `"source":"embedded"` with `"fallback":true` in JSON.
-With `--offline`, the same source appears without a warning and
-`fallback` is `false`.
+### Replace the source baseline
 
 The overlay leaves the regular source build unchanged. Its `server.json`
 contains `null`, so it never contacts a catalogue server. To replace the
@@ -222,3 +255,45 @@ Discard the private key after signing this source baseline. Update both
 `internal/catalogue/baseline.json` and `sourcePublicKey` in
 `internal/catalogue/client.go` together. Use the same signed response
 and base64-encoded DER public key formats as in the example above.
+
+### Try a download on loopback
+
+After building with the loopback URL above, use a second terminal
+on the same Linux machine. Set `catalogue_dir` there to the same absolute
+path as before. The following example uses OpenSSL 3 to serve a single
+request on port 8443. Only the signed catalogue goes in the directory
+served over HTTPS. Both private keys stay outside it.
+
+```sh
+(
+  set -e
+  umask 077
+  cd "${catalogue_dir:?Set catalogue_dir to the working directory}"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -noenc -days 1 -subj /CN=localhost -addext "subjectAltName=IP:127.0.0.1" \
+    -keyout trial.key -out trial.crt
+  site=$(mktemp -d "$catalogue_dir/site.XXXXXXXX")
+  trap 'rm -f -- "$site/catalogue.json"; rmdir -- "$site"' EXIT
+  cp catalogue.json "$site/"
+  cd "$site"
+  openssl s_server -accept 127.0.0.1:8443 -naccept 1 -WWW \
+    -cert "$catalogue_dir/trial.crt" -key "$catalogue_dir/trial.key"
+)
+```
+
+Wait for `ACCEPT`. In the first terminal, run the following command
+from the repository root. It trusts the trial certificate for this
+invocation only.
+
+```sh
+SSL_CERT_FILE="$catalogue_dir/trial.crt" bin/prompt-jail module list --output json
+```
+
+Expect the `example` module, `"source":"remote"` and `"fallback":false`.
+After the server exits, repeat the command. Expect a warning on standard error and
+`"source":"embedded"` with `"fallback":true`. With `--offline`, the same
+source appears without a warning and `fallback` is `false`.
+
+When you finish the local trial, remove the temporary working directory
+and its disposable keys. Rebuild without the overlay to restore the
+regular source build in `bin/`.

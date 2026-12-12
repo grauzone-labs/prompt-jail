@@ -32,7 +32,7 @@ does not yet show installed agents.`,
 			return err
 		}
 		if !available {
-			return newUsageError(cmd, "agent list requires --available. Run prompt-jail agent list --available to see the catalogue")
+			return newUsageError(cmd, `agent list requires --available. Run "prompt-jail agent list --available" to see the catalogue.`)
 		}
 		return nil
 	}

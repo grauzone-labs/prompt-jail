@@ -97,9 +97,11 @@ prompt-jail agent list --available
 prompt-jail module list
 ```
 
-Both commands show the catalogue version and where it came from. The regular source build reads the signed copy in the program, called the embedded baseline. The initial baseline is empty.
+Both commands show the catalogue version and where it came from. A regular source build uses the repository defaults. It has no catalogue server and reads the signed copy in the program, called the embedded baseline. The initial baseline is empty.
 
-A configured build fetches and verifies the catalogue. If the connection fails or times out before a reply, the command warns you and uses the baseline. HTTP errors, protocol errors and failed security checks stop the command. Add `--offline` to skip the download. See the [catalogue guide](docs/catalogue.md) for [download outcomes](docs/catalogue.md#troubleshooting-downloads), JSON output and build instructions.
+A configured build includes a catalogue server URL and a public key for verifying downloads. Run `prompt-jail module list --offline --output json` and check `server_configured` to see whether your build has a server.
+
+By default, a configured build fetches and verifies the catalogue. If the connection fails or times out before a reply, the command warns you and uses the baseline. HTTP errors, protocol errors and failed security checks stop the command. Add `--offline` to skip the download. See the [catalogue guide](docs/catalogue.md) for [download outcomes](docs/catalogue.md#troubleshooting-downloads), JSON output and build instructions.
 
 Every command follows the same rules:
 
