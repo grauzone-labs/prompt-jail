@@ -24,6 +24,10 @@ type Step interface {
 	// so that its fields cannot say what it installs or changes. A preview
 	// highlights such a step.
 	FreeForm() bool
+	// Clone returns an independent copy of the step.
+	Clone() Step
+	// RequiredFiles lists the paths this step reads from the definition folder.
+	RequiredFiles() []string
 }
 
 // RequiredFiles lists the relative paths that typed steps read from the
@@ -31,16 +35,7 @@ type Step interface {
 func (d *Definition) RequiredFiles() []string {
 	var paths []string
 	for _, step := range d.Steps {
-		switch s := step.(type) {
-		case NpmStep:
-			paths = append(paths, s.Lockfile)
-		case PipStep:
-			paths = append(paths, s.Lockfile)
-		case FilesStep:
-			for _, file := range s.Files {
-				paths = append(paths, file.From)
-			}
-		}
+		paths = append(paths, step.RequiredFiles()...)
 	}
 	return sortedOnce(paths)
 }
@@ -149,6 +144,35 @@ func (NpmStep) FreeForm() bool      { return false }
 func (PipStep) FreeForm() bool      { return false }
 func (FilesStep) FreeForm() bool    { return false }
 func (RunStep) FreeForm() bool      { return true }
+
+func (s PackagesStep) Clone() Step {
+	s.Packages = slices.Clone(s.Packages)
+	return s
+}
+
+func (s FilesStep) Clone() Step {
+	s.Files = slices.Clone(s.Files)
+	return s
+}
+
+func (s DownloadStep) Clone() Step { return s }
+func (s NpmStep) Clone() Step      { return s }
+func (s PipStep) Clone() Step      { return s }
+func (s RunStep) Clone() Step      { return s }
+
+func (PackagesStep) RequiredFiles() []string { return nil }
+func (DownloadStep) RequiredFiles() []string { return nil }
+func (RunStep) RequiredFiles() []string      { return nil }
+func (s NpmStep) RequiredFiles() []string    { return []string{s.Lockfile} }
+func (s PipStep) RequiredFiles() []string    { return []string{s.Lockfile} }
+
+func (s FilesStep) RequiredFiles() []string {
+	paths := make([]string, len(s.Files))
+	for i, file := range s.Files {
+		paths[i] = file.From
+	}
+	return paths
+}
 
 // defaultMode is the mode of a placed file whose step names none: the owner
 // may write the file, everyone may read it, nobody may run it.

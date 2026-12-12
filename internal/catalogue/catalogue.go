@@ -4,15 +4,12 @@
 package catalogue
 
 import (
-	"context"
 	"crypto/sha256"
-	_ "embed"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 
@@ -31,8 +28,10 @@ const (
 type Revision struct {
 	Version uint64
 	Source  Source
-	entries []Entry
-	digest  [sha256.Size]byte
+	// Fallback is true only when an attempted download was unavailable.
+	Fallback bool
+	entries  []Entry
+	digest   [sha256.Size]byte
 }
 
 // List returns the summaries for kind sorted by component name.
@@ -40,7 +39,7 @@ func (r Revision) List(kind definition.Kind) []Summary {
 	var summaries []Summary
 	for _, entry := range r.entries {
 		if d := entry.parsed; d.Kind == kind {
-			summaries = append(summaries, Summary{Kind: d.Kind, Name: d.Name, Version: d.Version, Description: d.Description})
+			summaries = append(summaries, Summary{Name: d.Name, Version: d.Version, Description: d.Description})
 		}
 	}
 	return summaries
@@ -59,73 +58,6 @@ func (r Revision) Lookup(kind definition.Kind, name string) (Entry, bool) {
 type definitionDocument struct {
 	YAML  string            `json:"yaml"`
 	Files map[string][]byte `json:"files"`
-}
-
-//go:embed baseline.json
-var baseline []byte
-
-// The initial empty catalogue ships with a one-use key. Only source builds
-// without a server use this public key. The private key was discarded.
-const sourcePublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELWxZNdoqUaAoxcfwrd3Bm8ZaZcMXw8Hi5yyNkuYcoB+LRgOELEaXX6LpqWaj7VZ3K7w41H7NpMyh2893uLJAXg=="
-
-// ErrRemote identifies a failed attempt to use the remote catalogue after
-// the embedded baseline passed verification.
-var ErrRemote = errors.New("remote catalogue was not used")
-
-// Load verifies the embedded baseline and, in a configured build, tries to
-// fetch the catalogue over HTTPS. Both use the same pinned public key.
-// Offline mode skips the request and still verifies the baseline.
-func Load(ctx context.Context, offline bool) (Revision, error) {
-	c := client{address: releaseURL, publicKey: releasePublicKey, baseline: baseline, offline: offline}
-	return c.load(ctx)
-}
-
-type client struct {
-	address   string
-	publicKey string
-	baseline  []byte
-	offline   bool
-	transport http.RoundTripper
-}
-
-func (c client) load(ctx context.Context) (Revision, error) {
-	if c.address == "" && c.publicKey == "" {
-		c.publicKey = sourcePublicKey
-	} else if err := checkEndpoint(c.address); err != nil {
-		return Revision{}, err
-	}
-	key, err := publisherKey(c.publicKey)
-	if err != nil {
-		return Revision{}, err
-	}
-	embedded, err := verifyAndParse(c.baseline, key, Embedded)
-	if err != nil {
-		return Revision{}, fmt.Errorf("invalid embedded baseline: %w", err)
-	}
-	if c.offline || c.address == "" {
-		return embedded, nil
-	}
-	remote, err := c.fetch(ctx, key)
-	if errors.Is(err, errUnavailable) {
-		return embedded, nil
-	}
-	if err == nil {
-		err = remote.checkVersion(embedded)
-	}
-	if err != nil {
-		return Revision{}, fmt.Errorf("%w: %w", ErrRemote, err)
-	}
-	return remote, nil
-}
-
-func (remote Revision) checkVersion(embedded Revision) error {
-	if remote.Version < embedded.Version {
-		return fmt.Errorf("remote catalogue version %d is older than embedded version %d", remote.Version, embedded.Version)
-	}
-	if remote.Version == embedded.Version && remote.digest != embedded.digest {
-		return fmt.Errorf("remote catalogue differs from the embedded baseline at version %d", embedded.Version)
-	}
-	return nil
 }
 
 // InvalidDefinition identifies a definition that failed validation in a
