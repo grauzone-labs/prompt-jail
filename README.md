@@ -6,7 +6,7 @@ prompt-jail runs agents in sandboxes. A sandbox isolates an agent: the agent see
 
 > **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. The repository contains the interface for backend adapters.
 >
-> The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach. Both programs can be started by hand. Sandbox creation and automatic startup are planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
+> The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach and provides [inbound access](#inbound-access) to tool web interfaces and user-facing SSH. Both programs can be started by hand. Sandbox creation and automatic startup are planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
 
 ## Build
 
@@ -224,9 +224,13 @@ Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web inte
 | `routes` | Reload | A map from each tool's `.localhost` host name to the port its service listens on in the agent container. |
 | `user_facing_ssh` | Reload | Whether the user-facing SSH relay is enabled. Defaults to `false`. |
 
-Each complete access configuration requires `listen`, `agent_container` and `token`. The access listener and agent container use different IP addresses, and neither can use an egress address given to `--listen`. Restart the gateway to change an address or port while the access listener is open.
+Each complete access configuration requires `listen`, `agent_container` and `token`. The access listener and agent container use different IP addresses, and neither can use an egress address given to `--listen`. While the access listener is open, repeat the same values for `listen`, `agent_container` and `user_facing_ssh_port` on every reload. Restart the gateway to change those settings.
 
-Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters. Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection. The gateway removes `Authorization` and `Proxy-Authorization` before forwarding and replaces the tool's cache policy with `Cache-Control: no-store`. It issues the Basic challenge itself and suppresses authentication challenges from the tool. A tool can use its own session cookies for authentication.
+Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters.
+
+Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection.
+
+The gateway removes `Authorization` and `Proxy-Authorization` before forwarding and replaces the tool's cache policy with `Cache-Control: no-store`. It issues the Basic challenge itself and suppresses authentication challenges from the tool. A tool can use its own session cookies for authentication.
 
 Route names must end in `.localhost`. They match exactly, ignoring case and a trailing dot. A request to a `.localhost` name with no configured route gets 404 after authentication. Requests to other names get 400 before any sign-in challenge. Each tool's service must listen on the agent container's internal address. Use a distinct host name for each sandbox, such as `editor.<sandbox-name>.localhost`. Browsers can share cookies across ports that use the same host name.
 
@@ -293,11 +297,13 @@ curl --noproxy '*' -i --user prompt-jail http://editor-next.sandbox.localhost:70
 
 In the second terminal, run `kill -TERM "$gateway_pid"` and `wait "$gateway_pid"`, then remove the private access configuration with `rm -r -- "$demo_access"`. In the first terminal, stop the sample service with Ctrl+C and run `rm -r -- "$demo_site"`.
 
-#### User-facing SSH and live updates
+#### User-facing SSH
 
 User-facing SSH uses the same published port. OpenSSH can use a `ProxyCommand` client that speaks HTTP CONNECT. The client always sends `CONNECT prompt-jail-ssh:22` over HTTP/1.x, using that exact case-sensitive authority regardless of the configured target port. It supplies the same Basic credentials in `Proxy-Authorization`. A missing or invalid token yields a `407 Proxy Authentication Required` challenge. OpenSSH's user-facing SSH configuration is part of the [user-facing SSH commands](https://github.com/grauzone-labs/prompt-jail/issues/32).
 
-The gateway returns `200 Connection Established` when the relay is enabled and its target is reachable. A valid token with the relay disabled gets 404. An unreachable target gets 502. Set `user_facing_ssh_port` to the port of the user-facing SSH server, which authenticates the connecting user. Reserve a separate port for the helper's management endpoint.
+The gateway returns `200 Connection Established` when the relay is enabled and its target is reachable. A valid token with the relay disabled gets 404. An unreachable target gets 502. Set `user_facing_ssh_port` to the port of the user-facing SSH server, which authenticates the connecting user. Keep the [helper's management endpoint](docs/helper.md#the-management-endpoint) on a separate port.
+
+#### Changing the access configuration
 
 To add or remove a route, rotate the token, or switch user-facing SSH on or off, write a new mode-0600 file in the same directory and move it over the old file. Send the gateway `SIGHUP` after startup prints the egress listeners. A successful reload is silent when the access listener is already open. Rejected updates leave the last access policy in effect and print a diagnostic. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests, including user-facing SSH tunnels. Disabling user-facing SSH closes its tunnels.
 

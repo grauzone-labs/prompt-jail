@@ -4,7 +4,7 @@
 //
 // It is a program of its own, not a command of prompt-jail: it runs for as
 // long as the sandbox does, and people do not start it by hand except to try
-// it out. Package gateway describes what it does.
+// it out. Packages gateway and access describe egress and inbound access.
 package main
 
 import (
@@ -33,9 +33,9 @@ const stoppedMessage = "The gateway has stopped and forwards nothing."
 
 // help is the help of the program, in the order of the help of prompt-jail.
 // The one %s stands for the list of options.
-const help = `prompt-jail-gateway is the gateway of a sandbox: the one thing the agent
-container of a sandbox can reach on the network. It decides by host name what
-an agent may reach.
+const help = `prompt-jail-gateway controls the agent container's outbound traffic (egress)
+by host name. It can also provide inbound access from the workstation to
+tool web interfaces and user-facing SSH.
 
 This is an early version. No command of prompt-jail starts the gateway yet,
 so today you start it by hand, to try it out. Later versions of prompt-jail
@@ -56,8 +56,10 @@ What the gateway does:
     encrypted bytes on unchanged.
   - With --access-config, it serves tool web interfaces on one HTTP port
     and can relay user-facing SSH. Inbound access is unavailable on Windows.
-    The private JSON file needs Unix permissions. Send SIGHUP to reload the
-    access policy. See "Inbound access" in the README.
+    Use a private JSON file with mode 0600. If the file is missing or
+    invalid at startup, egress keeps running with inbound access closed.
+    Send SIGHUP to retry or reload the access policy. A rejected update
+    leaves the previous policy in effect. See "Inbound access" in the README.
 
 The allow-list is a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:
@@ -91,17 +93,23 @@ Examples:
   # In a gateway container: allow the host names in a file
   prompt-jail-gateway --listen 10.89.0.2 --allow-list /etc/allow-list
 
+  # Add inbound access on a separate IP address in a Linux gateway container.
+  prompt-jail-gateway --listen 10.89.0.2 --allow-list /etc/allow-list \
+      --access-config /run/prompt-jail/access.json
+
 Options:
 %s
---listen takes an address that the machine or container of the gateway has:
-127.0.0.1 on your workstation, and in a sandbox the address of the gateway
-container on the network it shares with the agent container (10.89.0.2 in
-the container example). Give the option once for every such address.
-The gateway listens on the given addresses and returns them in DNS answers
-for allowed names.
+--listen sets the egress addresses for DNS, TLS and HTTP. Give it once for
+each gateway IP address on the network shared with the agent container
+(10.89.0.2 in the container examples). For a local test, use 127.0.0.1.
+The gateway returns these addresses in DNS answers for allowed names.
 
-The standard ports are 53 for DNS, 443 for TLS and 80 for plain HTTP. With a
-port of 0 the system chooses a free one, for each address.
+With --access-config the gateway also opens a listener for inbound access.
+The file's listen field sets the inbound IP address and port.
+Use a different IP address from every --listen address.
+
+The standard egress ports are 53 for DNS, 443 for TLS and 80 for plain HTTP.
+With a port of 0 the system chooses a free one for each address.
 `
 
 func main() {
@@ -148,7 +156,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	flags.Usage = func() {}
 	flags.SortFlags = false
 	// A name in backquotes is the word the help shows for the option's value.
-	flags.Var(&o.listen, "listen", "Listen on `address`, one this machine has (required)")
+	flags.Var(&o.listen, "listen", "Listen for egress on this local `address` (required)")
 	flags.StringVar(&o.allowList, "allow-list", "", "Allow the host names in `file`; without it, nothing")
 	flags.StringVar(&o.accessConfig, "access-config", "", "Read access configuration from a private `file`")
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
