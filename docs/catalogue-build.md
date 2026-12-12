@@ -39,9 +39,10 @@ Use Bash on Linux with Go, jq, OpenSSL 3 and Cosign 3.1.6.
 - The CLI requires an ECDSA P-256 key. Use a key dedicated to this catalogue.
   Anyone who can sign arbitrary documents with that key can also sign a catalogue.
 
-Copy the independently trusted `cosign.pub` to `catalogue_dir`. For a new catalogue,
-first run `cosign generate-key-pair` in a separate empty private directory outside
-the repository. Choose a password and keep `cosign.key` there.
+For a new catalogue, run `cosign generate-key-pair` in a separate empty private
+directory outside the repository. Choose a password and keep `cosign.key` there.
+For an existing catalogue, obtain the trusted public key independently of the server.
+In either case, copy only `cosign.pub` to `catalogue_dir`.
 
 ### Sign a new revision
 
@@ -94,9 +95,9 @@ replaces the embedded baseline and server settings for the signature and size ch
 )
 ```
 
-After the offline check passes, [check the download](#check-the-download) with
-the configured CLI in `bin/` for a catalogue-only update. If the key or URL
-changed, build a new CLI first.
+After the offline check passes, build a new CLI if the key or URL changed.
+For a catalogue-only update, use the existing configured CLI in `bin/`.
+[Check the download](#check-the-download) after every publication.
 
 ### Build a new CLI
 

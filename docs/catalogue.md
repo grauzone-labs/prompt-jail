@@ -63,9 +63,10 @@ Use `--offline` for the baseline. If that fails too,
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 
 Report other HTTP codes to the server or proxy administrator.
-If the CLI rejects a downloaded catalogue but `--offline` works, contact the
-person who publishes the catalogue. Send the output of `prompt-jail version`
-and the full error, including any catalogue versions, file names or byte offsets.
+If the CLI rejects a downloaded catalogue but `--offline` works,
+contact the catalogue publisher.
+Send the output of `prompt-jail version` and the full error, including any
+catalogue versions, file names or byte offsets.
 
 <details>
 <summary>Examples of catalogue rejection messages</summary>
