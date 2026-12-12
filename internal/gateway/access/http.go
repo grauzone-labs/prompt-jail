@@ -186,6 +186,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		accessError(w, message, http.StatusNotFound)
 		return
 	}
+	transport := s.policy.transport
 	ctx, cancel := context.WithCancel(r.Context())
 	s.active[r] = activeRequest{host, r.Context().Value(accessConnKey{}).(net.Conn), cancel}
 	s.mu.Unlock()
@@ -194,7 +195,13 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		cancel()
 		s.mu.Lock()
 		delete(s.active, r)
+		retired := s.closed || transport != s.policy.transport
 		s.mu.Unlock()
+		// An admitted request may have started its upstream dial after
+		// Update or Close drained the pool. Leave no idle connection behind.
+		if retired {
+			transport.CloseIdleConnections()
+		}
 	}()
 	target.serve.ServeHTTP(w, r.WithContext(ctx))
 }

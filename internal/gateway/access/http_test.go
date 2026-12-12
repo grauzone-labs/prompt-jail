@@ -564,6 +564,56 @@ func TestAccessReplacementRouteCannotReusePredecessorConnection(t *testing.T) {
 	check(fresh, "second")
 }
 
+func TestAccessDrainsRetiredPoolAfterLateRequest(t *testing.T) {
+	closed := make(chan struct{})
+	tool := newTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "retained")
+	}))
+	tool.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			close(closed)
+		}
+	}
+	tool.Start()
+	t.Cleanup(tool.Close)
+	config := testConfig()
+	config.Routes = map[string]uint16{requestHostName: tool.Listener.Addr().(*net.TCPAddr).AddrPort().Port()}
+	server := listenAccess(t, config)
+
+	// Reload after admission but before the old proxy starts RoundTrip.
+	// This request can still open a connection in the retired pool.
+	server.mu.Lock()
+	target := server.policy.routes[requestHostName]
+	proxy := target.serve
+	target.serve = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := server.Update(config); err != nil {
+			t.Errorf("reload: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})
+	server.policy.routes[requestHostName] = target
+	server.mu.Unlock()
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(newToolRequest(t, server, "/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK || string(body) != "retained" {
+		t.Fatalf("retained request returned %d %q, %v", resp.StatusCode, body, err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("late request left an idle connection in the retired pool")
+	}
+}
+
 func TestAccessRefusesToRetargetToolNames(t *testing.T) {
 	first := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, "first")
@@ -916,13 +966,18 @@ func TestAccessToolResponseStaysUncacheableAfterEarlyHints(t *testing.T) {
 	}
 }
 
-func serveTestTool(t *testing.T, handler http.Handler) *httptest.Server {
+func newTestTool(t *testing.T, handler http.Handler) *httptest.Server {
 	t.Helper()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 3)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &httptest.Server{Listener: listener, Config: &http.Server{Handler: handler}}
+	return &httptest.Server{Listener: listener, Config: &http.Server{Handler: handler}}
+}
+
+func serveTestTool(t *testing.T, handler http.Handler) *httptest.Server {
+	t.Helper()
+	server := newTestTool(t, handler)
 	server.Start()
 	t.Cleanup(server.Close)
 	return server
