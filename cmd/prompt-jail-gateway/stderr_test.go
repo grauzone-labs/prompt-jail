@@ -7,6 +7,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/grauzone-labs/prompt-jail/internal/gateway"
 )
 
 func TestBlockedStderrTimesOutAndRejectsFurtherWrites(t *testing.T) {
@@ -29,7 +31,13 @@ func TestBlockedStderrTimesOutAndRejectsFurtherWrites(t *testing.T) {
 		if _, err := io.ReadFull(reader, got); err != nil || string(got) != "{}\n" {
 			t.Fatalf("late event = %q, %v, want original bytes", got, err)
 		}
+		// The gateway reports the audit failure on the same stream. A retry
+		// would block on the pipe again and advance the virtual clock.
 		before := time.Now()
+		failure := &gateway.EgressAuditError{Err: os.ErrDeadlineExceeded}
+		if code := reportGatewayFailure(stderr, failure); code != 1 || time.Since(before) != 0 {
+			t.Errorf("failure report returned %d after %v, want exit code 1 immediately", code, time.Since(before))
+		}
 		if n, err := stderr.Write([]byte("stopped")); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) || time.Since(before) != 0 {
 			t.Errorf("diagnostic write = %d, %v, want immediate failure", n, err)
 		}
@@ -62,6 +70,22 @@ func TestStderrDeadlineRestartsForEachWrite(t *testing.T) {
 		}
 		if elapsed := time.Since(start); elapsed != time.Second {
 			t.Errorf("last write took %v, want its own one-second deadline", elapsed)
+		}
+	})
+}
+
+func TestAuditFileFailureBoundsTheStderrDiagnostic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		defer writer.Close()
+		// If the deadline regresses, close the reader so the test can report the delay.
+		rescue := time.AfterFunc(5*time.Second, func() { reader.Close() })
+		defer rescue.Stop()
+		start := time.Now()
+		code := reportGatewayFailure(writer, &gateway.EgressAuditError{Err: io.ErrShortWrite})
+		if elapsed := time.Since(start); code != 1 || elapsed != time.Second {
+			t.Fatalf("audit failure returned %d after %v, want exit code 1 after one second", code, elapsed)
 		}
 	})
 }

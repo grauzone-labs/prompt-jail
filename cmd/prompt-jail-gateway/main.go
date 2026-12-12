@@ -91,6 +91,9 @@ must end with a newline. Give each gateway its own file. On Unix except
 AIX, the gateway requires an exclusive advisory lock. Startup fails if
 the file is locked or the filesystem lacks flock support. On AIX and
 non-Unix systems, the gateway skips locking.
+If an append fails, the gateway waits up to one second to report the error
+on stderr before exiting with code 1. Move a full or incomplete file aside
+before restarting.
 
 Without that option, full mode writes outbound audit events to stderr and
 allowlist writes no events. Keep reading stderr when it carries events.
@@ -276,7 +279,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	} else if cfg.Mode == gateway.ModeFull {
 		// Share the failure with diagnostics so shutdown cannot block
 		// trying to report a timeout on the same stderr pipe.
-		stderr = &boundedStderr{sink: stderr}
+		stderr = withStderrDeadline(stderr)
 		cfg.EgressAudit = stderr
 	}
 	// Ask for the signals before the ports open, so that none is missed.
@@ -320,6 +323,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 
 func reportGatewayFailure(stderr io.Writer, err error) int {
 	if _, ok := errors.AsType[*gateway.EgressAuditError](err); ok {
+		stderr = withStderrDeadline(stderr)
 		fmt.Fprintf(stderr, "prompt-jail-gateway: %s\n%s\n", terminal.Line(err.Error()), stoppedMessage)
 		return commandline.ExitFailure
 	}

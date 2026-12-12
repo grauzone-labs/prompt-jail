@@ -219,9 +219,11 @@ In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append e
 
 On Unix except AIX, the gateway holds an exclusive advisory lock until it closes the file. If another gateway holds the lock, startup fails immediately. Use a filesystem that supports `flock`. On AIX and non-Unix systems, including Windows, the gateway skips locking. On every platform, keep other programs from writing to the file while the gateway runs.
 
-At startup the gateway refuses a nonempty file that lacks a final newline, so a new event cannot join an incomplete record. If a file write fails or would take the file above 16 MiB, the gateway closes its listeners, reports the error on stderr and exits with code 1. Move a full or incomplete file aside before restarting.
+At startup the gateway refuses a nonempty file that lacks a final newline, so a new event cannot join an incomplete record. Move an incomplete file aside before restarting.
 
-In `full` mode without `--audit-events`, keep reading stderr. Only in this configuration does the gateway limit each write to stderr, including diagnostics, to one second.
+If an append fails or would take the file above 16 MiB, the gateway closes its listeners and exits with code 1. The gateway waits up to one second to report the error on stderr. If stderr is blocked, the message may be lost. On Unix, a closed pipe can instead terminate the gateway with `SIGPIPE`. Move a full file aside before restarting.
+
+In `full` mode without `--audit-events`, keep reading stderr. In this configuration the gateway limits every write to stderr, including diagnostics, to one second.
 
 - If a write fails or times out, later writes through the same gateway writer fail immediately. Pausing terminal output can cause a timeout.
 - If an audit event write fails or times out, the gateway stops forwarding, closes its listeners and exits with code 1. On Unix, a closed pipe can instead terminate the gateway with `SIGPIPE`.

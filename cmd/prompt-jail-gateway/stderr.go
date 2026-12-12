@@ -21,6 +21,15 @@ type boundedStderr struct {
 	timer *time.Timer
 }
 
+// withStderrDeadline returns a writer that bounds each wait for stderr.
+// Reuse an existing wrapper so the final diagnostic sees any earlier failure.
+func withStderrDeadline(stderr io.Writer) *boundedStderr {
+	if bounded, ok := stderr.(*boundedStderr); ok {
+		return bounded
+	}
+	return &boundedStderr{sink: stderr}
+}
+
 func (w *boundedStderr) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
