@@ -41,11 +41,17 @@ func (state *interruptState) recordOutput(format outputFormat) {
 	}
 }
 
-// trackChanges registers a command's report once, when its run is created.
-func trackChanges(ctx context.Context, reporter interruptReporter) {
-	if state := interruptStateFrom(ctx); state != nil {
-		state.reporter = reporter
+// trackChanges records one account for the whole command. A second
+// registration must fail before it can start any further changes.
+func (state *interruptState) trackChanges(reporter interruptReporter) error {
+	if state == nil {
+		return nil // No signal listener outside run.
 	}
+	if state.reporter != nil {
+		return withCode(codeInternal, fmt.Errorf("a command tried to replace its interrupt report. %s", commandline.BugReport))
+	}
+	state.reporter = reporter
+	return nil
 }
 
 // The signal goroutine reads only immutable advice and the atomic format.

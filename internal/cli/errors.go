@@ -28,7 +28,7 @@ func (e *usageError) Error() string { return e.message }
 func newUsageError(cmd *cobra.Command, format string, args ...any) *usageError {
 	return &usageError{
 		message:     fmt.Sprintf(format, args...),
-		helpCommand: cmd.CommandPath() + " --help",
+		helpCommand: helpCommand(cmd.CommandPath()),
 	}
 }
 
@@ -112,27 +112,42 @@ func isCommandOf(parent *cobra.Command, name string) bool {
 	return false
 }
 
-// printWarning keeps warnings separate from the result, including JSON.
-func printWarning(stderr io.Writer, message string) {
-	fmt.Fprintf(stderr, "prompt-jail: warning: %s\n", terminal.Line(message))
-}
-
-// printError writes err, if any, to stderr: its message on one line, the
-// details of a detailedError on a line each, and for a command line that was
-// not understood the help that applies.
-func printError(stderr io.Writer, err error) {
-	if err == nil {
-		return
-	}
+// failureMessage places a report reference before the next step only in
+// text mode. A JSON report has no field order or punctuation before lists.
+func failureMessage(format outputFormat, code errorCode, err error) string {
 	message := err.Error()
-	// Only definition diagnostics introduce a list of problems with a colon.
-	var coded *codedError
-	if errors.As(err, &coded) && coded.code == codeDefinitionInvalid {
+	if format == formatText && code == codeDefinitionInvalid {
 		message += ":"
 	}
+	var failed *failedReport
+	if !errors.As(err, &failed) {
+		return message
+	}
+	if format == formatText {
+		switch code {
+		case codeCheckFailed:
+			message += ". See the details above"
+		case codePrerequisitesUnmet:
+			message += ". See the report above for fixes"
+		}
+	}
+	if failed.next != "" {
+		message += ". " + failed.next
+	}
+	return message
+}
+
+// printError writes the text diagnostic and returns its exit status.
+func printError(stderr io.Writer, err error) int {
+	if err == nil {
+		return commandline.ExitOK
+	}
+	code, status := classifyFailure(err)
+	message := failureMessage(formatText, code, err)
 	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(message))
 	var detailed *detailedError
-	if errors.As(err, &detailed) {
+	// Keep the original one-line text diagnostic when no checks exist.
+	if code != codeNoChecks && errors.As(err, &detailed) {
 		for _, detail := range detailed.details {
 			fmt.Fprintf(stderr, "  %s\n", terminal.Line(detail))
 		}
@@ -141,6 +156,7 @@ func printError(stderr io.Writer, err error) {
 	if errors.As(err, &usage) {
 		fmt.Fprintf(stderr, "Run %q for usage.\n", usage.helpCommand)
 	}
+	return status
 }
 
 // errorCode indexes the catalogue. Only the names in errorCodes are part
@@ -228,7 +244,7 @@ func classifyFailure(err error) (errorCode, int) {
 // describeFailure preserves the message and individual detail lines for JSON.
 func describeFailure(code errorCode, err error) jsonFailure {
 	var detailed *detailedError
-	problem := jsonFailure{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
+	problem := jsonFailure{Code: errorCodes[code].name, Message: failureMessage(formatJSON, code, err), Details: []string{}}
 	if errors.As(err, &detailed) {
 		problem.Details = append(problem.Details, detailed.details...)
 	}

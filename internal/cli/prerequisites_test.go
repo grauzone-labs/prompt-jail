@@ -650,7 +650,7 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		args := []string{command, "--help"}
 		empty := executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), args)
 		const unavailable = "This version has no workstation or backend checks"
-		if empty.exitCode != 0 || !strings.Contains(empty.stdout, unavailable) || !strings.Contains(empty.stdout, "readiness is unknown") {
+		if empty.exitCode != 0 || !strings.Contains(empty.stdout, unavailable) || !strings.Contains(empty.stdout, "readiness is unknown") || !strings.Contains(empty.stdout, "meets the prerequisites") {
 			t.Errorf("%s help should explain why readiness is unknown", command)
 		}
 		for _, guide := range []string{
@@ -722,6 +722,15 @@ func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
 		if got.exitCode != 0 || !strings.Contains(got.stdout, "podman.io/docs/installation") ||
 			strings.Contains(got.stdout, "learn.microsoft.com") || strings.Contains(got.stdout, "proxmox.com") {
 			t.Errorf("%s help should only link to registered backends", command)
+		}
+	}
+}
+
+func TestSetupHelpExplainsDiscardFailure(t *testing.T) {
+	got := execute([]string{"setup", "--help"})
+	for _, want := range []string{"cannot discard", "refuses", "--dry-run", "--yes"} {
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("setup help does not explain the terminal fallback: missing %q", want)
 		}
 	}
 }

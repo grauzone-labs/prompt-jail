@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 )
 
@@ -35,10 +34,8 @@ type plannedRepair struct {
 	apply     func(context.Context) error
 }
 
-func newSetupRun(ctx context.Context, name string) *setupRun {
-	run := &setupRun{plan: setupPlan{Backend: name, Steps: []setupStep{}}}
-	trackChanges(ctx, run)
-	return run
+func newSetupRun(name string) *setupRun {
+	return &setupRun{plan: setupPlan{Backend: name, Steps: []setupStep{}}}
 }
 
 func (r *setupRun) apply(ctx context.Context) error {
@@ -97,28 +94,4 @@ func (p setupPlan) restarts() restartStatus {
 		}
 	}
 	return status
-}
-
-func remainingFixes(name string) string {
-	return fmt.Sprintf("See what remains with %q", setupPreviewCommand(name))
-}
-
-func (r *setupRun) interruptFailure(cause error) error {
-	p := &r.plan
-	if !r.applyStarted {
-		return fmt.Errorf("%w. No fixes were applied. %s", cause, remainingFixes(p.Backend))
-	}
-	report := interruptedSetupReport{setupPlan: *p, Shared: nil, Checks: nil, restartStatus: p.restarts()}
-	diagnostic := fmt.Errorf("%w. %s", cause, remainingFixes(p.Backend))
-	var details []string
-	if err := r.repairDiagnostic; err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, cause) {
-		details = append(details, err.Error())
-	}
-	if report.restartUncertain && !report.RestartRequired {
-		details = append(details, "A restart may be needed if a failed or interrupted fix changed the workstation.")
-	}
-	if len(details) > 0 {
-		diagnostic = &detailedError{summary: diagnostic.Error(), cause: cause, details: details}
-	}
-	return &failedReport{diagnostic, report}
 }

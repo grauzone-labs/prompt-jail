@@ -67,7 +67,7 @@ proxmox  LXC containers on a Proxmox VE server  no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This version has no prerequisite checks. See "prompt-jail setup --backend podman --help".
+No prerequisite checks shipped. See "prompt-jail setup --backend podman --help".
 ```
 
 This version has no prerequisite checks, so readiness is `unknown` for every backend. In general, readiness is `unknown` if a check reports ERROR or the backend has no checks. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results. When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. When the suggested command has no checks to run, the line points to its help.
@@ -120,7 +120,7 @@ $ pjail version --output json
 {"version":"v0.0.0-20261209231424-22efe6b25fdc"}
 
 $ prompt-jail doctor --backend podman --output json
-{"error":{"code":"no_checks","message":"this version has no prerequisite checks for podman","details":[]}}
+{"error":{"code":"no_checks","message":"this version has no prerequisite checks for podman","details":["See \"prompt-jail doctor --backend podman --help\"."]}}
 
 $ prompt-jail versio
 prompt-jail: unknown command "versio" (did you mean "version"?)

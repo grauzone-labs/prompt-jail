@@ -2,6 +2,8 @@ package cli
 
 import "github.com/spf13/cobra"
 
+func helpCommand(command string) string { return command + " --help" }
+
 // usageTemplate lays out the part of a command's help below its description,
 // in place of cobra's own layout. It lists the options every command accepts
 // in a section of their own, below the command's own options. It is written

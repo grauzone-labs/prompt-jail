@@ -239,10 +239,10 @@ func (registry prerequisiteRegistry) readinessHint(operatingSystem string) strin
 	if hasDefault {
 		command = backendCommand("setup", selected.Name)
 	}
-	help := command + " --help"
+	help := helpCommand(command)
 	switch {
 	case !registry.hasChecks(registry.backends...):
-		return fmt.Sprintf("This version has no prerequisite checks. See %q.", help)
+		return fmt.Sprintf("No prerequisite checks shipped. See %q.", help)
 	case !hasDefault:
 		return fmt.Sprintf("Run %q to check prerequisites.", command)
 	case !registry.hasChecks(selected):

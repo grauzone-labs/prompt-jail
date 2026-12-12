@@ -27,32 +27,28 @@ var (
 	errInspectionFailed     = withCode(codeCheckFailed, errors.New("could not determine the status of some prerequisites"))
 )
 
-// reportGuidance joins the report reference and any next step once.
-// Only text reports precede the diagnostic. JSON fields have no order.
-func reportGuidance(format outputFormat, err error, next string) error {
-	var advice []string
-	if format == formatText {
-		switch {
-		case errors.Is(err, errInspectionFailed):
-			advice = append(advice, "See the details above")
-		case errors.Is(err, errPrerequisitesUnmet):
-			advice = append(advice, "See the report above for fixes")
-		}
+func backendCommand(command, name string) string {
+	line := "prompt-jail " + command
+	if name != "" {
+		line += " --backend " + name
 	}
-	if next != "" {
-		advice = append(advice, next)
-	}
-	if len(advice) == 0 {
-		return err
-	}
-	return fmt.Errorf("%w. %s", err, strings.Join(advice, ". "))
+	return line
 }
 
-func noPrerequisiteChecks(name string) error {
-	if name == "" {
-		return errNoPrerequisiteChecks
+func noChecksGuidance(command, name string) string {
+	return fmt.Sprintf("See %q.", helpCommand(backendCommand(command, name)))
+}
+
+func noPrerequisiteChecks(command, name string) error {
+	err := errNoPrerequisiteChecks
+	if name != "" {
+		err = fmt.Errorf("%w for %s", err, name)
 	}
-	return fmt.Errorf("%w for %s", errNoPrerequisiteChecks, name)
+	return &detailedError{
+		summary: err.Error(),
+		cause:   err,
+		details: []string{noChecksGuidance(command, name)},
+	}
 }
 
 // hasChecks reports whether the selection includes any checks, without
@@ -77,8 +73,10 @@ func (registry prerequisiteRegistry) noChecksHelp() string {
 	var help strings.Builder
 	help.WriteString(`
 
-This version has no workstation or backend checks, so readiness is unknown
-for every backend. For installation help, see the official documentation.`)
+Readiness tells you whether your workstation meets the prerequisites for
+a backend. This version has no workstation or backend checks, so
+readiness is unknown for every backend. See the official documentation
+for installation help.`)
 	for _, b := range registry.backends {
 		if b.DocumentationURL != "" {
 			fmt.Fprintf(&help, "\n  %s\n    %s", terminal.Line(b.Description), terminal.Line(b.DocumentationURL))

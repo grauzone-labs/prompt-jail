@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -25,8 +27,32 @@ type interruptedSetupReport struct {
 	restartStatus
 }
 
+func remainingFixes(name string) string {
+	return fmt.Sprintf("See what remains with %q", setupPreviewCommand(name))
+}
+
+func (r *setupRun) interruptFailure(cause error) error {
+	p := &r.plan
+	if !r.applyStarted {
+		return fmt.Errorf("%w. No fixes were applied. %s", cause, remainingFixes(p.Backend))
+	}
+	report := interruptedSetupReport{setupPlan: *p, Shared: nil, Checks: nil, restartStatus: p.restarts()}
+	diagnostic := fmt.Errorf("%w. %s", cause, remainingFixes(p.Backend))
+	var details []string
+	if err := r.repairDiagnostic; err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, cause) {
+		details = append(details, err.Error())
+	}
+	if report.restartUncertain && !report.RestartRequired {
+		details = append(details, "A restart may be needed if a failed or interrupted fix changed the workstation.")
+	}
+	if len(details) > 0 {
+		diagnostic = &detailedError{summary: diagnostic.Error(), cause: cause, details: details}
+	}
+	return &failedReport{error: diagnostic, report: report}
+}
+
 // complete reports the final inspection, even when a repair failed.
-func (p setupPlan) complete(observed setupInspection, applyErr error, format outputFormat) (setupResult, error) {
+func (p setupPlan) complete(observed setupInspection, applyErr error) (setupResult, error) {
 	report := setupResult{
 		setupPlan: p, setupInspection: observed,
 		restartStatus: p.restarts(), applyFailed: applyErr != nil,
@@ -36,7 +62,7 @@ func (p setupPlan) complete(observed setupInspection, applyErr error, format out
 	}
 	if applyErr != nil {
 		applyErr = fmt.Errorf("%w. Resolve the error, then run %q again to retry available fixes", applyErr, backendCommand("setup", p.Backend))
-		return report, withCode(codeRepairFailed, applyErr)
+		return setupResult{}, &failedReport{error: withCode(codeRepairFailed, applyErr), report: report}
 	}
 	all := report.setupInspection.report().findings()
 	if err := all.setupFailure(); err != nil {
@@ -50,7 +76,7 @@ func (p setupPlan) complete(observed setupInspection, applyErr error, format out
 				next = fmt.Sprintf("Preview remaining fixes with %q", preview)
 			}
 		}
-		return report, reportGuidance(format, err, next)
+		return setupResult{}, &failedReport{error: err, report: report, next: next}
 	}
 	return report, nil
 }

@@ -33,14 +33,16 @@ shows which fixes need administrator rights or a restart.
 Use --dry-run to preview the plan. Run setup without it to apply fixes.
 Wait for the question. Setup discards earlier input.
 If setup cannot read your answer, it applies no fixes.
-Use --yes to apply without asking. JSON mode requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + registry.noChecksHelp() + `
+If the terminal cannot discard input, setup refuses to prompt. Review
+the plan with --dry-run before using --yes to apply it without asking.
+JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + registry.noChecksHelp() + `
 
 A failed fix stops later fixes. Unless interrupted, setup rechecks after
 attempting fixes. Setup exits 0 if all checks pass or only a restart remains.
 A dry run also exits 0 for missing or outdated prerequisites. Setup exits 1
 if no checks are available, a check or fix fails, or a prerequisite still
-needs a fix after setup. Missing, declined, unreadable or overlong answers
-also give exit 1.
+needs a fix after setup. Setup also exits 1 if it cannot ask for approval,
+you decline, or the answer is unreadable, incomplete or too long.
 
 Ctrl-C during the initial checks or at the prompt cancels setup before any
 fix runs. During a fix, Ctrl-C asks it to stop. Setup skips later fixes and
@@ -111,34 +113,40 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	hasChecks := registry.hasChecks(selected)
 	if options.output == formatJSON && !yes && !options.dryRun {
 		if !hasChecks {
-			help := backendCommand("setup", selected.Name) + " --help"
-			return confirmationRequired(fmt.Sprintf(
-				"setup cannot ask for confirmation in JSON mode. This version has no checks for %s, so there is no plan to preview with --dry-run or apply with --yes. Run %q",
-				selected.Name, help))
+			return withCode(codeConfirmationRequired, &detailedError{
+				summary: "setup cannot ask for confirmation in JSON mode",
+				details: []string{
+					fmt.Sprintf("This version has no prerequisite checks for %s, so there is no plan to preview with --dry-run or apply with --yes.", selected.Name),
+					noChecksGuidance(cmd.Name(), selected.Name),
+				},
+			})
 		}
 		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 	}
-	run := newSetupRun(ctx, selected.Name)
+	changes := newSetupRun(selected.Name)
+	if err := interruptStateFrom(ctx).trackChanges(changes); err != nil {
+		return err
+	}
 	if !hasChecks {
-		return noPrerequisiteChecks(selected.Name)
+		return noPrerequisiteChecks(cmd.Name(), selected.Name)
 	}
 	observed, err := registry.inspectSetup(ctx, selected)
 	if err != nil {
 		return err
 	}
 	initial := observed.report().findings()
-	run.preparePlan(observed)
+	changes.preparePlan(observed)
 	if options.dryRun {
 		if err := initial.inspectionFailure(); err != nil {
-			return &failedReport{reportGuidance(options.output, err, ""), run.plan}
+			return &failedReport{error: err, report: changes.plan}
 		}
-		return options.print(cmd.OutOrStdout(), run.plan)
+		return options.print(cmd.OutOrStdout(), changes.plan)
 	}
 
 	var applyErr error
-	if run.plan.hasAutomaticSteps() {
+	if changes.plan.hasAutomaticSteps() {
 		if options.output == formatText {
-			if err := printReport(cmd.ErrOrStderr(), run.plan); err != nil {
+			if err := printReport(cmd.ErrOrStderr(), changes.plan); err != nil {
 				return fmt.Errorf("show setup plan: %w", err)
 			}
 		}
@@ -147,7 +155,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 				return err
 			}
 		}
-		applyErr = run.apply(ctx)
+		applyErr = changes.apply(ctx)
 		// A repair may change the workstation before it fails. Inspect it
 		// again to show what still needs attention.
 		observed, err = registry.inspectSetup(ctx, selected)
@@ -155,9 +163,9 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 			return err
 		}
 	}
-	report, err := run.plan.complete(observed, applyErr, options.output)
+	report, err := changes.plan.complete(observed, applyErr)
 	if err != nil {
-		return &failedReport{err, report}
+		return err
 	}
 	return options.print(cmd.OutOrStdout(), report)
 }
@@ -250,10 +258,6 @@ func (registry prerequisiteRegistry) inspectSetup(ctx context.Context, selected 
 
 func (i setupInspection) report() prerequisiteReport {
 	return prerequisiteReport{Shared: i.Shared, Backends: []backendReport{{Backend: i.backend, Checks: i.Checks}}}
-}
-
-func backendCommand(command, name string) string {
-	return "prompt-jail " + command + " --backend " + name
 }
 
 func setupPreviewCommand(name string) string {

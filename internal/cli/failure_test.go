@@ -192,7 +192,7 @@ func TestParsedOutputAndTestOptionsAfterDashValue(t *testing.T) {
 func TestWrappedFailureKeepsReport(t *testing.T) {
 	for _, format := range []string{"text", "json"} {
 		command := readOnly(&cobra.Command{Use: "inspect", RunE: func(*cobra.Command, []string) error {
-			var err error = &failedReport{errors.New("failed"), outsideText{Value: "observation"}}
+			var err error = &failedReport{error: errors.New("failed"), report: outsideText{Value: "observation"}}
 			return fmt.Errorf("inspection: %w", err)
 		}})
 		got := execute([]string{"inspect", "--output", format}, command)
@@ -220,7 +220,7 @@ func TestJSONPanicGivesReportingGuidanceWithoutLeakingValues(t *testing.T) {
 
 func TestJSONFailureKeepsReadableCharacters(t *testing.T) {
 	command := readOnly(&cobra.Command{Use: "inspect", RunE: func(*cobra.Command, []string) error {
-		return &failedReport{errors.New("cannot read a&b.yaml"), outsideText{Value: "<a&b>"}}
+		return &failedReport{error: errors.New("cannot read a&b.yaml"), report: outsideText{Value: "<a&b>"}}
 	}})
 	got := execute([]string{"inspect", "--output=json"}, command)
 	requireFailure(t, got, "internal", 1)
@@ -245,7 +245,7 @@ func TestJSONFailureRejectsReservedReportField(t *testing.T) {
 		{&interruption{143}, "interrupted", 143},
 	} {
 		command := readOnly(&cobra.Command{Use: "inspect", RunE: func(*cobra.Command, []string) error {
-			return &failedReport{tc.cause, conflictingReport{}}
+			return &failedReport{error: tc.cause, report: conflictingReport{}}
 		}})
 		got := execute([]string{"inspect", "--output=json"}, command)
 		doc := requireFailure(t, got, tc.code, tc.status)
@@ -279,14 +279,49 @@ func TestJSONResultsReserveErrorForFailures(t *testing.T) {
 func TestJSONSetupExplainsWhenNoPlanCanBePreviewed(t *testing.T) {
 	root := newRootCommandWithChecks(nil, prepareSetupPrompt)
 	got := executeOn(root, []string{"setup", "--backend", "podman", "--output=json"})
-	requireFailure(t, got, "confirmation_required", 1)
-	for _, want := range []string{
-		"no checks for podman",
-		"no plan to preview with --dry-run or apply with --yes",
-		"prompt-jail setup --backend podman --help",
+	doc := requireFailure(t, got, "confirmation_required", 1)
+	var problem jsonFailure
+	if err := json.Unmarshal(doc["error"], &problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Message != "setup cannot ask for confirmation in JSON mode" || len(problem.Details) != 2 ||
+		!strings.Contains(problem.Details[0], "no prerequisite checks for podman") ||
+		!strings.Contains(problem.Details[0], "no plan to preview with --dry-run or apply with --yes") ||
+		!strings.Contains(problem.Details[1], "prompt-jail setup --backend podman --help") {
+		t.Errorf("want a short refusal with the reason and next step in details: %s", got.stdout)
+	}
+}
+
+func TestNoChecksGuidanceOnlyInJSON(t *testing.T) {
+	for _, tc := range []struct {
+		args          []string
+		help, message string
+	}{
+		{[]string{"doctor"}, "prompt-jail doctor --help", "this version has no prerequisite checks"},
+		{[]string{"setup", "--backend", "wslc", "--yes"}, "prompt-jail setup --backend wslc --help", "this version has no prerequisite checks for wslc"},
 	} {
-		if !strings.Contains(got.stdout, want) {
-			t.Errorf("missing %q in %s", want, got.stdout)
+		got := executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), tc.args)
+		if got.exitCode != 1 || got.stderr != "prompt-jail: "+tc.message+"\n" || got.stdout != "" {
+			t.Errorf("unexpected text diagnostic: %+v", got)
 		}
+		got = executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), append(tc.args, "--output=json"))
+		doc := requireFailure(t, got, "no_checks", 1)
+		var problem jsonFailure
+		if err := json.Unmarshal(doc["error"], &problem); err != nil || problem.Message != tc.message ||
+			len(problem.Details) != 1 || !strings.Contains(problem.Details[0], tc.help) {
+			t.Errorf("want the same message plus %q in details: %s", tc.help, got.stdout)
+		}
+	}
+}
+
+func TestInterruptReportCannotBeReplaced(t *testing.T) {
+	var state interruptState
+	first := newSetupRun("podman")
+	if err := state.trackChanges(first); err != nil {
+		t.Fatal(err)
+	}
+	err := state.trackChanges(newSetupRun("wslc"))
+	if err == nil || state.reporter != first {
+		t.Fatal("a second registration must fail and preserve the original report")
 	}
 }

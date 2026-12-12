@@ -198,13 +198,11 @@ func publishResult(stdout, stderr io.Writer, out *bytes.Buffer, jsonOutput bool,
 	if jsonOutput {
 		return publishJSONFailure(stdout, err)
 	}
-	_, status := classifyFailure(err)
 	var failed *failedReport
 	if errors.As(err, &failed) {
 		if writeErr := printReport(stderr, failed.report); writeErr != nil {
 			err = fmt.Errorf("%w. Could not write the report: %w", err, writeErr)
 		}
 	}
-	printError(stderr, err)
-	return status
+	return printError(stderr, err)
 }
