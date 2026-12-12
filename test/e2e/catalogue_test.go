@@ -37,16 +37,47 @@ var catalogueListCommands = []struct {
 	{[]string{"module", "list", "--output", "json"}, "modules"},
 }
 
-func TestCatalogueListsVerifiedDefinitions(t *testing.T) {
+func TestAgentListRequiresAvailable(t *testing.T) {
+	for _, args := range [][]string{{"agent", "list"}, {"agent", "list", "--available=false"}} {
+		out := promptJail(t, args...)
+		if out.exitCode != 2 || out.stdout != "" || !strings.Contains(out.stderr, "add --available") {
+			t.Errorf("prompt-jail %q = %v, want usage error about --available", args, out)
+		}
+	}
+}
+
+func TestConfiguredCatalogue(t *testing.T) {
 	fixture := newCatalogueFixture(t)
-	fixture.serveSigned(t, fixture.document, fixture.document, fixture.key)
+	t.Run("verified definitions", fixture.listVerified)
+	t.Run("reject tampering", fixture.rejectTampering)
+	t.Run("reject invalid responses", fixture.rejectInvalidResponses)
+	t.Run("reject untrusted TLS", func(t *testing.T) {
+		t.Setenv("SSL_CERT_FILE", filepath.Join(t.TempDir(), "absent.pem"))
+		out := run(t, fixture.buildDir, "prompt-jail", "module", "list")
+		if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "certificate") {
+			t.Fatalf("untrusted server = %v, want a certificate error", out)
+		}
+	})
+	t.Run("offline", fixture.offline)
+}
+
+func (fixture *catalogueFixture) listVerified(t *testing.T) {
+	body := signedResponse(t, fixture.document, fixture.document, fixture.key)
+	fixture.response.Store(&body)
+	text := run(t, fixture.buildDir, "prompt-jail", "agent", "list", "--available", "--dry-run")
+	want := "Catalogue version 3 (verified remote catalogue)\n\n" +
+		"NAME        VERSION  DESCRIPTION\n" +
+		"test-agent  2.4      An agent in the catalogue fixture\n"
+	if text.exitCode != 0 || text.stderr != "" || text.stdout != want {
+		t.Errorf("agent list --available --dry-run = %v, want %q", text, want)
+	}
 	wantItems := []string{
 		`[{"name":"test-agent","version":"2.4","description":"An agent in the catalogue fixture"}]`,
 		`[{"name":"test-module","version":"1.0","description":"A module in the catalogue fixture"}]`,
 	}
 	for i, tc := range catalogueListCommands {
-		out := fixture.run(t, tc.args...)
-		want := `{"source":"remote","catalogue_version":2,"` + tc.key + `":` + wantItems[i] + "}\n"
+		out := run(t, fixture.buildDir, "prompt-jail", tc.args...)
+		want := `{"source":"remote","catalogue_version":3,"` + tc.key + `":` + wantItems[i] + "}\n"
 		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
 			t.Errorf("prompt-jail %q = %v, want %q", tc.args, out, want)
 		}
@@ -68,7 +99,7 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 	}
 	fixture := &catalogueFixture{
 		key: fixtureSigningKey(t),
-		document: []byte(`{"schema":1,"version":2,"definitions":[` +
+		document: []byte(`{"schema":1,"version":3,"definitions":[` +
 			`{"yaml":"schema: 1\nkind: tool\nname: test-tool\nversion: '1.0'\ndescription: A tool in the catalogue fixture\n"},` +
 			`{"yaml":"schema: 1\nkind: module\nname: test-module\nversion: '1.0'\ndescription: A module in the catalogue fixture\n` +
 			`steps:\n  - npm:\n      package: typescript\n      version: '5.6.2'\n      lockfile: package-lock.json\n` +
@@ -103,8 +134,28 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 	const pkg = "github.com/grauzone-labs/prompt-jail/internal/catalogue."
 	flags := "-X " + pkg + "releaseURL=" + fixture.server.URL + "/catalogue.json" +
 		" -X " + pkg + "releasePublicKey=" + base64.StdEncoding.EncodeToString(publicKey)
+	// Exercise the release build with a signed, non-empty baseline. Its
+	// definitions differ from the remote ones so a fallback is visible.
+	offline := []byte(`{"schema":1,"version":2,"definitions":[` +
+		`{"yaml":"schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\n"},` +
+		`{"yaml":"schema: 1\nkind: agent\nname: offline-agent\nversion: '1'\ndescription: Offline agent\n"}]}`)
+	dir := t.TempDir()
+	baseline := filepath.Join(dir, "baseline.json")
+	if err := os.WriteFile(baseline, signedResponse(t, offline, offline, fixture.key), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	overlay, err := json.Marshal(map[string]any{"Replace": map[string]string{
+		"internal/catalogue/baseline.json": baseline,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlayPath := filepath.Join(dir, "overlay.json")
+	if err := os.WriteFile(overlayPath, overlay, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	fixture.buildDir = t.TempDir()
-	if err := buildPrograms(fixture.buildDir, nil, "-ldflags", flags); err != nil {
+	if err := buildPrograms(fixture.buildDir, nil, "-overlay", overlayPath, "-ldflags", flags); err != nil {
 		t.Fatal(err)
 	}
 	return fixture
@@ -119,7 +170,7 @@ func fixtureSigningKey(t *testing.T) *ecdsa.PrivateKey {
 	return key
 }
 
-func (f *catalogueFixture) serveSigned(t *testing.T, document, signed []byte, key *ecdsa.PrivateKey) {
+func signedResponse(t *testing.T, document, signed []byte, key *ecdsa.PrivateKey) []byte {
 	t.Helper()
 	digest := sha256.Sum256(signed)
 	signature, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
@@ -140,22 +191,16 @@ func (f *catalogueFixture) serveSigned(t *testing.T, document, signed []byte, ke
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.response.Store(&body)
+	return body
 }
 
-func (f *catalogueFixture) run(t *testing.T, args ...string) invocation {
-	t.Helper()
-	return run(t, f.buildDir, "prompt-jail", args...)
-}
-
-func TestCatalogueRejectsTampering(t *testing.T) {
-	fixture := newCatalogueFixture(t)
+func (fixture *catalogueFixture) rejectTampering(t *testing.T) {
 	cases := []struct {
 		name     string
 		document []byte
 		signer   *ecdsa.PrivateKey
 	}{
-		{"catalogue version changed", []byte(strings.Replace(string(fixture.document), `"version":2`, `"version":9`, 1)), fixture.key},
+		{"catalogue version changed", []byte(strings.Replace(string(fixture.document), `"version":3`, `"version":9`, 1)), fixture.key},
 		{"definition changed", []byte(strings.Replace(string(fixture.document), "test-module", "other-module", 1)), fixture.key},
 		{"npm lockfile changed", []byte(strings.Replace(string(fixture.document), `"e30K"`, `"W10K"`, 1)), fixture.key},
 		{"pip lockfile changed", []byte(strings.Replace(string(fixture.document), `"cnVmZj09MC42LjkK"`, `"W10K"`, 1)), fixture.key},
@@ -164,8 +209,9 @@ func TestCatalogueRejectsTampering(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fixture.serveSigned(t, tc.document, fixture.document, tc.signer)
-			out := fixture.run(t, "module", "list", "--output", "json")
+			body := signedResponse(t, tc.document, fixture.document, tc.signer)
+			fixture.response.Store(&body)
+			out := run(t, fixture.buildDir, "prompt-jail", "module", "list", "--output", "json")
 			if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "catalogue signature") {
 				t.Errorf("tampered catalogue = %v, want signature error and no results", out)
 			}
@@ -173,48 +219,57 @@ func TestCatalogueRejectsTampering(t *testing.T) {
 	}
 }
 
-func TestCatalogueUsesEmbeddedBaselineWhenOffline(t *testing.T) {
-	fixture := newCatalogueFixture(t)
+func (fixture *catalogueFixture) offline(t *testing.T) {
 	fixture.server.Close()
-	for _, tc := range catalogueListCommands {
-		out := fixture.run(t, tc.args...)
-		want := `{"source":"embedded","catalogue_version":1,"` + tc.key + `":[]}` + "\n"
+	wantItems := []string{
+		`[{"name":"offline-agent","version":"1","description":"Offline agent"}]`,
+		`[{"name":"offline-module","version":"1","description":"Offline module"}]`,
+	}
+	for i, tc := range catalogueListCommands {
+		out := run(t, fixture.buildDir, "prompt-jail", tc.args...)
+		want := `{"source":"embedded","catalogue_version":2,"` + tc.key + `":` + wantItems[i] + "}\n"
 		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
 			t.Errorf("offline prompt-jail %q = %v, want %q", tc.args, out, want)
 		}
 	}
 }
 
-func TestCatalogueRejectsInvalidResponses(t *testing.T) {
-	fixture := newCatalogueFixture(t)
+func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
+	signed := func(document string) []byte {
+		data := []byte(document)
+		return signedResponse(t, data, data, fixture.key)
+	}
 	for _, tc := range []struct {
-		name  string
-		serve func(t *testing.T)
-		want  string
+		name string
+		body []byte
+		want string
 	}{
-		{"HTTP error", func(t *testing.T) {
-			fixture.response.Store(nil)
-		}, "HTTP 404"},
-		{"missing signature", func(t *testing.T) {
-			body := []byte(`{"catalogue":"e30="}`)
-			fixture.response.Store(&body)
-		}, "catalogue signature"},
-		{"invalid signed definition", func(t *testing.T) {
-			data := []byte(`{"schema":1,"version":2,"definitions":[{"yaml":"not-a-definition"}]}`)
-			fixture.serveSigned(t, data, data, fixture.key)
-		}, "catalogue definition 1 is invalid"},
-		{"missing signed companion file", func(t *testing.T) {
-			data := []byte(strings.Replace(string(fixture.document), `"requirements.txt":"cnVmZj09MC42LjkK",`, "", 1))
-			fixture.serveSigned(t, data, data, fixture.key)
-		}, `is missing "requirements.txt"`},
-		{"invalid signed revision", func(t *testing.T) {
-			data := []byte(`{"schema":1,"version":0,"definitions":[]}`)
-			fixture.serveSigned(t, data, data, fixture.key)
-		}, "positive version"},
+		{"HTTP error", nil, "HTTP 404"},
+		{"missing signature", []byte(`{"catalogue":"e30="}`), "catalogue signature"},
+		{"invalid signed definition",
+			signed(`{"schema":1,"version":3,"definitions":[{"yaml":"not-a-definition"}]}`),
+			"catalogue definition 1 is invalid"},
+		{"multiple definition problems",
+			signed(`{"schema":1,"version":3,"definitions":[{"yaml":"schema: 1\nkind: module\nname: test\n"}]}`),
+			"line 1: a definition needs the field \"version\"\n  line 1: a definition needs the field \"description\""},
+		{"missing signed file",
+			signed(strings.Replace(string(fixture.document), `"requirements.txt":"cnVmZj09MC42LjkK",`, "", 1)),
+			`is missing "requirements.txt"`},
+		{"unreferenced signed file",
+			signed(strings.Replace(string(fixture.document), `"files":{`, `"files":{"extra":"AA==",`, 1)),
+			"no step references"},
+		{"older signed revision",
+			signed(`{"schema":1,"version":1,"definitions":[]}`), "older than embedded version 2"},
+		{"invalid signed revision",
+			signed(`{"schema":1,"version":0,"definitions":[]}`), "positive version"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.serve(t)
-			out := fixture.run(t, "module", "list", "--output", "json")
+			if tc.body == nil {
+				fixture.response.Store(nil)
+			} else {
+				fixture.response.Store(&tc.body)
+			}
+			out := run(t, fixture.buildDir, "prompt-jail", "module", "list", "--output", "json")
 			if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, tc.want) {
 				t.Errorf("catalogue response = %v, want failure containing %q and no results", out, tc.want)
 			}

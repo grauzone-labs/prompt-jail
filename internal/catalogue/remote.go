@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -54,19 +55,20 @@ type signedCatalogue struct {
 	} `json:"bundle"`
 }
 
-func fetch(ctx context.Context, address string, key *ecdsa.PublicKey) (Snapshot, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Snapshot, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.address, nil)
 	if err != nil {
 		return Snapshot{}, errors.New("catalogue endpoint is invalid")
 	}
 	request.Header.Set("Accept", "application/json")
-	client := http.Client{
-		Timeout: timeout,
+	httpClient := http.Client{
+		Transport: c.transport,
+		Timeout:   timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	response, err := client.Do(request)
+	response, err := httpClient.Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Snapshot{}, ctx.Err()
@@ -75,7 +77,11 @@ func fetch(ctx context.Context, address string, key *ecdsa.PublicKey) (Snapshot,
 			return Snapshot{}, errUnavailable
 		}
 		// Network errors can include the endpoint and proxy credentials.
-		return Snapshot{}, errors.New("could not connect securely to the catalogue server")
+		var certificate *tls.CertificateVerificationError
+		if errors.As(err, &certificate) {
+			return Snapshot{}, errors.New("could not verify the TLS certificate for the catalogue connection")
+		}
+		return Snapshot{}, errors.New("could not connect to the catalogue server. Check your network and proxy settings")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -85,6 +91,10 @@ func fetch(ctx context.Context, address string, key *ecdsa.PublicKey) (Snapshot,
 	if err != nil {
 		return Snapshot{}, errors.New("could not read the complete catalogue response")
 	}
+	return verifyAndParse(body, key, Remote)
+}
+
+func verifyAndParse(body []byte, key *ecdsa.PublicKey, source Source) (Snapshot, error) {
 	if len(body) > maxDownload {
 		return Snapshot{}, errors.New("catalogue response exceeds the 16 MiB limit")
 	}
@@ -96,25 +106,42 @@ func fetch(ctx context.Context, address string, key *ecdsa.PublicKey) (Snapshot,
 	if err := signed.verify(key); err != nil {
 		return Snapshot{}, err
 	}
-	return parse(signed.Catalogue, "remote")
+	return parse(signed.Catalogue, source)
 }
 
 // unreachable is used only before receiving a response. An invalid TLS
 // certificate, a refused redirect or a failed response is a catalogue error.
 func unreachable(err error) bool {
-	var dns *net.DNSError
-	var op *net.OpError
 	var network net.Error
-	return errors.As(err, &dns) ||
-		(errors.As(err, &op) && op.Op == "dial") ||
-		(errors.As(err, &network) && network.Timeout())
+	if errors.As(err, &network) && network.Timeout() {
+		return true
+	}
+	// A refused proxy connection wraps the dial error in another OpError
+	// ("proxyconnect"). Only a failed dial means the proxy is unreachable.
+	// An HTTP refusal from a reachable proxy must still fail the command.
+	for err != nil {
+		switch cause := err.(type) {
+		case *net.DNSError:
+			return true
+		case *net.OpError:
+			if cause.Op == "dial" {
+				return true
+			}
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }
 
-func publisherKey(address, encodedKey string) (*ecdsa.PublicKey, error) {
+func checkEndpoint(address string) error {
 	endpoint, err := url.Parse(address)
 	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" {
-		return nil, errors.New("catalogue endpoint must be an HTTPS URL without user information or a fragment")
+		return errors.New("catalogue endpoint must be an HTTPS URL without user information or a fragment")
 	}
+	return nil
+}
+
+func publisherKey(encodedKey string) (*ecdsa.PublicKey, error) {
 	der, err := base64.StdEncoding.DecodeString(encodedKey)
 	if err != nil {
 		return nil, errors.New("catalogue publisher key is not base64-encoded")

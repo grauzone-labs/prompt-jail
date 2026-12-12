@@ -4,7 +4,13 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
+
+	"github.com/grauzone-labs/prompt-jail/internal/definition"
 )
 
 func TestCatalogueEntryPreservesDefinitionAndCompanionBytes(t *testing.T) {
@@ -26,16 +32,24 @@ func TestCatalogueEntryPreservesDefinitionAndCompanionBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := parse(document, "embedded")
+	snapshot, err := parse(document, Embedded)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Definitions) != 1 {
-		t.Fatalf("got %d definitions, want one", len(snapshot.Definitions))
+	entry, ok := snapshot.Lookup(definition.KindModule, "test-module")
+	if !ok {
+		t.Fatal("test-module missing from catalogue")
 	}
-	entry := snapshot.Definitions[0]
-	if entry.YAML() != yaml || entry.Digest() != sha256.Sum256([]byte(yaml)) {
-		t.Fatalf("definition text or digest changed: %q, %x", entry.YAML(), entry.Digest())
+	if entry.YAML() != yaml || entry.YAMLDigest() != sha256.Sum256([]byte(yaml)) {
+		t.Fatalf("definition text or digest changed: %q, %x", entry.YAML(), entry.YAMLDigest())
+	}
+	changed, err := parse(bytes.Replace(document, []byte("AP8K"), []byte("AP8L"), 1), Embedded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, ok := changed.Lookup(definition.KindModule, "test-module")
+	if !ok || updated.Digest() == entry.Digest() || updated.YAMLDigest() != entry.YAMLDigest() {
+		t.Fatal("changing only a file must change the entry digest and preserve the YAML digest")
 	}
 	want := []byte{0, 255, 10}
 	data, ok := entry.File("data.bin")
@@ -48,5 +62,87 @@ func TestCatalogueEntryPreservesDefinitionAndCompanionBytes(t *testing.T) {
 	}
 	if empty, ok := entry.File("empty"); !ok || len(empty) != 0 {
 		t.Errorf("empty = %v, %t, want a present file with no bytes", empty, ok)
+	}
+}
+
+func TestLoadRejectsTamperedEmbeddedBaseline(t *testing.T) {
+	var envelope map[string]any
+	if err := json.Unmarshal(baseline, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	envelope["catalogue"] = []byte(`{"schema":1,"version":100,"definitions":[]}`)
+	tampered, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := client{baseline: tampered}
+	if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), "catalogue signature") {
+		t.Fatalf("changed embedded baseline: got %v, want signature error", err)
+	}
+}
+
+func TestProxyFailures(t *testing.T) {
+	// Force even the loopback destination through a local proxy so the
+	// behaviour is independent of the workstation's proxy settings.
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(proxy.Close)
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+	t.Cleanup(transport.CloseIdleConnections)
+	c := client{
+		address:   "https://127.0.0.1/catalogue",
+		publicKey: sourcePublicKey,
+		baseline:  baseline,
+		transport: transport,
+	}
+	if _, err := c.load(t.Context()); err == nil {
+		t.Fatal("proxy HTTP error was treated as offline")
+	}
+	proxy.Close()
+	snapshot, err := c.load(t.Context())
+	if err != nil || snapshot.Source != Embedded {
+		t.Fatalf("unreachable proxy: got source %q, error %v, want the baseline", snapshot.Source, err)
+	}
+}
+
+func TestCatalogueRejectsConflictingSignatureMaterial(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		alter func(bundle map[string]any)
+	}{
+		{"certificate", func(bundle map[string]any) {
+			bundle["verificationMaterial"].(map[string]any)["certificate"] = map[string]any{}
+		}},
+		{"certificate chain", func(bundle map[string]any) {
+			bundle["verificationMaterial"].(map[string]any)["x509CertificateChain"] = map[string]any{}
+		}},
+		{"DSSE envelope", func(bundle map[string]any) {
+			bundle["dsseEnvelope"] = map[string]any{}
+		}},
+		{"different digest", func(bundle map[string]any) {
+			message := bundle["messageSignature"].(map[string]any)
+			message["messageDigest"].(map[string]any)["digest"] = make([]byte, sha256.Size)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var envelope map[string]any
+			if err := json.Unmarshal(baseline, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			tc.alter(envelope["bundle"].(map[string]any))
+			body, err := json.Marshal(envelope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := client{baseline: body}
+			if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), "catalogue signature") {
+				t.Fatalf("changed signature material: got %v, want signature error", err)
+			}
+		})
 	}
 }

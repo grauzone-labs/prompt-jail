@@ -1,61 +1,115 @@
 # Catalogue
 
-`prompt-jail agent list --available` and `prompt-jail module list` read the
-catalogue on the workstation. The commands show the version and source of the
-catalogue and the name, version and description of each matching definition.
-They can run before you create a sandbox.
+Run `prompt-jail agent list --available` or `prompt-jail module list` on your
+workstation to see the definitions available for each kind of component.
+You can do this before creating a sandbox. The commands show the catalogue
+version and source, then the name, version and description of each match.
+
+The regular source build uses a signed copy of the catalogue included in
+the program, called the **embedded baseline**. The first baseline is empty.
+For example, `pjail module list --output json` prints this in a source build.
+
+```json
+{"source":"embedded","catalogue_version":1,"modules":[]}
+```
 
 | JSON field | Meaning |
 | --- | --- |
+| `source` | `remote` for a verified download or `embedded` for the baseline. |
 | `catalogue_version` | The catalogue revision, independent of the prompt-jail version. |
-| `source` | `remote` for the verified publisher response or `embedded` for the baseline included in the binary. |
-| `agents` or `modules` | A list sorted by name. Each entry has `name`, `version` and `description`. An empty list is `[]`. |
+| `agents` or `modules` | A list sorted by name. Each entry has `name`, `version` and `description`. |
 
-A build with a publisher configured tries an HTTPS request. If the server is
-unreachable or times out before a response, the command uses the embedded
-baseline. A TLS certificate error, HTTP error, or response that fails
-verification is a command failure. Source builds with no publisher configured
-read the baseline directly. The initial baseline has no definitions.
+A build configured with a catalogue server verifies the baseline first and
+tries a fresh HTTPS request on each list call. If the server or your proxy
+is unreachable, or five seconds pass before the response headers arrive,
+the command uses the baseline. The source in the result tells you when
+this happened. A certificate error, an HTTP error from the server or proxy,
+a redirect, an incomplete response body or a failed verification ends the
+command with exit code 1. The five-second limit includes reading the body.
 
-## Publisher format
+The client refuses revisions older than its baseline. It keeps no history
+of previously fetched revisions. A server could therefore replay an older
+signed revision at or above the baseline, including one that predates a
+security fix. Each build trusts one key. Changing that key requires a new
+build with a baseline signed by the new key.
 
-The catalogue document is a UTF-8 JSON object with three fields.
+## Catalogue document
+
+The document is a UTF-8 JSON object. The client rejects duplicate keys,
+unknown fields in the document or a definition object, and duplicate
+combinations of component kind and name.
 
 | Field | Type and meaning |
 | --- | --- |
 | `schema` | Integer `1`, the catalogue document format. |
-| `version` | Positive integer revision. Increment it for each new catalogue. A client refuses revisions older than its baseline. |
-| `definitions` | Array of objects. Each kind and name may appear once. |
+| `version` | Positive integer revision. Increment it for each new catalogue. |
+| `definitions` | Array of objects, one for each definition. |
 
-Each definition object has `yaml`, the original YAML text in the
-[definition schema](definitions.md), and `files`, an object keyed by each
-relative `lockfile` or `from` path used by a step. Each value is the file's
-standard base64 encoding, including an empty string for a zero-byte file.
-Leave out `files` when no step references a companion file.
+Each definition object holds `yaml`, the original text in the
+[definition schema](definitions.md). If a step uses `lockfile` or `from`,
+include a `files` object with exactly those relative paths as keys. Match
+the spelling and case of each path. Each value is the file's standard
+base64 encoding, including an empty string for a zero-byte file.
 
-Sign the complete document with [Cosign `sign-blob`](https://github.com/sigstore/cosign/blob/main/doc/cosign_sign-blob.md)
-using the publisher's ECDSA P-256 key. Publish one JSON object at the configured
-HTTPS URL, with `catalogue` set to the standard base64 encoding of the exact
-signed bytes and `bundle` set to the resulting keyed Sigstore v0.3 bundle as a
-JSON object. Serving both pieces in one response lets the client verify a
-consistent revision. Serve the object directly with HTTP 200. The client
-refuses redirects and responses larger than 16 MiB after decompression.
+The signature covers the entire document. The client preserves each
+definition's exact YAML and all the files it names. The entry digest
+covers both the YAML and the files. A separate digest identifies the
+YAML alone.
 
-A release build stamps the publisher URL and public key with Go linker flags.
-`catalogue_public_key` below holds the base64 encoding of the DER
-SubjectPublicKeyInfo of the Cosign public key. The release builder sets that
-value and `catalogue_url` from the project's publisher configuration.
+## Sign a catalogue and build the CLI
+
+Catalogue publication and release automation are planned. The following
+manual example uses Bash on Linux, Go, Cosign 3.1.6, OpenSSL and jq.
+Run it from the repository root with `catalogue_dir` set to the absolute
+path of a private working directory outside the repository. Put the
+catalogue document in `document.json` there and supply an ECDSA P-256
+Cosign key pair as `cosign.key` and `cosign.pub`. For a local trial, generate
+a disposable pair with `cosign generate-key-pair` in that directory.
+
+Cosign's default signing configuration can contact public services,
+including the Rekor transparency log. This example creates a local
+configuration with no services. The client checks the keyed Sigstore v0.3
+blob signature against the pinned public key using SHA-256. It ignores
+key hints, timestamps and transparency log entries.
 
 ```sh
-catalogue_package=github.com/grauzone-labs/prompt-jail/internal/catalogue
-go build -o bin/ -ldflags "-X ${catalogue_package}.releaseURL=${catalogue_url} -X ${catalogue_package}.releasePublicKey=${catalogue_public_key}" ./cmd/...
+(
+  set -e
+  cd "${catalogue_dir:?Set catalogue_dir to the working directory}"
+  cosign signing-config create --out signing-config.json
+  cosign sign-blob --key cosign.key --signing-config signing-config.json \
+    --bundle bundle.json document.json
+  jq -n --rawfile doc document.json --slurpfile bundle bundle.json \
+    '{catalogue: ($doc | @base64), bundle: $bundle[0]}' > catalogue.json
+)
 ```
 
-The CLI verifies the SHA-256 blob signature against the public key built into
-the binary before it parses any remote definitions. Only keyed blob bundles
-are accepted. Key hints, timestamps and log entries do not select the trusted
-key. The signature covers the YAML and all companion files together. The
-client preserves the original YAML, its SHA-256 digest and the verified
-companion files for consumers of the catalogue.
-A build can verify a revision as old as its embedded baseline. The client
-fetches on each list call and does not keep a record of prior remote revisions.
+Serve only `catalogue.json` at a direct HTTPS URL with HTTP 200. Its
+`catalogue` field holds the exact signed bytes in base64 and `bundle`
+holds the signature bundle. The response limit is 16 MiB after
+decompression. Keep the signing key private.
+
+Set `catalogue_url` to that HTTPS URL. The build below uses a Go overlay
+to embed the signed response as the baseline. It obtains the public key
+from the local key pair independently of the server and stamps the URL
+and base64-encoded DER public key into the CLI. The same key must verify
+the baseline and every downloaded catalogue.
+
+```sh
+(
+  set -eo pipefail
+  : "${catalogue_dir:?Set catalogue_dir to the working directory}"
+  : "${catalogue_url:?Set catalogue_url to the direct HTTPS URL}"
+  catalogue_public_key=$(openssl pkey -pubin -in "$catalogue_dir/cosign.pub" \
+    -outform DER | openssl base64 -A)
+  jq -n --arg file "$catalogue_dir/catalogue.json" \
+    '{Replace: {"internal/catalogue/baseline.json": $file}}' > "$catalogue_dir/overlay.json"
+  pkg=github.com/grauzone-labs/prompt-jail/internal/catalogue
+  go build -overlay "$catalogue_dir/overlay.json" -o bin/ \
+    -ldflags "-X $pkg.releaseURL=$catalogue_url -X $pkg.releasePublicKey=$catalogue_public_key" \
+    ./cmd/prompt-jail
+)
+```
+
+Run `bin/prompt-jail module list --output json` and check that `source` is
+`remote` with the server running and `embedded` with it unreachable.

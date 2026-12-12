@@ -155,6 +155,10 @@ func unreadableDefinition(path string, err error) error {
 // problemsShown of them line by line.
 func invalidDefinition(path string, problems []definition.Problem) error {
 	summary := fmt.Sprintf("%q is not a valid definition (%s reported):", path, counted(len(problems), "problem"))
+	return definitionProblems(summary, problems)
+}
+
+func definitionProblems(summary string, problems []definition.Problem) error {
 	var details []string
 	for i, problem := range problems {
 		if i == problemsShown {

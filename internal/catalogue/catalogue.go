@@ -2,47 +2,53 @@
 package catalogue
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	_ "embed"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/grauzone-labs/prompt-jail/internal/definition"
 )
 
-// Snapshot holds a catalogue revision and its validated definitions, sorted by
-// kind and name. Each load owns its definitions.
+// Source records how the client obtained a verified catalogue.
+type Source string
+
+const (
+	Embedded Source = "embedded"
+	Remote   Source = "remote"
+)
+
+// Snapshot holds one verified catalogue revision.
 type Snapshot struct {
-	Version     uint64
-	Source      string
-	Definitions []Entry
+	Version uint64
+	Source  Source
+	entries []Entry
 }
 
-// Entry pairs a parsed definition with its exact YAML text. A consumer that
-// previews or installs a definition can retain the original text for both.
-type Entry struct {
-	Definition *definition.Definition
-	yaml       string
-	files      map[string][]byte
+// List returns the summaries for kind sorted by component name.
+func (s Snapshot) List(kind definition.Kind) []Summary {
+	var summaries []Summary
+	for _, entry := range s.entries {
+		if entry.summary.Kind == kind {
+			summaries = append(summaries, entry.summary)
+		}
+	}
+	return summaries
 }
 
-// YAML returns the exact bytes that produced the parsed definition.
-func (e Entry) YAML() string { return e.yaml }
-
-// Digest returns the SHA-256 digest of the original YAML bytes.
-func (e Entry) Digest() [sha256.Size]byte { return sha256.Sum256([]byte(e.yaml)) }
-
-// File returns a caller-owned copy of a verified companion file. The name
-// is the relative path as written in the definition.
-func (e Entry) File(name string) ([]byte, bool) {
-	data, present := e.files[name]
-	return bytes.Clone(data), present
+// Lookup returns a verified definition and its files from this revision.
+func (s Snapshot) Lookup(kind definition.Kind, name string) (Entry, bool) {
+	for _, entry := range s.entries {
+		if entry.summary.Kind == kind && entry.summary.Name == name {
+			return entry, true
+		}
+	}
+	return Entry{}, false
 }
 
 type definitionDocument struct {
@@ -53,21 +59,42 @@ type definitionDocument struct {
 //go:embed baseline.json
 var baseline []byte
 
-// Load verifies and reads the publisher's catalogue. When this build has no
-// publisher, or the publisher cannot be reached, Load uses the baseline.
+// The initial empty catalogue ships with a one-use key. Only source builds
+// without a server use this public key. The private key was discarded.
+const sourcePublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELWxZNdoqUaAoxcfwrd3Bm8ZaZcMXw8Hi5yyNkuYcoB+LRgOELEaXX6LpqWaj7VZ3K7w41H7NpMyh2893uLJAXg=="
+
+// Load verifies the embedded baseline and, in a configured build, tries to
+// fetch the catalogue over HTTPS. Both use the same pinned public key.
 func Load(ctx context.Context) (Snapshot, error) {
-	embedded, err := parse(baseline, "embedded")
-	if err != nil {
-		return Snapshot{}, fmt.Errorf("invalid embedded baseline: %w", err)
+	c := client{address: releaseURL, publicKey: releasePublicKey, baseline: baseline}
+	return c.load(ctx)
+}
+
+type client struct {
+	address   string
+	publicKey string
+	baseline  []byte
+	transport http.RoundTripper
+}
+
+func (c client) load(ctx context.Context) (Snapshot, error) {
+	if c.address == "" && c.publicKey == "" {
+		c.publicKey = sourcePublicKey
+	} else if err := checkEndpoint(c.address); err != nil {
+		return Snapshot{}, err
 	}
-	if releaseURL == "" && releasePublicKey == "" {
-		return embedded, nil
-	}
-	key, err := publisherKey(releaseURL, releasePublicKey)
+	key, err := publisherKey(c.publicKey)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	remote, err := fetch(ctx, releaseURL, key)
+	embedded, err := verifyAndParse(c.baseline, key, Embedded)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("invalid embedded baseline: %w", err)
+	}
+	if c.address == "" {
+		return embedded, nil
+	}
+	remote, err := c.fetch(ctx, key)
 	if errors.Is(err, errUnavailable) {
 		return embedded, nil
 	}
@@ -80,7 +107,18 @@ func Load(ctx context.Context) (Snapshot, error) {
 	return remote, nil
 }
 
-func parse(data []byte, source string) (Snapshot, error) {
+// InvalidDefinition identifies a definition that failed validation in a
+// signed catalogue. Keep individual problems available for CLI diagnostics.
+type InvalidDefinition struct {
+	Number   int
+	Problems []definition.Problem
+}
+
+func (e *InvalidDefinition) Error() string {
+	return fmt.Sprintf("catalogue definition %d is invalid", e.Number)
+}
+
+func parse(data []byte, source Source) (Snapshot, error) {
 	var document struct {
 		Schema      uint64               `json:"schema"`
 		Version     uint64               `json:"version"`
@@ -99,14 +137,16 @@ func parse(data []byte, source string) (Snapshot, error) {
 		name string
 	}
 	seen := make(map[component]struct{}, len(document.Definitions))
-	for i, source := range document.Definitions {
-		def, err := definition.Parse([]byte(source.YAML))
-		if err != nil {
-			// Definition errors may quote source text. The publisher can run
-			// definition preview on the original YAML to see those details.
-			return Snapshot{}, fmt.Errorf("catalogue definition %d is invalid", i+1)
+	for i, doc := range document.Definitions {
+		def, err := definition.Parse([]byte(doc.YAML))
+		var invalid *definition.InvalidError
+		if errors.As(err, &invalid) {
+			return Snapshot{}, &InvalidDefinition{Number: i + 1, Problems: invalid.Problems}
 		}
-		if err := checkCompanionFiles(def.Steps, source.Files); err != nil {
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if err := checkFiles(def.Steps, doc.Files); err != nil {
 			return Snapshot{}, fmt.Errorf("catalogue definition %d %w", i+1, err)
 		}
 		id := component{def.Kind, def.Name}
@@ -114,21 +154,24 @@ func parse(data []byte, source string) (Snapshot, error) {
 			return Snapshot{}, fmt.Errorf("catalogue defines %s %q more than once", def.Kind, def.Name)
 		}
 		seen[id] = struct{}{}
-		snapshot.Definitions = append(snapshot.Definitions, Entry{Definition: def, yaml: source.YAML, files: source.Files})
+		snapshot.entries = append(snapshot.entries, Entry{
+			summary: Summary{Kind: def.Kind, Name: def.Name, Version: def.Version, Description: def.Description},
+			content: doc,
+		})
 	}
-	slices.SortFunc(snapshot.Definitions, func(a, b Entry) int {
-		if byKind := strings.Compare(string(a.Definition.Kind), string(b.Definition.Kind)); byKind != 0 {
+	slices.SortFunc(snapshot.entries, func(a, b Entry) int {
+		if byKind := strings.Compare(string(a.summary.Kind), string(b.summary.Kind)); byKind != 0 {
 			return byKind
 		}
-		return strings.Compare(a.Definition.Name, b.Definition.Name)
+		return strings.Compare(a.summary.Name, b.summary.Name)
 	})
 	return snapshot, nil
 }
 
-// checkCompanionFiles matches files against the paths the definition parser
+// checkFiles matches files against the paths the definition parser
 // validated. Every file a typed step can read from the definition folder must
 // come from the catalogue document, including a file with zero bytes.
-func checkCompanionFiles(steps []definition.Step, files map[string][]byte) error {
+func checkFiles(steps []definition.Step, files map[string][]byte) error {
 	paths := make(map[string]struct{})
 	for _, step := range steps {
 		switch s := step.(type) {
@@ -144,11 +187,11 @@ func checkCompanionFiles(steps []definition.Step, files map[string][]byte) error
 	}
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
 		if files[path] == nil {
-			return fmt.Errorf("is missing %q in its companion files", path)
+			return fmt.Errorf("is missing %q from the files it names", path)
 		}
 	}
 	if len(files) != len(paths) {
-		return errors.New("contains a companion file that no step references")
+		return errors.New("contains a file that no step references")
 	}
 	return nil
 }
