@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -70,7 +71,7 @@ func TestCatalogueExplainsEmptySourceBuild(t *testing.T) {
 
 func TestCatalogueListsEmbeddedBaseline(t *testing.T) {
 	for _, tc := range catalogueListCommands {
-		out := promptJail(t, tc.args...)
+		out := promptJail(t, append(tc.args, "--output", "json")...)
 		want := `{"source":"embedded","catalogue_version":1,"catalogue_sha256":"b4dc420befa421f914e0ed85b39fd8d65678df018bdb5e2561633e52a7dcb1b2","server_configured":false,"fallback":false,"` + tc.key + `":[]}` + "\n"
 		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
 			t.Errorf("prompt-jail %q = %v, want %q", tc.args, out, want)
@@ -82,8 +83,8 @@ var catalogueListCommands = []struct {
 	args []string
 	key  string
 }{
-	{[]string{"agent", "list", "--available", "--output", "json"}, "agents"},
-	{[]string{"module", "list", "--output", "json"}, "modules"},
+	{[]string{"agent", "list", "--available"}, "agents"},
+	{[]string{"module", "list"}, "modules"},
 }
 
 func TestAgentListRequiresAvailable(t *testing.T) {
@@ -175,7 +176,7 @@ func (fixture *catalogueFixture) listVerified(t *testing.T, document []byte) {
 			`{"name":"test-module","version":"1.0","description":"A module in the catalogue fixture"}]`,
 	}
 	for i, tc := range catalogueListCommands {
-		out := run(t, fixture.buildDir, "prompt-jail", tc.args...)
+		out := run(t, fixture.buildDir, "prompt-jail", append(tc.args, "--output", "json")...)
 		want := `{"source":"remote","catalogue_version":3,"catalogue_sha256":"` + documentSHA256(document) + `","server_configured":true,"fallback":false,"` + tc.key + `":` + wantItems[i] + "}\n"
 		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
 			t.Errorf("prompt-jail %q = %v, want %q", tc.args, out, want)
@@ -417,11 +418,7 @@ func (fixture *catalogueFixture) rejectTampering(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			body := signedResponse(t, tc.document, fixture.document, tc.signer)
 			fixture.response.Store(&body)
-			out := run(t, fixture.buildDir, "prompt-jail", "module", "list", "--output", "json")
-			if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "catalogue signature rejected") ||
-				!strings.Contains(out.stderr, "catalogue download") || !strings.Contains(out.stderr, "--offline") {
-				t.Errorf("tampered catalogue = %v, want signature error and no results", out)
-			}
+			fixture.checkDownloadFailure(t, "catalogue signature rejected", "internal")
 		})
 	}
 }
@@ -437,11 +434,16 @@ func (fixture *catalogueFixture) checkBaseline(t *testing.T, flags ...string) {
 		`[{"name":"offline-module","version":"1","description":"Offline module"}]`,
 	}
 	for i, tc := range catalogueListCommands {
-		out := run(t, fixture.buildDir, "prompt-jail", append(tc.args, flags...)...)
+		args := slices.Concat(tc.args, flags)
+		text := run(t, fixture.buildDir, "prompt-jail", args...)
+		if text.exitCode != 0 || text.stderr != warning || !strings.Contains(text.stdout, "embedded baseline") {
+			t.Errorf("prompt-jail %q = %v, want baseline and stderr %q", args, text, warning)
+		}
+		out := run(t, fixture.buildDir, "prompt-jail", append(args, "--output", "json")...)
 		t.Log(strings.TrimSpace(out.stderr + out.stdout))
 		want := `{"source":"embedded","catalogue_version":2,"catalogue_sha256":"` + documentSHA256(fixture.embedded) + `","server_configured":true,"fallback":` + strconv.FormatBool(len(flags) == 0) + `,"` + tc.key + `":` + wantItems[i] + "}\n"
-		if out.exitCode != 0 || out.stderr != warning || out.stdout != want {
-			t.Errorf("offline prompt-jail %q = %v, want %q and stderr %q", tc.args, out, want, warning)
+		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
+			t.Errorf("prompt-jail %q --output json = %v, want %q and empty stderr", args, out, want)
 		}
 	}
 }
@@ -455,51 +457,52 @@ func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
 		name string
 		body []byte
 		want string
+		code string
 	}{
-		{"server unavailable", nil, "HTTP 503"},
-		{"missing signature", []byte(`{"catalogue":"e30="}`), "catalogue signature is missing or uses an unsupported format"},
+		{"server unavailable", nil, "HTTP 503", "internal"},
+		{"missing signature", []byte(`{"catalogue":"e30="}`), "catalogue signature is missing or uses an unsupported format", "internal"},
 		{"missing purpose",
-			signed(`{"schema":1,"version":3,"definitions":[]}`), "catalogue purpose"},
+			signed(`{"schema":1,"version":3,"definitions":[]}`), "catalogue purpose", "internal"},
 		{"different purpose",
-			signed(`{"purpose":"other","schema":1,"version":3,"definitions":[]}`), "catalogue purpose"},
+			signed(`{"purpose":"other","schema":1,"version":3,"definitions":[]}`), "catalogue purpose", "internal"},
 		{"unsupported signed schema",
 			signed(`{"purpose":"prompt-jail/catalogue","schema":2,"version":3,"definitions":[]}`),
-			"unsupported catalogue schema 2 (this CLI supports schema 1)"},
+			"unsupported catalogue schema 2 (this CLI supports schema 1)", "internal"},
 		{"future schema with new field before schema",
 			signed(`{"extra":true,"purpose":"prompt-jail/catalogue","schema":2,"version":3,"definitions":[]}`),
-			"unsupported catalogue schema 2 (this CLI supports schema 1)"},
+			"unsupported catalogue schema 2 (this CLI supports schema 1)", "internal"},
 		{"future schema with changed definitions",
 			signed(`{"purpose":"prompt-jail/catalogue","schema":2,"version":3,"definitions":{}}`),
-			"unsupported catalogue schema 2 (this CLI supports schema 1)"},
+			"unsupported catalogue schema 2 (this CLI supports schema 1)", "internal"},
 		{"current schema with new field",
 			signed(`{"extra":true,"purpose":"prompt-jail/catalogue","schema":1,"version":3,"definitions":[]}`),
-			"unknown field at byte offset"},
+			"unknown field at byte offset", "internal"},
 		{"duplicate schema",
 			signed(`{"purpose":"prompt-jail/catalogue","schema":2,"schema":1,"version":3,"definitions":[]}`),
-			"duplicate field at byte offset"},
+			"duplicate field at byte offset", "internal"},
 		{"missing signed schema",
-			signed(`{"purpose":"prompt-jail/catalogue","version":3,"definitions":[]}`), "catalogue must use schema 1"},
+			signed(`{"purpose":"prompt-jail/catalogue","version":3,"definitions":[]}`), "catalogue must use schema 1", "internal"},
 		{"invalid signed definition",
 			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":3,"definitions":[{"yaml":"not-a-definition"}]}`),
-			"catalogue definition 1 is invalid"},
+			"catalogue definition 1 is invalid", "definition_invalid"},
 		{"multiple definition problems",
 			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":3,"definitions":[{"yaml":"schema: 1\nkind: module\nname: test\n"}]}`),
 			"catalogue definition 1 is invalid (2 problems reported):\n" +
 				"  line 1: a definition needs the field \"version\"\n" +
 				"  line 1: a definition needs the field \"description\"\n" +
-				"  Retry with --offline"},
+				"  Retry with --offline", "definition_invalid"},
 		{"missing signed file",
 			signed(fixture.changeDocument(t, `"requirements.txt":"cnVmZj09MC42LjkK",`, "")),
-			`the file "requirements.txt" is missing`},
+			`the file "requirements.txt" is missing`, "internal"},
 		{"unreferenced signed file",
 			signed(fixture.changeDocument(t, `"files":{`, `"files":{"extra":"AA==",`)),
-			`no step references the file "extra"`},
+			`no step references the file "extra"`, "internal"},
 		{"conflicting signed revision",
-			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":2,"definitions":[]}`), "differs from the embedded baseline at version 2"},
+			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":2,"definitions":[]}`), "differs from the embedded baseline at version 2", "internal"},
 		{"older signed revision",
-			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":1,"definitions":[]}`), "older than embedded version 2"},
+			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":1,"definitions":[]}`), "older than embedded version 2", "internal"},
 		{"invalid signed revision",
-			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":0,"definitions":[]}`), "positive version"},
+			signed(`{"purpose":"prompt-jail/catalogue","schema":1,"version":0,"definitions":[]}`), "positive version", "internal"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.body == nil {
@@ -507,10 +510,35 @@ func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
 			} else {
 				fixture.response.Store(&tc.body)
 			}
-			out := run(t, fixture.buildDir, "prompt-jail", "module", "list", "--output", "json")
-			if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, tc.want) || !strings.Contains(out.stderr, "--offline") {
-				t.Errorf("catalogue response = %v, want failure containing %q and --offline advice, with no results", out, tc.want)
-			}
+			fixture.checkDownloadFailure(t, tc.want, tc.code)
 		})
+	}
+}
+
+// checkDownloadFailure verifies the original text diagnostic and the same
+// message and detail lines in the JSON failure, with no list in either case.
+func (fixture *catalogueFixture) checkDownloadFailure(t *testing.T, want, code string) {
+	t.Helper()
+	text := run(t, fixture.buildDir, "prompt-jail", "module", "list")
+	if text.exitCode != 1 || text.stdout != "" || !strings.Contains(text.stderr, "catalogue download") ||
+		!strings.Contains(text.stderr, want) || !strings.Contains(text.stderr, "--offline") {
+		t.Fatalf("catalogue response = %v, want failure containing %q and --offline advice, with no results", text, want)
+	}
+	out := run(t, fixture.buildDir, "prompt-jail", "module", "list", "--output", "json")
+	var doc map[string]json.RawMessage
+	var problem struct {
+		Code, Message string
+		Details       []string
+	}
+	if out.exitCode != 1 || out.stderr != "" || json.Unmarshal([]byte(out.stdout), &doc) != nil ||
+		len(doc) != 1 || json.Unmarshal(doc["error"], &problem) != nil || problem.Code != code {
+		t.Fatalf("catalogue response = %v, want one %s failure and no results", out, code)
+	}
+	message := problem.Message
+	if code == "definition_invalid" {
+		message += ":"
+	}
+	if text.stderr != "prompt-jail: "+message+"\n  "+strings.Join(problem.Details, "\n  ")+"\n" {
+		t.Errorf("catalogue diagnostics disagree: %v and %v", text, out)
 	}
 }

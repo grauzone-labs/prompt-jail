@@ -111,6 +111,11 @@ func isCommandOf(parent *cobra.Command, name string) bool {
 	return false
 }
 
+// printWarning writes a warning for a successful text result.
+func printWarning(stderr io.Writer, message string) {
+	fmt.Fprintf(stderr, "prompt-jail: warning: %s\n", terminal.Line(message))
+}
+
 // printError writes the text diagnostic and returns its exit status.
 func printError(stderr io.Writer, err error) int {
 	if err == nil {
@@ -128,7 +133,7 @@ func printError(stderr io.Writer, err error) int {
 }
 
 // errorCode indexes the error-code table. Only the names are part
-// of the JSON contract (ADR 0024).
+// of the JSON contract (JSON output ADR 0024).
 type errorCode uint8
 
 const (
@@ -164,7 +169,7 @@ var errorCodes = [errorCodeCount]struct {
 	codeDefinitionInvalid:    {name: "definition_invalid", meaning: "The definition has errors."},
 	codeFileUnreadable:       {name: "file_unreadable", meaning: "The definition could not be read."},
 	codeDryRunUnsupported:    {name: "dry_run_unsupported", meaning: "The command could not honor or verify --dry-run."},
-	codeInternal:             {name: "internal", meaning: "An unexpected error occurred or output failed."},
+	codeInternal:             {name: "internal", meaning: "Other failures, including download and output errors."},
 }
 
 func errorCodesHelp() string {
@@ -203,7 +208,7 @@ func withCode(code errorCode, err error) error {
 	return failure
 }
 
-// classifiedFailure holds the decisions shared by text and JSON (ADR 0024).
+// classifiedFailure holds the decisions shared by text and JSON (JSON output ADR 0024).
 type classifiedFailure struct {
 	code   errorCode
 	status int

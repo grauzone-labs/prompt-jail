@@ -48,7 +48,7 @@ The publisher allocates versions. For each catalogue, finish signing, publishing
 
 Skip signing if you already have the signed `catalogue.json` and its original `document.json`. Otherwise, set `signing_dir` to the absolute directory path for `cosign.key` and `previous_version` to the highest version allocated before this revision (0 initially), including versions shipped in a CLI. The new version must be higher.
 
-Cosign writes the signature and digest to `bundle.json` (Sigstore bundle format v0.3) without a transparency log or timestamp authority. See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
+Cosign writes the signature and digest to `bundle.json` (Sigstore bundle format v0.3) without a transparency log or timestamp authority. See [catalogue verification ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
 ```bash
 (

@@ -33,7 +33,7 @@ A source build prints this for `prompt-jail module list --offline --output json`
 
 ## Troubleshooting downloads
 
-**Warning with a list (exit 0).** Look for one of these messages after `prompt-jail: warning:` on standard error.
+**Warning with a list (exit 0).** In JSON mode, `fallback` is `true` and standard error stays empty. In text mode, look for one of these messages after `prompt-jail: warning:` on standard error.
 
 - `hostname lookup failed for the catalogue server or proxy`
 - `could not connect to the catalogue server or proxy`
@@ -41,7 +41,7 @@ A source build prints this for `prompt-jail module list --offline --output json`
 
 The CLI shows the possibly outdated embedded baseline if a hostname lookup or connection attempt fails, or if the connection closes or times out before a reply. Check your connection and [proxy settings](#proxy-settings-and-time-limits), then retry.
 
-**Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors).
+**Error with no list (exit 1).** In JSON mode, read `error.message` and `error.details` on standard output. An invalid definition has code `definition_invalid`. Other catalogue failures have code `internal`. Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors).
 
 Find the message after `catalogue download failed:` in the table. Retry later for HTTP 429 (too many requests) or 5xx from the server or proxy.
 

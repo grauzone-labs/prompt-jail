@@ -15,12 +15,14 @@
 //   - It reports success by handing a result to globalOptions.print, which
 //     writes it as text or as JSON. A command writes nothing else to stdout;
 //     the one exception is help, which cobra lays out.
+//   - In text mode, use printWarning on stderr for warnings that accompany
+//     a successful result. JSON results carry warnings in their own fields.
 //   - In text mode, plans for changes and confirmation prompts go to
 //     stderr. In JSON mode, never prompt or write to stderr.
 //   - Return a failedReport to keep an inspection or repair report with
 //     its error. Text reports go to stderr. JSON reports share one object
-//     with the error on stdout (ADR 0024). Implement reportWithGuidance
-//     to add report-specific references or next steps to the message.
+//     with the error on stdout (JSON output ADR 0024). Implement
+//     reportWithGuidance to add references or next steps to the message.
 //   - Return newUsageError for a command line that was not understood
 //     (exit 2). For other failures use withCode or a detailedError with
 //     a code documented in the root help (exit 1). Uncoded errors such as

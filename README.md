@@ -4,7 +4,7 @@ AI coding agents, such as Claude Code or Codex CLI, run commands, install packag
 
 prompt-jail runs agents in sandboxes. A sandbox isolates an agent: the agent sees only the files, network addresses and secrets you opened for it. Everything else is closed by default. prompt-jail creates and manages sandboxes with the same commands on Linux, on Windows and on Proxmox VE, a server system that runs containers and virtual machines. You need no container knowledge to use it. The [glossary](CONTEXT.md) defines "sandbox" and the other words the project uses.
 
-> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows backend capabilities and readiness. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. This version cannot create a sandbox. The repository contains the interface for backend adapters.
+> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows backend capabilities and readiness. The `agent list --available` and `module list` commands list entries from the [catalogue](docs/catalogue.md). The default source build has an empty catalogue, so both lists are empty. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. This version cannot create a sandbox. The repository contains the interface for backend adapters.
 >
 > The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach and provides [inbound access](#inbound-access) to tool web interfaces and user-facing SSH. Both programs can be started by hand. Automatic startup is planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
 
@@ -108,6 +108,15 @@ A definition is a YAML file that describes a module, an agent or a tool you can 
 prompt-jail definition preview team-tools.yaml
 ```
 
+The catalogue holds the definitions of available components. List its agents or modules with:
+
+```sh
+prompt-jail agent list --available
+prompt-jail module list
+```
+
+Both commands show the catalogue version and source. Add `--offline` to read the embedded baseline, the signed copy in the binary. The [catalogue guide](docs/catalogue.md) explains how to identify your build, read the JSON output and [troubleshoot downloads](docs/catalogue.md#troubleshooting-downloads).
+
 Every command follows the same rules:
 
 | Rule | What it means |
@@ -116,6 +125,7 @@ Every command follows the same rules:
 | `--output json` | For scripts, success and failure both print one JSON object on one line on stdout and leave stderr empty. The default is plain text (`--output text`). |
 | Options starting with `-test.` | The CLI rejects arguments such as `-test.v` anywhere before the `--` separator so a copied or mistyped option cannot go unnoticed. For a file whose name starts with `-test.`, prefix it with `./` or use the separator, as in `prompt-jail definition preview -- -test.yaml`. |
 | Help with examples | `prompt-jail help [command]` and `prompt-jail [command] --help` show what a command does, examples and its options. Help is always plain text. |
+| Warnings | In text mode, a successful command can warn on stderr. In JSON mode, catalogue lists signal automatic fallback with `"fallback":true` on stdout. |
 | Errors | In text mode, errors and failure reports go to stderr and stdout stays empty. An error explains what went wrong and names a command that can fix it when one is available. An invalid command line points to the relevant help. JSON failures include an `error` object alongside any report fields, with a stable `code`, a `message` and a `details` array of strings (empty if none). See `prompt-jail --help` for all codes. |
 | Ctrl-C | Press Ctrl-C to stop the command. In JSON mode, the error code is `interrupted`. Press Ctrl-C again to force an immediate exit, which can leave output empty or incomplete in either mode. SIGTERM works the same way, as does Ctrl-Break on Windows. Closing the Windows console, signing out or shutting down can send SIGTERM. Windows may end the process before it reports the interruption. |
 | Exit codes | `0` means success and `1` means failure. `2` means the command line was not understood and nothing ran. Ctrl-C (SIGINT) gives `130`. On Windows, Ctrl-Break also gives `130`. SIGTERM gives `143`. If two signals arrive, the first determines the exit code. |
@@ -577,6 +587,16 @@ echo "Exit code $?"
 ```
 
 The first run reports an applied fix, an interrupted fix and a skipped fix. The second asks for another Ctrl-C while the repair is stopping. It exits immediately with a warning that a fix may be incomplete. After both runs, use `rm "$tmp/cli.test"` and `rmdir "$tmp"` in the same shell to remove the test binary and its temporary directory.
+
+### Testing catalogue publication
+
+The Linux end-to-end test runs the [publication check](docs/catalogue-build.md#check-the-download) against a local HTTPS server. It needs Bash, `sha256sum` and jq. A missing tool fails the test on GitHub Actions, when `CI=true` or when `PROMPT_JAIL_TEST_REQUIRE_PUBLICATION` is nonempty. Otherwise the test skips if a tool is missing.
+
+To require the test locally on Linux and see each result, run
+
+```sh
+PROMPT_JAIL_TEST_REQUIRE_PUBLICATION=1 go test -count=1 -v -run '^TestCataloguePublicationRequiresExactDownload$' ./test/e2e
+```
 
 ## Layout
 

@@ -68,8 +68,9 @@ Source builds say "no catalogue server configured" and use the embedded
 baseline. Configured builds download the catalogue unless you use --offline.
 
 If a hostname lookup or connection attempt fails, or the connection closes
-or times out before a reply, the CLI warns and shows the possibly outdated
-baseline. Other failures, such as HTTP and certificate errors, stop the command.
+or times out before a reply, the CLI shows the possibly outdated baseline.
+Text mode warns on stderr. JSON sets "fallback" to true and leaves stderr
+empty. Other failures, such as HTTP and certificate errors, stop the command.
 
 Troubleshooting and who to contact
 %s`, kind, catalogueGuide),
@@ -80,7 +81,7 @@ Troubleshooting and who to contact
 				return catalogueError(err)
 			}
 			info := catalogueInfoFor(revision)
-			if cause := revision.FallbackCause(); cause != nil {
+			if cause := revision.FallbackCause(); cause != nil && options.output == formatText {
 				printWarning(cmd.ErrOrStderr(), cause.Error()+". Using the embedded baseline, which may be out of date.")
 			}
 			items := listComponents(revision, kind)
@@ -99,11 +100,10 @@ Troubleshooting and who to contact
 }
 
 func catalogueError(err error) error {
-	report := &detailedError{summary: err.Error()}
-	var invalid *catalogue.InvalidDefinitionError
-	if errors.As(err, &invalid) {
-		summary := fmt.Sprintf("%s (%s reported):", err, counted(len(invalid.Problems), "problem"))
-		report = definitionProblems(summary, invalid.Problems)
+	report := &detailedError{code: codeInternal, summary: err.Error(), cause: err}
+	if invalid, ok := errors.AsType[*catalogue.InvalidDefinitionError](err); ok {
+		summary := fmt.Sprintf("%s (%s reported)", err, counted(len(invalid.Problems), "problem"))
+		report = definitionProblems(summary, invalid.Problems, err)
 	}
 	if errors.Is(err, catalogue.ErrConnection) {
 		report.details = append(report.details, "Check your network and proxy settings")

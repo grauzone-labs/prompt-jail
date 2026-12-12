@@ -6,7 +6,7 @@ status: accepted
 
 A user who presses Ctrl-C during `setup` wants to stop and learn what changed. The CLI cancels the command's context on the first SIGINT or SIGTERM. On Windows, Ctrl-C and Ctrl-Break both count as SIGINT. A running repair receives the cancellation and can stop or finish. It may already have changed the workstation. Setup marks that step `interrupted`, skips later automatic fixes and reports the outcomes without checking the workstation again. The error message names `prompt-jail setup --backend <name> --dry-run` so the user can see what remains.
 
-The command reports the `interrupted` failure described in [ADR 0024](0024-json-output-is-one-document-on-stdout.md). It exits with 130 after SIGINT (Ctrl-C) or 143 after SIGTERM. On Windows, Ctrl-Break also gives 130. A second signal forces immediate exit with the first signal's exit code. In text mode the CLI writes one final line to stderr, which can interrupt a report already being written. In JSON mode a forced exit can leave stdout empty or truncate a document being written.
+The command reports the `interrupted` failure described in [JSON output ADR 0024](0024-json-output-is-one-document-on-stdout.md). It exits with 130 after SIGINT (Ctrl-C) or 143 after SIGTERM. On Windows, Ctrl-Break also gives 130. A second signal forces immediate exit with the first signal's exit code. In text mode the CLI writes one final line to stderr, which can interrupt a report already being written. In JSON mode a forced exit can leave stdout empty or truncate a document being written.
 
 On Windows, [Go reports console close, logoff and shutdown events as SIGTERM](https://pkg.go.dev/os/signal#hdr-Windows). Windows can terminate the process before it finishes reporting or exits with 143.
 

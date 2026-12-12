@@ -157,16 +157,21 @@ func unreadableDefinition(path string, err error) error {
 func invalidDefinition(path string, invalid *definition.InvalidError) error {
 	problems := invalid.Problems
 	summary := fmt.Sprintf("%q is not a valid definition (%s reported)", path, counted(len(problems), "problem"))
+	return definitionProblems(summary, problems, invalid)
+}
+
+// definitionProblems lists up to problemsShown problems and counts the rest.
+func definitionProblems(summary string, problems []definition.Problem, cause error) *detailedError {
 	var details []string
-	for i, issue := range problems {
+	for i, problem := range problems {
 		if i == problemsShown {
 			details = append(details, "and "+counted(len(problems)-problemsShown, "more problem"))
 			break
 		}
-		details = append(details, issue.String())
+		details = append(details, problem.String())
 	}
 	return &detailedError{
-		code: codeDefinitionInvalid, summary: summary, cause: invalid,
+		code: codeDefinitionInvalid, summary: summary, cause: cause,
 		introducesList: true, details: details,
 	}
 }
