@@ -126,6 +126,23 @@ func (f catalogueRoundTrip) RoundTrip(req *http.Request) (*http.Response, error)
 	return f(req)
 }
 
+func TestCatalogueCancellationDoesNotSuggestRetry(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	c := client{
+		address:   "https://catalogue.invalid/",
+		publicKey: sourcePublicKey,
+		baseline:  baseline,
+		transport: catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+			cancel()
+			return nil, ctx.Err()
+		}),
+	}
+	if _, err := c.load(ctx); err != context.Canceled {
+		t.Fatalf("got %v, want plain cancellation", err)
+	}
+}
+
 func TestCatalogueDNSFailure(t *testing.T) {
 	c := client{
 		address:   "https://catalogue.invalid/",

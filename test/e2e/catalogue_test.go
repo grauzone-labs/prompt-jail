@@ -73,7 +73,7 @@ func TestConfiguredCatalogue(t *testing.T) {
 		body := signedResponse(t, fixture.embedded, fixture.embedded, fixture.key)
 		fixture.response.Store(&body)
 		out := run(t, fixture.buildDir, "prompt-jail", "module", "list")
-		if out.exitCode != 0 || !strings.Contains(out.stdout, "Catalogue version 2 (verified remote catalogue)") {
+		if out.exitCode != 0 || !strings.Contains(out.stdout, "Catalogue version 2 (verified download from the catalogue server)") {
 			t.Fatalf("new signature on the same document = %v, want remote version 2", out)
 		}
 	})
@@ -97,7 +97,7 @@ func (fixture *catalogueFixture) listVerified(t *testing.T) {
 	body := signedResponse(t, fixture.document, fixture.document, fixture.key)
 	fixture.response.Store(&body)
 	text := run(t, fixture.buildDir, "prompt-jail", "agent", "list", "--available", "--dry-run")
-	want := "Catalogue version 3 (verified remote catalogue)\n\n" +
+	want := "Catalogue version 3 (verified download from the catalogue server)\n\n" +
 		"NAME        VERSION  DESCRIPTION\n" +
 		"test-agent  2.4      An agent in the catalogue fixture\n"
 	if text.exitCode != 0 || text.stderr != "" || text.stdout != want {
@@ -248,7 +248,7 @@ func (fixture *catalogueFixture) rejectTampering(t *testing.T) {
 			fixture.response.Store(&body)
 			out := run(t, fixture.buildDir, "prompt-jail", "module", "list", "--output", "json")
 			if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "catalogue signature") ||
-				!strings.Contains(out.stderr, "remote catalogue") || !strings.Contains(out.stderr, "--offline") {
+				!strings.Contains(out.stderr, "catalogue download") || !strings.Contains(out.stderr, "--offline") {
 				t.Errorf("tampered catalogue = %v, want signature error and no results", out)
 			}
 		})
@@ -257,6 +257,10 @@ func (fixture *catalogueFixture) rejectTampering(t *testing.T) {
 
 func (fixture *catalogueFixture) checkBaseline(t *testing.T, flags ...string) {
 	t.Helper()
+	var warning string
+	if len(flags) == 0 {
+		warning = "prompt-jail: could not reach the catalogue server. Using the embedded baseline, which may be out of date.\n"
+	}
 	wantItems := []string{
 		`[{"name":"offline-agent","version":"1","description":"Offline agent"}]`,
 		`[{"name":"offline-module","version":"1","description":"Offline module"}]`,
@@ -264,8 +268,8 @@ func (fixture *catalogueFixture) checkBaseline(t *testing.T, flags ...string) {
 	for i, tc := range catalogueListCommands {
 		out := run(t, fixture.buildDir, "prompt-jail", append(tc.args, flags...)...)
 		want := `{"source":"embedded","catalogue_version":2,"` + tc.key + `":` + wantItems[i] + "}\n"
-		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
-			t.Errorf("offline prompt-jail %q = %v, want %q", tc.args, out, want)
+		if out.exitCode != 0 || out.stderr != warning || out.stdout != want {
+			t.Errorf("offline prompt-jail %q = %v, want %q and stderr %q", tc.args, out, want, warning)
 		}
 	}
 }
@@ -287,7 +291,10 @@ func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
 			"catalogue definition 1 is invalid"},
 		{"multiple definition problems",
 			signed(`{"schema":1,"version":3,"definitions":[{"yaml":"schema: 1\nkind: module\nname: test\n"}]}`),
-			"line 1: a definition needs the field \"version\"\n  line 1: a definition needs the field \"description\""},
+			"catalogue definition 1 is invalid (2 problems reported):\n" +
+				"  line 1: a definition needs the field \"version\"\n" +
+				"  line 1: a definition needs the field \"description\"\n" +
+				"  Retry with --offline"},
 		{"missing signed file",
 			signed(strings.Replace(string(fixture.document), `"requirements.txt":"cnVmZj09MC42LjkK",`, "", 1)),
 			`the file "requirements.txt" is missing`},

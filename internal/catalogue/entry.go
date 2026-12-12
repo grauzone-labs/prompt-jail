@@ -12,7 +12,6 @@ import (
 
 // Summary is the part of a verified definition shown by the list commands.
 type Summary struct {
-	Kind        definition.Kind
 	Name        string
 	Version     string
 	Description string

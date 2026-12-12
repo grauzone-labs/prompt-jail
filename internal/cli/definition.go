@@ -158,7 +158,7 @@ func invalidDefinition(path string, problems []definition.Problem) error {
 	return definitionProblems(summary, problems)
 }
 
-func definitionProblems(summary string, problems []definition.Problem) error {
+func definitionProblems(summary string, problems []definition.Problem) *detailedError {
 	var details []string
 	for i, problem := range problems {
 		if i == problemsShown {

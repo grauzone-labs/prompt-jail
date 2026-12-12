@@ -16,7 +16,7 @@ For example, `pjail module list --output json` prints this in a source build.
 | JSON field | Meaning |
 | --- | --- |
 | `source` | `remote` for a verified download or `embedded` for the baseline. |
-| `catalogue_version` | The catalogue revision, independent of the prompt-jail version. |
+| `catalogue_version` | The number that identifies the signed catalogue revision, independent of the prompt-jail version. |
 | `agents` or `modules` | A list sorted by name. Each entry has `name`, `version` and `description`. |
 
 ## Choosing the catalogue source
@@ -32,29 +32,35 @@ has a five-second deadline, including the time to read the response body.
 
 | What happens | Result |
 | --- | --- |
-| The download passes all checks. | The command shows the remote catalogue. |
+| The download passes all checks. | The command shows the verified download from the catalogue server. |
 | The server or proxy is unreachable, or the deadline passes before the response headers arrive. | The command shows the embedded baseline. |
 | The proxy returns HTTP 502, 503 or 504 while opening the HTTPS connection. | The command shows the embedded baseline. |
 | The certificate is invalid, the proxy denies access, or the catalogue server returns a redirect or an HTTP error. | The command fails with exit code 1. |
 | The body is incomplete, the deadline passes while reading it, or verification fails. | The command fails with exit code 1. |
 
-The client refuses revisions older than its baseline. A download with the
+If a download attempt falls back to the baseline, the command also warns
+on standard error that the list may be out of date. The result on standard
+output still has the same format. Explicit `--offline` use and builds
+without a catalogue server skip the request and produce no warning.
+
+The CLI refuses revisions older than its baseline. A download with the
 same version must contain the same document bytes, even if the signature
-has changed. The client keeps no history of previous downloads. A server
+has changed. The CLI keeps no history of previous downloads. A server
 could therefore replay an older signed revision at or above the baseline,
-including one that predates a security fix. Each build trusts one key. Changing that key requires a new
-build with a baseline signed by the new key.
+including one that predates a security fix. Each build trusts one key.
+Changing that key requires a new build with a baseline signed by the
+new key.
 
 ## Catalogue document
 
-The document is a UTF-8 JSON object. The client rejects duplicate keys,
+The document is a UTF-8 JSON object. The CLI rejects duplicate keys,
 unknown fields in the document or a definition object, and duplicate
 combinations of component kind and name.
 
 | Field | Type and meaning |
 | --- | --- |
 | `schema` | Integer `1`, the catalogue document format. |
-| `version` | Positive integer revision. Increment it for each new catalogue. |
+| `version` | Positive integer that identifies this catalogue revision. Increment it for each new revision. |
 | `definitions` | Array of objects, one for each definition. |
 
 Each definition object holds `yaml`, the original text in the
@@ -82,7 +88,7 @@ a disposable pair with `cosign generate-key-pair` in that directory.
 
 Cosign's default signing configuration can contact public services,
 including the Rekor transparency log. This example creates a local
-configuration with no services. The client checks the keyed Sigstore v0.3
+configuration with no services. The CLI checks the keyed Sigstore v0.3
 blob signature against the pinned public key using SHA-256. It ignores
 key hints, timestamps and transparency log entries.
 
@@ -132,5 +138,5 @@ The overlay leaves the regular source build unchanged. The private key
 for the initial source baseline was discarded after signing. To replace
 that baseline, sign the new document with a fresh key and update both
 `internal/catalogue/baseline.json` and `sourcePublicKey` in
-`internal/catalogue/catalogue.go` together. Use the same signed response
+`internal/catalogue/client.go` together. Use the same signed response
 and base64-encoded DER public key formats as in the example above.

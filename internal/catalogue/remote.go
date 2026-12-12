@@ -47,9 +47,6 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 	defer httpClient.CloseIdleConnections()
 	response, err := httpClient.Do(request)
 	if err != nil {
-		if ctx.Err() != nil {
-			return Revision{}, ctx.Err()
-		}
 		if errors.Is(err, errUnavailable) || unreachable(err) {
 			return Revision{}, errUnavailable
 		}
