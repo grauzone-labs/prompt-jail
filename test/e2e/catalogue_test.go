@@ -31,6 +31,25 @@ func TestCatalogueGuideMatchesJSONOutput(t *testing.T) {
 	}
 }
 
+func TestCatalogueHelpMatchesTheGuideOnOfflineUse(t *testing.T) {
+	guide, err := os.ReadFile(filepath.Join(repositoryRoot, "docs", "catalogue.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, found := strings.Cut(strings.ReplaceAll(string(guide), "\r\n", "\n"), "## Choosing the catalogue source\n\n")
+	if !found {
+		t.Fatal("missing catalogue source section")
+	}
+	summary, _, _ := strings.Cut(section, "\n\n")
+	want := strings.Join(strings.Fields(strings.ReplaceAll(summary, "`", "")), " ")
+	for _, command := range [][]string{{"agent", "list"}, {"module", "list"}} {
+		got := helpOf(t, command)
+		if got.exitCode != 0 || got.stderr != "" || want == "" || !strings.Contains(strings.Join(strings.Fields(got.stdout), " "), want) {
+			t.Errorf("%s help should include the guide's advice on offline use: %q", strings.Join(command, " "), want)
+		}
+	}
+}
+
 func TestCatalogueExplainsEmptySourceBuild(t *testing.T) {
 	for _, args := range [][]string{{"module", "list"}, {"agent", "list", "--available"}} {
 		out := promptJail(t, args...)

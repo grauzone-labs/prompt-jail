@@ -24,11 +24,14 @@ in a source build.
 
 ## Choosing the catalogue source
 
-The CLI verifies the embedded baseline first. To use it without contacting
-the catalogue server, run `prompt-jail module list --offline` or
-`prompt-jail agent list --available --offline`. This also lets you list
-components after a failed download. Check the version before relying on
-an older list.
+Use `--offline` to skip the download and list the signed copy in the
+program (the embedded baseline). If the catalogue server is unavailable,
+the command warns you and uses this copy. It may be out of date.
+If the download is incomplete, access is denied or verification fails,
+the command stops with exit code 1. You can still try `--offline`.
+
+The CLI verifies the embedded baseline first. To use it directly, run
+`prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
 
 By default, a build configured with a catalogue server requests the entire
 signed catalogue over HTTPS each time you list components. The CLI uses

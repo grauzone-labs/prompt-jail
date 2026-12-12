@@ -28,7 +28,8 @@ type Entry struct {
 // verification. Changes to it cannot affect another consumer of this entry.
 func (e Entry) Definition() *definition.Definition { return e.parsed.Clone() }
 
-// YAML returns the exact text that passed definition.Parse.
+// YAML returns the exact verified bytes passed to definition.Parse as an
+// immutable string, preserving whitespace and line endings.
 func (e Entry) YAML() string { return e.content.YAML }
 
 // Digest binds the exact definition and all its files to one SHA-256 digest.
