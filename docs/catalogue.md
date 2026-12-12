@@ -69,7 +69,7 @@ Use `--offline` for the baseline. If that fails too, [check your build](#build-e
 | `proxy returned HTTP 403` | Ask your proxy administrator whether the proxy allows HTTPS connections to the catalogue server. |
 | `proxy returned HTTP 407` | Check your proxy sign-in details and retry. |
 | `HTTP 500`, `HTTP 502`, `HTTP 503` or `HTTP 504` from the server or proxy | Retry later or use `--offline` to see the baseline now. |
-| `unsupported catalogue schema` | This CLI reads only schema 1. Ask your CLI provider for a compatible build or use `--offline`. |
+| `unsupported catalogue schema` | Ask the catalogue publisher to keep serving schema 1 at the configured URL. Use `--offline` in the meantime. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 
 Report other HTTP codes to the server or proxy administrator.

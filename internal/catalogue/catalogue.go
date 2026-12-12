@@ -23,7 +23,7 @@ const (
 	Remote       Source = "remote"       // A verified download.
 	Offline      Source = "offline"      // The caller disabled downloads.
 	Unconfigured Source = "unconfigured" // The build has no catalogue server.
-	Fallback     Source = "fallback"     // The catalogue server was unavailable.
+	Fallback     Source = "fallback"     // The catalogue server or proxy was unavailable.
 )
 
 // Revision holds one verified catalogue revision.
@@ -103,24 +103,43 @@ func documentError(err error) error {
 	return errors.New("catalogue document is not valid JSON")
 }
 
+const (
+	cataloguePurpose = "prompt-jail/catalogue"
+	supportedSchema  = 1
+)
+
+type documentHeader struct {
+	Purpose string `json:"purpose"`
+	Schema  uint64 `json:"schema"`
+}
+
+func unsupportedSchema(schema uint64) error {
+	return fmt.Errorf("unsupported catalogue schema %d (this CLI supports schema %d)", schema, supportedSchema)
+}
+
 func parse(data []byte) (Revision, error) {
 	var document struct {
-		Purpose     string               `json:"purpose"`
-		Schema      uint64               `json:"schema"`
+		documentHeader
 		Version     uint64               `json:"version"`
 		Definitions []definitionDocument `json:"definitions"`
 	}
 	if err := json.Unmarshal(data, &document, json.RejectUnknownMembers(true)); err != nil {
+		// A new schema may change fields before the decoder reaches schema.
+		// Read just the header for diagnostics. Never accept a failed decode.
+		var header documentHeader
+		if json.Unmarshal(data, &header) == nil && header.Purpose == cataloguePurpose && header.Schema > supportedSchema {
+			return Revision{}, unsupportedSchema(header.Schema)
+		}
 		return Revision{}, documentError(err)
 	}
-	if document.Purpose != "prompt-jail/catalogue" {
-		return Revision{}, errors.New("catalogue purpose must be prompt-jail/catalogue")
+	if document.Purpose != cataloguePurpose {
+		return Revision{}, errors.New("catalogue purpose must be " + cataloguePurpose)
 	}
 	if document.Schema == 0 {
-		return Revision{}, errors.New("catalogue must use schema 1")
+		return Revision{}, fmt.Errorf("catalogue must use schema %d", supportedSchema)
 	}
-	if document.Schema != 1 {
-		return Revision{}, fmt.Errorf("unsupported catalogue schema %d (this CLI supports schema 1)", document.Schema)
+	if document.Schema != supportedSchema {
+		return Revision{}, unsupportedSchema(document.Schema)
 	}
 	if document.Version == 0 || document.Definitions == nil {
 		return Revision{}, errors.New("catalogue must contain a positive version and a definitions array")

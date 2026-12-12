@@ -9,8 +9,8 @@ Use UTF-8 JSON with `purpose` set to `prompt-jail/catalogue`, schema 1, a positi
 integer version and a definitions array. The CLI rejects unknown fields,
 duplicate keys and repeated pairs of kind and name. Keep serving schema 1 at
 the configured URL while supporting this CLI. A different schema stops both
-list commands during a download, even with a valid signature. Publish new
-schemas at a separate URL.
+list commands during a download, even with a valid signature. One option
+is to serve newer schemas at a separate URL.
 
 ```json
 {
@@ -98,8 +98,9 @@ The test flag `-require-catalogue-server` also rejects `null` in `server.json`.
 )
 ```
 
-After the offline check passes, build a new CLI if the key or URL changed.
-For a catalogue-only update, use the existing configured CLI in `bin/`.
+After the offline check passes, continue below for your first configured build
+or to change the URL, trusted key or embedded baseline. For a catalogue-only
+update, use the existing configured CLI in `bin/` and skip the build step.
 [Check the download](#check-the-download) after every publication.
 
 ### Build a new CLI
