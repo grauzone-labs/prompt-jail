@@ -21,7 +21,7 @@ const (
 )
 
 // ErrConnection is a connection failure that does not indicate an outage.
-var ErrConnection = errors.New("the catalogue connection failed before the server replied")
+var ErrConnection = errors.New("could not complete the exchange with the catalogue server or proxy")
 
 // ErrCertificate means the identity of the server or proxy could not be verified.
 var ErrCertificate = errors.New("could not verify the TLS certificate for the catalogue connection")

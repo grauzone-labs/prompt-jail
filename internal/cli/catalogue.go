@@ -67,9 +67,9 @@ and description of each %s.
 Use --offline to skip the download and list the signed copy in the
 program (the embedded baseline). If the command cannot reach the
 catalogue server or proxy, it warns you and uses this copy. It may be
-out of date. An HTTP error, an incomplete download or a failed certificate
-or signature check stops the command with exit code 1. You can still
-try --offline.
+out of date. Protocol errors, HTTP errors, incomplete downloads and
+failed certificate or signature checks stop the command with exit code 1.
+You can still try --offline.
 
 Builds without a catalogue server always use the embedded baseline.
 

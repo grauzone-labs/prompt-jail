@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -238,6 +239,17 @@ func TestCatalogueHeaderDeadlineDoesNotHideRejections(t *testing.T) {
 	}
 }
 
+func TestCatalogueRejectsPlainHTTPOnAnHTTPSConnection(t *testing.T) {
+	// The endpoint answers, but cannot negotiate TLS.
+	server := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(server.Close)
+	c := testClient(strings.Replace(server.URL, "http://", "https://", 1), server.Client().Transport)
+	_, err := c.load(t.Context())
+	if !errors.Is(err, ErrConnection) || !strings.Contains(err.Error(), "catalogue server or proxy") {
+		t.Fatalf("got %v, want a connection error naming both possible endpoints", err)
+	}
+}
+
 func TestCatalogueDoesNotInferOutagesFromOperationNames(t *testing.T) {
 	// Once a connection opened, the text and operation labels of subsequent
 	// errors cannot turn a broken exchange into an unavailable server.
@@ -378,6 +390,49 @@ func TestCatalogueLimitsTheDecompressedResponse(t *testing.T) {
 	c := testClient(srv.URL, srv.Client().Transport)
 	if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), "16 MiB") {
 		t.Fatalf("got %v, want the size limit error", err)
+	}
+}
+
+func TestCatalogueChecksHTTP2RepliesAndRejectsStreamResets(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			t.Errorf("negotiated %s, want HTTP/2", r.Proto)
+		}
+		switch r.URL.Path {
+		case "/valid":
+			_, _ = w.Write(baseline)
+		case "/unsigned":
+			_, _ = io.WriteString(w, `{"catalogue":"e30="}`)
+		case "/reset":
+			// Abort just this stream before sending headers. The peer
+			// responded at the protocol level, so a fallback would hide it.
+			panic(http.ErrAbortHandler)
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+
+	transport := newTransport(nil)
+	transport.Proxy = nil
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots}
+	c := testClient(server.URL+"/valid", transport)
+	if revision, err := c.load(t.Context()); err != nil || revision.Source() != Remote {
+		t.Fatalf("got %q, %v, want a verified HTTP/2 download", revision.Source(), err)
+	}
+	for _, tc := range []struct{ path, want string }{
+		{"/unsigned", "catalogue signature"},
+		{"/reset", ErrConnection.Error()},
+		{"/unavailable", "HTTP 503"},
+	} {
+		c := testClient(server.URL+tc.path, transport)
+		if _, err := c.load(t.Context()); !errors.Is(err, ErrRemote) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want a download error containing %q", tc.path, err, tc.want)
+		}
 	}
 }
 

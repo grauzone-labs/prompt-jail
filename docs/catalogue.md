@@ -27,9 +27,9 @@ in a source build.
 Use `--offline` to skip the download and list the signed copy in the
 program (the embedded baseline). If the command cannot reach the
 catalogue server or proxy, it warns you and uses this copy. It may be
-out of date. An HTTP error, an incomplete download or a failed certificate
-or signature check stops the command with exit code 1. You can still
-try `--offline`.
+out of date. Protocol errors, HTTP errors, incomplete downloads and
+failed certificate or signature checks stop the command with exit code 1.
+You can still try `--offline`.
 
 The CLI verifies the embedded baseline first. To use it directly, run
 `prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
@@ -46,7 +46,8 @@ the headers arrive, the CLI has the rest of that minute to read the body.
 | --- | --- |
 | The download passes all checks. | The command shows the verified download from the catalogue server. |
 | The server or proxy is unreachable, or the request times out before a reply. | The command shows the embedded baseline. |
-| The connection closes or resets before a reply, for example during the TLS handshake. | The command shows the embedded baseline. |
+| The TCP connection closes or resets before a reply, for example during the TLS handshake. | The command shows the embedded baseline. |
+| A protocol error interrupts the exchange, such as a plain HTTP reply to an HTTPS request or an HTTP/2 stream reset. | The command fails with exit code 1. |
 | The certificate is invalid, or the catalogue server or proxy returns a redirect or an HTTP error (including 5xx). | The command fails with exit code 1. |
 | The server sends a malformed response, the body is incomplete, the one-minute deadline passes while reading it, or verification fails. | The command fails with exit code 1. |
 
@@ -87,11 +88,11 @@ the spelling and case of each path. Each value is the file's standard
 base64 encoding, including an empty string for a zero-byte file.
 
 One signature covers the entire document, including the YAML and every
-file it names. The 16 MiB limit applies to the complete signed response.
-File bytes are base64-encoded twice, first inside the document and then
-as part of the encoded document in the response. That leaves less than
-9 MiB for the original files after accounting for the YAML, JSON and
-signature bundle.
+file it names. The 16 MiB limit applies to the complete signed response
+after decompression. File bytes are base64-encoded twice, first inside
+the document and then as part of the encoded document in the response.
+That leaves less than 9 MiB for the original files after accounting for
+the YAML, JSON and signature bundle.
 
 ## Sign a catalogue and build the CLI
 
@@ -129,8 +130,8 @@ key hints, timestamps and transparency log entries.
 ```
 
 The `catalogue` field in `catalogue.json` holds the exact signed bytes
-in base64 and `bundle` holds the signature bundle. The response limit is
-16 MiB after decompression. Keep the signing key private.
+in base64 and `bundle` holds the signature bundle. Keep the signing key
+private.
 
 Set `catalogue_url` to the direct HTTPS URL where you will serve
 `catalogue.json`. A release needs the URL, the public key and a
@@ -146,7 +147,7 @@ is a copy of the signed response. Before building, run the focused test
 with the same overlay on the build machine. It requires a configured
 catalogue server and checks the signed baseline offline. It reports the
 size of the complete signed response and how many bytes remain before
-the 16 MiB limit. Run this check before publishing each revision, even
+the size limit. Run this check before publishing each revision, even
 when the CLI itself is unchanged. The final command verifies the
 configuration and version in the built CLI.
 
@@ -179,9 +180,8 @@ Run `bin/prompt-jail module list --output json` and check that `source` is
 `remote` with the server running and `embedded` with it unreachable.
 
 The overlay leaves the regular source build unchanged. Its `server.json`
-contains `null`, so it never contacts a catalogue server. The private key
-for the initial source baseline was discarded after signing. To replace
-that baseline, sign the new document with a fresh, disposable key pair.
+contains `null`, so it never contacts a catalogue server. To replace the
+source baseline, sign the new document with a fresh, disposable key pair.
 Discard the private key after signing this source baseline. Update both
 `internal/catalogue/baseline.json` and `sourcePublicKey` in
 `internal/catalogue/client.go` together. Use the same signed response
