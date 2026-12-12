@@ -24,15 +24,17 @@ concurrency:
 jobs:
   test:
     name: Go tests on Linux
-    # A runner hosted by GitHub. Self-hosted runners must never run pull
-    # requests from forks: they would execute whatever the pull request
-    # contains (ADR 0023).
-    runs-on: ubuntu-24.04
+    # Use a hosted runner for pull requests. Project-owned runners are
+    # reserved for trusted branches (ADR 0023).
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 10
     steps:
       # Actions are pinned to a commit, so that a moved tag cannot change what runs.
       - name: Check out the code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1
+        env:
+          # Match the object format of the repository's Blacksmith mirror.
+          GIT_DEFAULT_HASH: sha256
         with:
           # Do not leave the token on the runner for later steps to find.
           persist-credentials: false
@@ -54,7 +56,9 @@ jobs:
         # Fail if the runner loses support for pidfd process-group checks.
         env:
           PROMPT_JAIL_TEST_REQUIRE_GROUP_PROBE: "1"
-        run: go test -count=1 ./...
+        run: |
+          uname -sr
+          go test -count=1 ./...
 
       - name: Check the Linux gateway with embedded Tailscale
         env:
