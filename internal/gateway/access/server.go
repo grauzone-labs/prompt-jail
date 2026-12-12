@@ -101,13 +101,13 @@ type accessConnKey struct{}
 
 // Start opens a concrete address on the gateway's workstation-facing
 // interface. The backend must keep that interface unreachable from the agent
-// container.
-func Start(config Config) (*Server, error) {
+// container. The listener cannot use a port reserved by egress.
+func Start(config Config, reservedPorts ...uint16) (*Server, error) {
 	s, err := newServer(config)
 	if err != nil {
 		return nil, err
 	}
-	listener, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(s.endpoints.Listen))
+	listener, err := listenForAccess(s.endpoints.Listen, reservedPorts)
 	if err != nil {
 		return nil, fmt.Errorf("cannot listen for inbound access: %w", err)
 	}
@@ -119,6 +119,24 @@ func Start(config Config) (*Server, error) {
 		}
 	}()
 	return s, nil
+}
+
+func listenForAccess(address netip.AddrPort, reserved []uint16) (*net.TCPListener, error) {
+	if slices.Contains(reserved, address.Port()) {
+		return nil, errors.New("the listen port is reserved for egress. Choose a separate port for inbound access")
+	}
+	for {
+		listener, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(address))
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(reserved, listener.Addr().(*net.TCPAddr).AddrPort().Port()) {
+			return listener, nil
+		}
+		// With port zero the system can pick an egress port on this
+		// different IP. Hold it until the system chooses another one.
+		defer listener.Close()
+	}
 }
 
 // newServer validates the complete file before Start opens a listener.
@@ -262,6 +280,9 @@ func (s *Server) applyPolicy(settings Policy) error {
 		}
 		if port == 0 {
 			return fmt.Errorf("access route %q needs a nonzero port", routeName)
+		}
+		if port == s.endpoints.UserFacingSSHPort {
+			return fmt.Errorf("access route %q needs a different port from user_facing_ssh_port", routeName)
 		}
 		if previous, present := routeNames[name]; present {
 			return fmt.Errorf("access routes %q and %q name the same host after ignoring case and a trailing dot", previous, routeName)

@@ -83,14 +83,14 @@ func startGateway(t *testing.T, allowed []string, options ...string) *runningGat
 	return startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", allowed: allowed}, options...)
 }
 
-func startGatewayWithOptions(t *testing.T, allowed []string, listenCount int, extra ...string) *runningGateway {
+func startGatewayWithAccess(t *testing.T, allowed []string, waitAccess bool, extra ...string) *runningGateway {
 	t.Helper()
 	stderr, err := os.Create(filepath.Join(t.TempDir(), "gateway.stderr"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { stderr.Close() })
-	g := startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", allowed: allowed, waitAccess: listenCount > 3, stderr: stderr}, extra...)
+	g := startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", allowed: allowed, waitAccess: waitAccess, stderr: stderr}, extra...)
 	g.stderrPath = stderr.Name()
 	return g
 }
@@ -613,7 +613,7 @@ func TestGatewayProgramRefusesACommandLineItDoesNotUnderstand(t *testing.T) {
 
 func TestGatewayProgramRefusesAccessConfigurationOnWindows(t *testing.T) {
 	if runtime.GOOS != "windows" {
-		t.Skip("inbound access is unavailable on Windows")
+		t.Skip("checks the Windows-only refusal of --access-config")
 	}
 	got := gatewayProgram(t, "--listen", "127.0.0.1", "--access-config", "access.json")
 	want := invocation{

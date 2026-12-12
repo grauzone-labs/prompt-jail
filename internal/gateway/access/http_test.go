@@ -298,6 +298,19 @@ func TestAccessBoundsIdleConnections(t *testing.T) {
 	}
 }
 
+func TestToolRoutesCannotUseTheUserFacingSSHPort(t *testing.T) {
+	config := testConfig()
+	config.UserFacingSSHPort = 2222
+	server := listenAccess(t, config)
+	config.Routes = map[string]uint16{"editor.localhost": 2222}
+	for _, enabled := range []bool{false, true} {
+		config.UserFacingSSH = enabled
+		if err := server.Update(config); err == nil || !strings.Contains(err.Error(), "different port from user_facing_ssh_port") {
+			t.Errorf("route to user-facing SSH port with relay enabled=%t: got %v", enabled, err)
+		}
+	}
+}
+
 func TestAccessReloadNamesChangedEndpointFields(t *testing.T) {
 	config := testConfig()
 	config.UserFacingSSHPort = 2222
@@ -335,7 +348,7 @@ func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 	if err := server.Update(rejected); err == nil || strings.Contains(err.Error(), rejected.Token) {
 		t.Error("an invalid route containing the replacement token should be rejected without logging the token")
 	}
-	for _, host := range []string{"localhost.", "editor.sandbox.lan"} {
+	for _, host := range []string{"localhost.", "editor.sandbox.lan", "model.workstation.internal", "host.containers.internal"} {
 		rejected.Routes = map[string]uint16{host: 8080}
 		want := fmt.Sprintf("access route %q needs a host name under .localhost", host)
 		if err := server.Update(rejected); err == nil || err.Error() != want {

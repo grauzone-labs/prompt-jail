@@ -31,7 +31,115 @@ type gatewayAccessFile struct {
 	UserFacingSSH     bool              `json:"user_facing_ssh,omitempty"`
 }
 
-const gatewayWithAccessEndpoints = 4
+// waitDiagnostic synchronizes with startup and with each SIGHUP, which
+// the gateway handles asynchronously.
+func (g *runningGateway) waitDiagnostic(t *testing.T, message string, count int) {
+	t.Helper()
+	deadline := time.Now().Add(patience)
+	for {
+		stderr := g.diagnostics(t)
+		if strings.Count(stderr, message) >= count {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waiting for %q %d times, got stderr %q", message, count, stderr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestGatewayNoneKeepsToolAndUserFacingSSHAccessClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("access configuration reload uses SIGHUP")
+	}
+	path := filepath.Join(t.TempDir(), "access.json")
+	cfg := gatewayAccessFile{
+		Listen: "127.0.0.2:17980", AgentContainer: "127.0.0.3", Token: testAccessToken,
+		Routes:            map[string]uint16{"editor.sandbox.localhost": 8080},
+		UserFacingSSHPort: 2222, UserFacingSSH: true,
+	}
+	writeGatewayAccess(t, path, cfg)
+	g := startGatewayWithAccess(t, nil, false, "--network-mode", "none", "--access-config", path)
+	for attempt := 1; attempt <= 2; attempt++ {
+		if attempt == 2 {
+			reloadGatewayAccess(t, g, path, cfg)
+		}
+		g.waitDiagnostic(t, "network mode none keeps inbound access closed", attempt)
+		// The shared port must still be free, even with both grants present.
+		listener, err := net.Listen("tcp4", cfg.Listen)
+		if err != nil {
+			t.Fatalf("inbound port unavailable in none mode: %v", err)
+		}
+		listener.Close()
+	}
+}
+
+func TestGatewayReservesEgressPortsAndAddressesForEveryAccessStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("access configuration reload uses SIGHUP")
+	}
+	path := filepath.Join(t.TempDir(), "access.json")
+	cfg := gatewayAccessFile{Listen: "127.0.0.2:15432", AgentContainer: "127.0.0.3", Token: testAccessToken}
+	writeGatewayAccess(t, path, cfg)
+	g := startGatewayWithAccess(t, nil, false, "--access-config", path,
+		"--forward", "15432=db.example:5432", "--workstation-service", "model=192.0.2.7:11434")
+	const reserved = "listen port is reserved for egress"
+	g.waitDiagnostic(t, reserved, 1)
+	for i, service := range []string{"workstation service", "DNS", "HTTP", "TLS"} {
+		port := netip.MustParseAddrPort(g.endpoints[service]).Port()
+		cfg.Listen = fmt.Sprintf("127.0.0.2:%d", port)
+		reloadGatewayAccess(t, g, path, cfg)
+		g.waitDiagnostic(t, reserved, i+2)
+	}
+	for i, pair := range [][2]string{
+		{"127.0.0.1:0", "127.0.0.3"},
+		{"127.0.0.2:0", "::ffff:127.0.0.1"},
+		{"192.0.2.7:0", "127.0.0.3"},
+		{"127.0.0.2:0", "64:ff9b::c000:207"},
+	} {
+		cfg.Listen, cfg.AgentContainer = pair[0], pair[1]
+		reloadGatewayAccess(t, g, path, cfg)
+		g.waitDiagnostic(t, "cannot use a gateway egress address or a workstation service address", i+1)
+	}
+}
+
+func TestGatewayFullAuditsOnlyEgressWithToolAccess(t *testing.T) {
+	requireLoopbackNetwork(t)
+	dir := t.TempDir()
+	path, events := filepath.Join(dir, "access.json"), filepath.Join(dir, "events.jsonl")
+	agent := serveAgentContainerHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "editor")
+	}))
+	writeGatewayAccess(t, path, gatewayAccessFile{
+		Listen: "127.0.0.2:0", AgentContainer: agent.Addr().String(), Token: testAccessToken,
+		Routes: map[string]uint16{"editor.sandbox.localhost": agent.Port()},
+	})
+	g := startGatewayWithAccess(t, nil, true, "--network-mode", "full", "--access-config", path,
+		"--audit-events", events, "--workstation-service", "model=192.0.2.7:11434")
+	client := &http.Client{Timeout: patience}
+	defer client.CloseIdleConnections()
+	for _, name := range []string{"model.workstation.internal", "host.docker.internal", "editor.sandbox.localhost"} {
+		want := http.StatusBadRequest
+		if name == "editor.sandbox.localhost" {
+			want = http.StatusOK
+		}
+		if status, _ := requestGatewayAccess(t, client, g, name, testAccessToken); status != want {
+			t.Errorf("inbound request to %s got %d, want %d", name, status, want)
+		}
+	}
+	// The workstation service attempt is audited before the unreachable dial.
+	if _, err := io.Copy(io.Discard, g.connect(t, "workstation service")); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event struct{ Event, Host string }
+	if err := json.Unmarshal(data, &event); err != nil || event.Event != "egress" || event.Host != "model.workstation.internal" {
+		t.Fatalf("want exactly one egress event for the workstation service, got %q", data)
+	}
+}
 
 func TestGatewayAccessRequiresTokenOnEveryRequest(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -53,7 +161,7 @@ func TestGatewayAccessRequiresTokenOnEveryRequest(t *testing.T) {
 		Listen: "127.0.0.2:0", AgentContainer: agentContainer.Addr().String(), Token: testAccessToken,
 		Routes: map[string]uint16{"editor.sandbox.localhost": agentContainer.Port()},
 	})
-	g := startGatewayWithOptions(t, nil, gatewayWithAccessEndpoints, "--access-config", path)
+	g := startGatewayWithAccess(t, nil, true, "--access-config", path)
 	client := &http.Client{Timeout: patience}
 	defer client.CloseIdleConnections()
 	for _, tc := range []struct {
@@ -93,13 +201,11 @@ func TestGatewayAccessRequiresTokenOnEveryRequest(t *testing.T) {
 
 func TestGatewayEgressRunsWithoutTheAccessFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("access config reload uses SIGHUP")
+		t.Skip("access configuration reload uses SIGHUP")
 	}
 	path := filepath.Join(t.TempDir(), "access.json")
-	g := startGatewayWithOptions(t, []string{"allowed.example"}, 3, "--access-config", path)
-	if stderr := g.diagnostics(t); !strings.Contains(stderr, "Egress is running. Resolve the error and send SIGHUP to retry inbound access.") {
-		t.Errorf("the gateway did not explain how to open inbound access; stderr: %s", stderr)
-	}
+	g := startGatewayWithAccess(t, []string{"allowed.example"}, false, "--access-config", path)
+	g.waitDiagnostic(t, "Egress is running. Resolve the error and send SIGHUP to retry inbound access.", 1)
 	addresses, err := g.resolver().LookupNetIP(t.Context(), "ip4", "allowed.example.")
 	if err != nil || len(addresses) != 1 || addresses[0] != netip.MustParseAddr("127.0.0.1") {
 		t.Fatalf("DNS answer with a missing access file = %v, %v", addresses, err)
@@ -135,7 +241,7 @@ func TestGatewayEgressRunsWithoutTheAccessFile(t *testing.T) {
 
 func TestGatewayAccessRoutesChangeWhileRunning(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("access config reload uses SIGHUP")
+		t.Skip("access configuration reload uses SIGHUP")
 	}
 	first := serveAgentContainerHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, "first service")
@@ -149,7 +255,7 @@ func TestGatewayAccessRoutesChangeWhileRunning(t *testing.T) {
 		Routes: map[string]uint16{"first.sandbox.localhost": first.Port()},
 	}
 	writeGatewayAccess(t, path, config)
-	g := startGatewayWithOptions(t, nil, gatewayWithAccessEndpoints, "--access-config", path)
+	g := startGatewayWithAccess(t, nil, true, "--access-config", path)
 	client := &http.Client{Timeout: patience}
 	defer client.CloseIdleConnections()
 	if status, body := requestGatewayAccess(t, client, g, "first.sandbox.localhost", testAccessToken); status != http.StatusOK || body != "first service" {
@@ -197,7 +303,7 @@ func TestGatewayAccessRoutesChangeWhileRunning(t *testing.T) {
 
 func TestGatewayRelaysUserFacingSSHOnTheAccessPortOnlyWhileEnabled(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("access config reload uses SIGHUP")
+		t.Skip("access configuration reload uses SIGHUP")
 	}
 	upstreamListener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 3)})
 	if err != nil {
@@ -210,7 +316,8 @@ func TestGatewayRelaysUserFacingSSHOnTheAccessPortOnlyWhileEnabled(t *testing.T)
 		UserFacingSSHPort: upstreamListener.Addr().(*net.TCPAddr).AddrPort().Port(),
 	}
 	writeGatewayAccess(t, path, config)
-	g := startGatewayWithOptions(t, nil, gatewayWithAccessEndpoints, "--access-config", path)
+	events := filepath.Join(t.TempDir(), "egress.jsonl")
+	g := startGatewayWithAccess(t, nil, true, "--access-config", path, "--network-mode", "full", "--audit-events", events)
 	const authority = "prompt-jail-ssh:22"
 	request := "CONNECT " + authority + " HTTP/1.1\r\nHost: " + authority + "\r\n"
 	connect := func(token, payload string) (int, net.Conn) {
@@ -285,11 +392,14 @@ func TestGatewayRelaysUserFacingSSHOnTheAccessPortOnlyWhileEnabled(t *testing.T)
 	} else {
 		conn.Close()
 	}
+	if data, err := os.ReadFile(events); err != nil || len(data) != 0 {
+		t.Errorf("expected no egress events for user-facing SSH, got %q, %v", data, err)
+	}
 }
 
 func TestGatewayRevokesAnUpgradedToolConnection(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("access config reload uses SIGHUP")
+		t.Skip("access configuration reload uses SIGHUP")
 	}
 	upstreamClosed := make(chan struct{}, 2)
 	upstream := serveAgentContainerHTTP(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -316,7 +426,7 @@ func TestGatewayRevokesAnUpgradedToolConnection(t *testing.T) {
 		Routes: map[string]uint16{"editor.sandbox.localhost": upstream.Port()},
 	}
 	writeGatewayAccess(t, path, config)
-	g := startGatewayWithOptions(t, nil, gatewayWithAccessEndpoints, "--access-config", path)
+	g := startGatewayWithAccess(t, nil, true, "--access-config", path)
 	connect := func(token string) net.Conn {
 		t.Helper()
 		request := "GET / HTTP/1.1\r\nHost: editor.sandbox.localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nAuthorization: " +

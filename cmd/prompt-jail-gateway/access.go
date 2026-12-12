@@ -9,29 +9,39 @@ import (
 	"net/netip"
 	"os"
 	"reflect"
-	"slices"
 	"strings"
 	"syscall"
 
+	"github.com/grauzone-labs/prompt-jail/internal/gateway"
 	"github.com/grauzone-labs/prompt-jail/internal/gateway/access"
 )
 
 // startOrReloadAccess opens the listener on first load, or applies the
 // file to the running listener. A rejected file keeps the previous server.
-func startOrReloadAccess(path string, egressAddresses []netip.Addr, inbound *access.Server) (*access.Server, error) {
-	config, err := readAccessFile(path, egressAddresses)
+func startOrReloadAccess(path string, egress *gateway.Gateway, inbound *access.Server) (*access.Server, error) {
+	config, err := readAccessFile(path)
 	if err != nil {
 		return inbound, err
 	}
-	if inbound == nil {
-		return access.Start(config)
+	if inbound != nil {
+		// Update rejects any change to the already checked endpoints.
+		return inbound, inbound.Update(config)
 	}
-	return inbound, inbound.Update(config)
+	if egress.ReservesAddress(config.Listen.Addr()) {
+		return nil, errors.New("listen cannot use a gateway egress address or a workstation service address")
+	}
+	if egress.ReservesAddress(config.AgentContainer) {
+		return nil, errors.New("agent_container cannot use a gateway egress address or a workstation service address")
+	}
+	var ports []uint16
+	for _, endpoint := range egress.Endpoints() {
+		ports = append(ports, endpoint.Address.Port())
+	}
+	return access.Start(config, ports...)
 }
 
-// readAccessFile reads the private JSON file and rejects addresses that
-// overlap the gateway egress listeners.
-func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, error) {
+// readAccessFile reads the private JSON file without echoing its values.
+func readAccessFile(path string) (access.Config, error) {
 	var config access.Config
 	// Check before opening so an accidental FIFO cannot block the gateway.
 	info, err := os.Stat(path)
@@ -99,9 +109,6 @@ func readAccessFile(path string, egressAddresses []netip.Addr) (access.Config, e
 	config.AgentContainer, err = netip.ParseAddr(document.AgentContainer)
 	if err != nil {
 		return config, errors.New("agent_container needs an IP address, such as 127.0.0.3")
-	}
-	if slices.Contains(egressAddresses, config.Listen.Addr().Unmap()) || slices.Contains(egressAddresses, config.AgentContainer.Unmap()) {
-		return config, errors.New("the access listener and agent container cannot use a gateway egress address")
 	}
 	return config, nil
 }

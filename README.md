@@ -126,7 +126,7 @@ The gateway handles egress (the agent container's outbound traffic) and [inbound
 
 The gateway never decrypts TLS. It holds no key or certificate. Traffic encrypted between the agent container and an allowed host stays unreadable to the gateway.
 
-The gateway serves only DNS, named TLS, plain HTTP and TCP on configured dedicated ports.
+For egress, the gateway serves only DNS, named TLS, plain HTTP and TCP on configured dedicated ports.
 
 ### Try it out
 
@@ -186,14 +186,14 @@ When the gateway cannot reach an allowed host, it gives a reason in the HTTP res
 - **Names, not addresses.** An address such as `192.0.2.1` cannot be on the list.
 - **No ports or paths.** Each entry grants access to the whole host over TLS on port 443 and plain HTTP on port 80. For any other destination port, configure a TCP forward with `--forward`.
 - **Reserved names.** The gateway reserves `workstation.internal` and its subdomains, along with `host.containers.internal`, `gateway.containers.internal`, `host.docker.internal` and `gateway.docker.internal`. A line with any of these names prevents startup. Configure a workstation service to grant access to one workstation port.
-- **Loopback names.** `localhost` and its subdomains refer to loopback. The gateway rejects them in allow-list files, as TCP forward destinations and in requests.
+- **Loopback names.** `localhost` and its subdomains refer to loopback. The gateway rejects them in allow-list files, as TCP forward destinations and in egress requests.
 - **One name per line.** Upper and lower case make no difference. Empty lines and lines that start with `#` are skipped, so a comment goes on a line of its own.
 
 The gateway reads the allow-list once, when it starts. If a line holds no host name, the gateway does not start, and names the line and what is wrong with it.
 
 ### Network modes and dedicated TCP ports
 
-Set `--network-mode` at startup.
+Set `--network-mode` at startup. In `none` mode the gateway also keeps [inbound access](#inbound-access) closed, even after a reload.
 
 | Mode | Outbound access |
 | --- | --- |
@@ -272,7 +272,13 @@ TCP forwards and workstation services send bytes to a destination fixed at start
 
 ### Inbound access
 
-Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces. Inbound access requires Unix file permissions and uses `SIGHUP` for reloads. On Windows, omit `--access-config` to run egress. The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. The backend must keep the access listener unreachable from the agent container and publish it on the workstation's loopback address (`127.0.0.1` or `::1`). The gateway also rejects connections directly from the configured agent container IP.
+In `allowlist` or `full` mode, start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces and optionally relay user-facing SSH. In `none` mode the gateway skips the file at startup and on `SIGHUP`. Restart in `allowlist` or `full` mode to open inbound access.
+
+Inbound requests and user-facing SSH connections produce no `egress` events. [ADR 0010](docs/adr/0010-audit-log-from-two-sources.md#inbound-access) assigns user-facing SSH connections their own runtime events in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14). An egress audit failure stops the whole gateway, including inbound access.
+
+Inbound access requires Unix file permissions and uses `SIGHUP` for reloads. On Windows, omit `--access-config` to run egress.
+
+The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. The backend must keep the access listener unreachable from the agent container and publish it on the workstation's loopback address (`127.0.0.1` or `::1`). The gateway also rejects connections directly from the configured agent container IP.
 
 ```json
 {
@@ -294,7 +300,13 @@ Start `prompt-jail-gateway` with `--access-config <file>` to serve tool web inte
 | `routes` | Reload | A map from each tool's `.localhost` host name to the port its service listens on in the agent container. |
 | `user_facing_ssh` | Reload | Whether the user-facing SSH relay is enabled. Defaults to `false`. |
 
-Each complete access configuration requires `listen`, `agent_container` and `token`. The access listener and agent container use different IP addresses, and neither can use an egress address given to `--listen`. While the access listener is open, repeat the same values for `listen`, `agent_container` and `user_facing_ssh_port` on every reload. Restart the gateway to change those settings.
+Each complete access configuration requires `listen`, `agent_container` and `token`. Keep the following addresses and ports separate.
+
+- Use different IP addresses for `listen` and `agent_container`. Both must be distinct from every `--listen` address and every reserved workstation service address.
+- Choose a `listen` port different from all gateway DNS, TLS, HTTP, TCP forward and workstation service ports. With port 0 the gateway selects an available port outside that set.
+- In the agent container, reserve `user_facing_ssh_port` for user-facing SSH even when the relay is off. Tool routes use other ports. Agent container ports are independent of gateway listener ports.
+
+While the access listener is open, repeat the same values for `listen`, `agent_container` and `user_facing_ssh_port` on every reload. Restart the gateway to change those settings.
 
 Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters.
 
@@ -377,7 +389,7 @@ The gateway returns `200 Connection Established` when the relay is enabled and i
 
 To add or remove a route, rotate the token, or switch user-facing SSH on or off, write a new mode-0600 file in the same directory and move it over the old file. Send the gateway `SIGHUP` after startup prints the egress listeners. A successful reload is silent when the access listener is already open. Rejected updates leave the last access policy in effect and print a diagnostic. Removing or changing a route closes its active requests, including upgrades. Rotating the token closes all active requests, including user-facing SSH tunnels. Disabling user-facing SSH closes its tunnels.
 
-If the file is absent or invalid when the gateway starts, the egress listeners (DNS, TLS and HTTP) still start. A failure of the access listener while running also leaves egress available. Supply a valid file and send `SIGHUP` to open inbound access. The gateway prints `Listening for access on …` when it opens that listener. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
+In `allowlist` and `full` modes, a missing or invalid access file leaves egress running, including any dedicated ports. A failure of the access listener while running also leaves egress available. Supply a valid file and send `SIGHUP` to open inbound access. The gateway prints `Listening for access on …` when it opens that listener. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
 
 #### Browser and local access limits
 

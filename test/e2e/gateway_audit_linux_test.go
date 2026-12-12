@@ -3,6 +3,8 @@ package e2e
 import (
 	"errors"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,9 +88,27 @@ func TestGatewayProgramExitsOnAuditFileFailureWithBlockedStderr(t *testing.T) {
 	if closeErr := file.Close(); err != nil || closeErr != nil {
 		t.Fatalf("prepare full file: write = %v, close = %v", err, closeErr)
 	}
-	g := startGatewayWith(t, gatewayLaunch{address: "127.0.0.2", stderr: blockedStderrPipe(t)},
-		"--audit-events", path, "--workstation-service", "model=192.0.2.7:11434")
+	agent, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 3)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agent.Close()
+	config := filepath.Join(t.TempDir(), "access.json")
+	writeGatewayAccess(t, config, gatewayAccessFile{
+		Listen: "127.0.0.1:0", AgentContainer: "127.0.0.3", Token: testAccessToken,
+		UserFacingSSHPort: agent.Addr().(*net.TCPAddr).AddrPort().Port(), UserFacingSSH: true,
+	})
+	g := startGatewayWith(t, gatewayLaunch{address: "127.0.0.2", stderr: blockedStderrPipe(t), waitAccess: true},
+		"--audit-events", path, "--workstation-service", "model=192.0.2.7:11434", "--access-config", config)
+	request := "CONNECT prompt-jail-ssh:22 HTTP/1.1\r\nHost: prompt-jail-ssh:22\r\nProxy-Authorization: " + basicAccess(testAccessToken) + "\r\n\r\n"
+	status, tunnel := readAccessResponse(t, g.connect(t, "access"), request, http.MethodConnect)
+	if status != http.StatusOK {
+		t.Fatalf("opening user-facing SSH before any egress: status %d, want 200", status)
+	}
 	g.connect(t, "workstation service")
+	if _, err := tunnel.Read(make([]byte, 1)); err != io.EOF {
+		t.Errorf("user-facing SSH read after audit failure: %v, want EOF", err)
+	}
 	timer := time.AfterFunc(5*time.Second, func() { g.process.Process.Kill() })
 	defer timer.Stop()
 	if _, err := io.Copy(io.Discard, g.rest); err != nil {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,8 +37,6 @@ func TestAccessConfigurationLimitsAndDiagnostics(t *testing.T) {
 		{"wrong user-facing SSH switch type", `{"user_facing_ssh":"private-value"}`, 0o600, "user_facing_ssh field needs true or false"},
 		{"route port out of range", `{"routes":{"private-value":99999}}`, 0o600, "routes field needs port numbers from 1 to 65535"},
 		{"second object", valid + valid, 0o600, "one JSON object"},
-		{"access listener on egress address", strings.Replace(valid, "127.0.0.2", "127.0.0.1", 1), 0o600, "cannot use a gateway egress address"},
-		{"agent container on egress address", strings.Replace(valid, "127.0.0.3", "127.0.0.1", 1), 0o600, "cannot use a gateway egress address"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "access.json")
@@ -49,7 +46,7 @@ func TestAccessConfigurationLimitsAndDiagnostics(t *testing.T) {
 			if err := os.Chmod(file, tc.mode); err != nil {
 				t.Fatal(err)
 			}
-			_, err := readAccessFile(file, []netip.Addr{netip.MustParseAddr("127.0.0.1")})
+			_, err := readAccessFile(file)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -77,7 +74,7 @@ func TestAccessConfigurationRejectsANamedPipeBeforeOpeningIt(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := readAccessFile(file, nil)
+		_, err := readAccessFile(file)
 		done <- err
 	}()
 	select {

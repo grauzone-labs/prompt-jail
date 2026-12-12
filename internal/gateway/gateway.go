@@ -446,6 +446,20 @@ func (g *Gateway) release(c *trackedCloser) {
 	delete(g.open, c)
 }
 
+// ReservesAddress reports whether an address belongs to an egress listener
+// or a configured workstation service. Inbound access must use neither.
+func (g *Gateway) ReservesAddress(address netip.Addr) bool {
+	if g.outbound.isWorkstationAddress(address) {
+		return true
+	}
+	for _, local := range g.addresses {
+		if workstationAddressKey(local) == workstationAddressKey(address) {
+			return true
+		}
+	}
+	return false
+}
+
 // Endpoints returns where the gateway listens.
 func (g *Gateway) Endpoints() []Endpoint {
 	return slices.Clone(g.endpoints)

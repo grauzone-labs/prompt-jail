@@ -55,8 +55,9 @@ What the gateway does:
     service. Each port forwards to one destination.
   - It never decrypts TLS: it has no key and no certificate, and passes the
     encrypted bytes on unchanged.
-  - With --access-config, it serves tool web interfaces on one HTTP port
-    and can relay user-facing SSH. Inbound access is unavailable on Windows.
+  - In allowlist and full modes, --access-config serves tool web interfaces
+    and can relay user-facing SSH on one HTTP port.
+    Inbound access is unavailable on Windows.
     Use a private JSON file with mode 0600. If the file is missing or
     invalid at startup, egress keeps running with inbound access closed.
     Send SIGHUP to retry or reload the access policy. A rejected update
@@ -72,7 +73,7 @@ Network modes:
   allowlist  Use the allow-list, TCP forwards and workstation services
              (default).
   none       Block outbound access, including TCP forwards and workstation
-             services.
+             services. Keep inbound access closed even with --access-config.
   full       Allow HTTP and TLS to public destinations by host name, plus
              configured TCP forwards and workstation services. Audit each
              permitted outbound attempt. For HTTP or TLS to a non-public
@@ -90,7 +91,7 @@ TLS and HTTP ports (53, 443 and 80 by default) and from each other. Dedicated
 listeners pass bytes to a fixed target without reading a TLS handshake.
 The gateway reserves workstation.internal and its subdomains, along with
 host.containers.internal, gateway.containers.internal, host.docker.internal
-and gateway.docker.internal. It refuses localhost and its subdomains.
+and gateway.docker.internal. Egress refuses localhost and its subdomains.
 
 At startup the gateway describes its outbound access and where it listens.
 With --audit-events, it appends outbound audit events (host names and
@@ -157,14 +158,17 @@ Examples:
 
 Options:
 %s
---listen sets the egress addresses for DNS, TLS and HTTP. Give it once for
-each gateway IP address on the network shared with the agent container
+--listen sets the egress addresses for DNS, TLS, HTTP and dedicated ports.
+Give it once for each gateway IP address shared with the agent container
 (10.89.0.2 in the container examples). For a local test, use 127.0.0.1.
 The gateway returns these addresses in DNS answers for permitted names.
 
-With --access-config the gateway also opens a listener for inbound access.
+In allowlist and full modes, --access-config enables inbound access.
 The file's listen field sets the inbound IP address and port.
 Use a different IP address from every --listen address.
+Choose a port separate from all egress ports. Keep both inbound addresses
+distinct from workstation service destinations. Inbound requests and
+user-facing SSH connections do not produce outbound audit events.
 
 The standard egress ports are 53 for DNS, 443 for TLS and 80 for plain HTTP.
 With a port of 0 the system chooses a free one for each address.
@@ -297,6 +301,10 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		}
 		defer audit.Close()
 		cfg.EgressAudit = audit
+		// Inbound diagnostics must not block shutdown on an audit failure.
+		if o.accessConfig != "" {
+			stderr = withStderrDeadline(stderr)
+		}
 	} else if cfg.Mode == gateway.ModeFull {
 		// Share the failure with diagnostics so shutdown cannot block
 		// trying to report a timeout on the same stderr pipe.
@@ -332,10 +340,22 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce inbound access: %s\n", terminal.Line(err.Error()))
 		}
 	}
-	if o.accessConfig != "" {
-		inbound, err = startOrReloadAccess(o.accessConfig, o.listen, nil)
-		if err != nil {
-			reportInboundClosed(err)
+	loadInbound := func() {
+		if cfg.Mode == gateway.ModeNone {
+			fmt.Fprintln(stderr, "prompt-jail-gateway: network mode none keeps inbound access closed. Restart with --network-mode allowlist to enable inbound access.")
+			return
+		}
+		var problem error
+		inbound, problem = startOrReloadAccess(o.accessConfig, g, inbound)
+		switch {
+		case problem == nil:
+			if inboundDone == nil {
+				announceInbound()
+			}
+		case inbound == nil:
+			reportInboundClosed(problem)
+		default:
+			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s. The previous access policy remains in effect.\n", terminal.Line(problem.Error()))
 		}
 	}
 	defer func() {
@@ -364,29 +384,24 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			return fail("%v", err)
 		}
 	}
-	if inbound != nil {
-		announceInbound()
+	if o.accessConfig != "" {
+		loadInbound()
 	}
 	for {
 		select {
 		case <-stop:
 			return commandline.ExitOK
 		case <-reload:
-			inbound, err = startOrReloadAccess(o.accessConfig, o.listen, inbound)
-			if err != nil {
-				status := "The previous access policy remains in effect."
-				if inbound == nil {
-					status = "Inbound access remains closed. " + retryInbound
-				}
-				fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s. %s\n", terminal.Line(err.Error()), status)
-			} else if inboundDone == nil {
-				announceInbound()
-			}
+			loadInbound()
 		case <-inboundDone:
 			reportInboundClosed(inbound.Err())
 			inbound.Close()
 			inbound, inboundDone = nil, nil
 		case <-g.Failed():
+			if inbound != nil {
+				inbound.Close()
+				inbound = nil
+			}
 			return reportGatewayFailure(stderr, g.Err())
 		}
 	}
