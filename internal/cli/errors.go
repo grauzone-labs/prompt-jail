@@ -218,32 +218,38 @@ func classifyFailure(err error) (errorCode, int) {
 func describeFailure(format outputFormat, err error) (diagnostic, int) {
 	code, status := classifyFailure(err)
 	problem := diagnostic{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
+	var guidance reportGuidance
 	var failed *failedReport
 	if errors.As(err, &failed) {
 		if report, ok := failed.report.(reportWithGuidance); ok {
-			guidance := report.failureGuidance(code)
-			if format == formatText && guidance.textReference != "" {
-				problem.Message += ". " + guidance.textReference
-			}
-			if guidance.nextStep != "" {
-				problem.Message += ". " + guidance.nextStep
-			}
+			guidance = report.failureGuidance(code)
 		}
 	}
 	var detail *detailedError
 	if errors.As(err, &detail) {
 		problem.Details = append(problem.Details, detail.details...)
-		if format == formatText && len(detail.details) > 0 {
-			problem.Message += detail.textSuffix
+	}
+
+	var suffix string
+	switch format {
+	case formatText:
+		if guidance.textReference != "" {
+			problem.Message += ". " + guidance.textReference
 		}
-		if format == formatJSON && detail.jsonHint != "" {
+		var usage *usageError
+		if detail != nil && len(detail.details) > 0 {
+			suffix = detail.textSuffix
+		} else if detail == nil && errors.As(err, &usage) {
+			problem.usage = fmt.Sprintf("Run %q for usage.", usage.helpCommand)
+		}
+	case formatJSON:
+		if detail != nil && detail.jsonHint != "" {
 			problem.Details = append(problem.Details, detail.jsonHint)
 		}
-		return problem, status
 	}
-	var usage *usageError
-	if format == formatText && errors.As(err, &usage) {
-		problem.usage = fmt.Sprintf("Run %q for usage.", usage.helpCommand)
+	if guidance.nextStep != "" {
+		problem.Message += ". " + guidance.nextStep
 	}
+	problem.Message += suffix
 	return problem, status
 }

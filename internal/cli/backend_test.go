@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `"prompt-jail doctor" has no prerequisite checks in this version.
+const noDoctorChecksHint = `"prompt-jail doctor" has no checks. See README.md under "Use".
 `
 
 // These backends are made up, so that the list also shows what the
@@ -237,7 +237,7 @@ func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
 	b[0].DefaultSetupOn.goos = runtime.GOOS
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
 	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
-	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "\"prompt-jail setup --backend podman\" has no prerequisite checks in this version.\n") {
+	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "\"prompt-jail setup --backend podman\" has no checks. See README.md under \"Use\".\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 }
@@ -268,7 +268,7 @@ func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `"` + tc.command + `" has no prerequisite checks in this version.`
+			hint := `"` + tc.command + `" has no checks. See README.md under "Use".`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])

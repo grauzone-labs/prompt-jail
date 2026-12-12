@@ -145,13 +145,13 @@ func (setup setupCommand) checkRequest(command string, selected backendRegistrat
 		approvalErr = setup.requireYesFlag()
 	}
 	if !setup.registry.hasChecks(selected) {
-		missing := noChecksError(command, selected.Name)
 		if approvalErr != nil {
 			return confirmationRequired("setup cannot ask for confirmation in JSON mode",
-				fmt.Sprintf("This version has no prerequisite checks for %s, so --dry-run and --yes would both return no_checks.", selected.Name),
-				missing.jsonHint)
+				fmt.Sprintf("%s for %s, so --dry-run and --yes would both return no_checks.",
+					capitalised(noChecksMessage), selected.Name),
+				noChecksHelpHint(command, selected.Name))
 		}
-		return missing
+		return newNoChecksError(command, selected.Name)
 	}
 	return approvalErr
 }

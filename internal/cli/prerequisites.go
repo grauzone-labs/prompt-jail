@@ -22,9 +22,11 @@ const statusError = "error"
 // A backend can lack checks of its own even when shared checks ran.
 const noBackendChecks = "No checks are available for this backend."
 
+const noChecksMessage = "this version has no prerequisite checks"
+
 var (
 	errPrerequisitesUnmet   = withCode(codePrerequisitesUnmet, errors.New("some prerequisites are unmet"))
-	errNoPrerequisiteChecks = withCode(codeNoChecks, errors.New("this version has no prerequisite checks"))
+	errNoPrerequisiteChecks = withCode(codeNoChecks, errors.New(noChecksMessage))
 	errInspectionFailed     = withCode(codeCheckFailed, errors.New("could not determine the status of some prerequisites"))
 )
 
@@ -45,17 +47,21 @@ func backendCommand(command, name string) string {
 	return line
 }
 
-// noChecksError keeps the one-line text diagnostic and gives scripts
+func noChecksHelpHint(command, name string) string {
+	return fmt.Sprintf("See %q.", helpCommand(backendCommand(command, name)))
+}
+
+// newNoChecksError keeps the one-line text diagnostic and gives scripts
 // the help command for the same selection.
-func noChecksError(command, name string) *detailedError {
-	message := errNoPrerequisiteChecks.Error()
+func newNoChecksError(command, name string) error {
+	message := noChecksMessage
 	if name != "" {
 		message += " for " + name
 	}
 	return &detailedError{
 		summary:  message,
 		cause:    errNoPrerequisiteChecks,
-		jsonHint: fmt.Sprintf("See %q.", helpCommand(backendCommand(command, name))),
+		jsonHint: noChecksHelpHint(command, name),
 	}
 }
 
@@ -73,8 +79,6 @@ func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) 
 	return false
 }
 
-const noChecksReadiness = "This version has no prerequisite checks, so readiness is unknown."
-
 // noChecksHelp explains unknown readiness without running checks for help.
 func noChecksHelp(registry prerequisiteRegistry) string {
 	if registry.hasChecks(registry.backends...) {
@@ -85,8 +89,9 @@ func noChecksHelp(registry prerequisiteRegistry) string {
 The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.
 
-` + noChecksReadiness + `
-Check the backend's documentation for its requirements.`
+` + capitalised(noChecksMessage) + `, so readiness is unknown.
+For vendor links, see "Use" in README.md for this version.
+The latest README is at https://github.com/grauzone-labs/prompt-jail#use`
 }
 
 // inspect returns one backend report per selection, in the same order,

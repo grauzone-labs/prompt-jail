@@ -76,8 +76,8 @@ func (state *interruptState) setForcedExitAdvice(advice string) {
 	state.forcedAdvice.Store(&advice)
 }
 
-// resolveInterrupt runs on return from executeCommand. It preserves the
-// signal status and any setup report even if a repair panics while stopping.
+// executeCommand must defer resolveInterrupt directly so recover can catch
+// a panic while stopping and preserve the signal status and setup report.
 func (state *interruptState) resolveInterrupt(ctx context.Context, result *error) {
 	crash := recover()
 	cause := context.Cause(ctx)

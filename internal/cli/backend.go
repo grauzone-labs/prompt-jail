@@ -140,7 +140,7 @@ An ERROR result takes precedence over missing or outdated prerequisites.
 The command exits 0 for all three results. When no backend is ready,
 the last line in text mode points to setup for the default backend, or
 to doctor on systems without a default. If the command has no checks
-to run, the hint says so.
+to run, the hint points to the README for manual checks.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -230,20 +230,16 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 // readinessHint gives the last line to show when no backend is ready.
 // Name the command without suggesting a run when it has no checks.
 func readinessHint(registry prerequisiteRegistry, operatingSystem string) string {
-	command := "prompt-jail doctor"
+	command, purpose := "prompt-jail doctor", "check prerequisites"
 	backends := registry.backends
-	selected, hasDefault := defaultSetupBackend(backends, operatingSystem)
-	if hasDefault {
-		command = backendCommand("setup", selected.Name)
+	if selected, ok := defaultSetupBackend(backends, operatingSystem); ok {
+		command, purpose = backendCommand("setup", selected.Name), "review available fixes"
 		backends = []backendRegistration{selected}
 	}
 	if !registry.hasChecks(backends...) {
-		return fmt.Sprintf("%q has no prerequisite checks in this version.", command)
+		return fmt.Sprintf("%q has no checks. See README.md under \"Use\".", command)
 	}
-	if hasDefault {
-		return fmt.Sprintf("Run %q to review available fixes.", command)
-	}
-	return fmt.Sprintf("Run %q to check prerequisites.", command)
+	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }
 
 // text lays out a table with one line for every backend and one column for

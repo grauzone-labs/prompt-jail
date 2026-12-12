@@ -484,7 +484,7 @@ func TestEarlyScanHasNoShortOptionsThatConsumeValues(t *testing.T) {
 }
 
 func TestOnlyOutermostDiagnosticSuppliesDetails(t *testing.T) {
-	inner := noChecksError("doctor", "")
+	inner := newNoChecksError("doctor", "")
 	err := fmt.Errorf("setup: %w", &detailedError{
 		summary: "inspection failed",
 		details: []string{"see the setup plan"},
@@ -509,24 +509,32 @@ func TestOuterDetailsReplaceInnerUsageHint(t *testing.T) {
 	}
 }
 
-func TestFailureAddsErrorAfterTheReportFields(t *testing.T) {
+func TestFailurePreservesReportFields(t *testing.T) {
 	type emptyReport struct {
 		outsideText `json:"-"`
 	}
-	for _, report := range []result{doctorResult{}, setupResult{}, emptyReport{}, outsideText{Value: "raw }<&>\n\x1b"}} {
+	type nestedReport struct {
+		outsideText
+		Number uint64         `json:"number"`
+		Nested map[string]int `json:"nested"`
+	}
+	for _, report := range []result{
+		doctorResult{}, setupResult{}, emptyReport{},
+		nestedReport{outsideText{Value: "raw }<&>\n\x1b"}, 9007199254740993, map[string]int{"error": 2}},
+	} {
 		var success, failure bytes.Buffer
 		opts := globalOptions{output: formatJSON}
 		if err := opts.print(&success, report); err != nil {
 			t.Fatal(err)
 		}
 		status := publishJSONFailure(&failure, &failedReport{error: errInspectionFailed, report: report})
-		requireFailure(t, execution{stdout: failure.String(), exitCode: status}, "check_failed", 1)
-		prefix := strings.TrimSuffix(success.String(), "}\n")
-		if prefix != "{" {
-			prefix += ","
+		got := requireFailure(t, execution{stdout: failure.String(), exitCode: status}, "check_failed", 1)
+		want := `{"error":` + string(got["error"])
+		if fields := strings.TrimSuffix(strings.TrimPrefix(success.String(), "{"), "}\n"); fields != "" {
+			want += "," + fields
 		}
-		if !strings.HasPrefix(failure.String(), prefix+`"error":`) {
-			t.Errorf("%T: want original field order before error, got %s", report, &failure)
+		if failure.String() != want+"}\n" {
+			t.Errorf("%T: want diagnostic followed by original fields %s, got %s", report, &success, &failure)
 		}
 	}
 }

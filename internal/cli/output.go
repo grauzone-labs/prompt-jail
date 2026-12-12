@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -95,7 +96,7 @@ func encodeResult(r result) ([]byte, error) {
 // and status and explain the missing report in the error details.
 func publishJSONFailure(stdout io.Writer, cause error) int {
 	problem, status := describeFailure(formatJSON, cause)
-	var report []byte
+	var report jsontext.Value
 	var failed *failedReport
 	if errors.As(cause, &failed) {
 		var reportErr error
@@ -104,18 +105,14 @@ func publishJSONFailure(stdout io.Writer, cause error) int {
 			problem.Details = append(problem.Details, reportErr.Error())
 		}
 	}
+	// Embed the validated object without decoding its numbers or changing
+	// the order of its fields. A nil report adds no fields.
 	encoded, err := encodeJSON(struct {
-		Error diagnostic `json:"error"`
-	}{Error: problem})
+		Error  diagnostic     `json:"error"`
+		Report jsontext.Value `json:",embed"`
+	}{Error: problem, Report: report})
 	if err != nil {
 		return commandline.ExitFailure
-	}
-	// Join two complete objects at their outer braces. Both came from
-	// encodeJSON. An empty object has no fields to prepend.
-	report = bytes.TrimSpace(report)
-	if len(report) > len("{}") {
-		report[len(report)-1] = ','
-		encoded = append(report, encoded[1:]...)
 	}
 	if _, err := stdout.Write(harmlessJSON(encoded)); err != nil {
 		return commandline.ExitFailure

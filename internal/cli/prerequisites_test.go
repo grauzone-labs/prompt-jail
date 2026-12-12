@@ -683,10 +683,10 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		if !strings.HasSuffix(empty.stdout, "\n") {
 			t.Errorf("%s help must end on a complete line", command)
 		}
-		if strings.Contains(empty.stdout, "https://") || !strings.Contains(empty.stdout, "backend's documentation") {
-			t.Errorf("%s help should point to the backend's documentation without embedding vendor URLs", command)
+		if !strings.Contains(empty.stdout, `"Use" in README.md`) || !strings.Contains(empty.stdout, "https://github.com/grauzone-labs/prompt-jail#use") {
+			t.Errorf("%s help should name the README section and include its URL", command)
 		}
-		if empty.exitCode != 0 || !strings.Contains(empty.stdout, noChecksReadiness) ||
+		if empty.exitCode != 0 || !strings.Contains(empty.stdout, "This version has no prerequisite checks, so readiness is unknown.") ||
 			!strings.Contains(empty.stdout, `"prompt-jail backend list"`) {
 			t.Errorf("%s help should explain why readiness is unknown", command)
 		}
