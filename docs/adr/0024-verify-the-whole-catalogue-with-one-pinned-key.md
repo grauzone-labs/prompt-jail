@@ -6,6 +6,8 @@ status: proposed
 
 [ADR 0021](0021-signed-catalogue-published-separately-with-gated-bumps.md) calls for a signed catalogue that also works offline. Changing a lockfile or a file named by a definition can change an install even when the YAML stays the same. Sign one catalogue document containing the YAML and every named file, and verify both downloads and the embedded baseline against the same ECDSA P-256 public key included in the CLI.
 
+[ADR 0019](0019-definitions-are-declarative-yaml-with-typed-steps.md) makes the definition the unit of trust. The catalogue signature covers each definition together with its files. The CLI verifies the whole document before it offers any definition. A YAML file copied out of the catalogue carries no separate signature.
+
 ## Considered options
 
 This proposal rejects the following alternatives.

@@ -25,14 +25,20 @@ in a source build.
 ## Choosing the catalogue source
 
 Use `--offline` to skip the download and list the signed copy in the
-program (the embedded baseline). If the command cannot reach the
-catalogue server or proxy, it warns you and uses this copy. It may be
-out of date. Protocol errors, HTTP errors, incomplete downloads and
-failed certificate or signature checks stop the command with exit code 1.
-You can still try `--offline`.
+program (the embedded baseline). If the connection fails or times out
+before a reply, the command warns you and uses this copy. It may be
+out of date. An error reply, an incomplete or invalid reply, or a
+failed security check stops the command with exit code 1. You can
+still use `--offline` to see the verified copy.
 
-The CLI verifies the embedded baseline first. To use it directly, run
-`prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
+For example, if you turn off Wi-Fi and have no other connection, the
+CLI shows the embedded baseline. If the catalogue server answers that
+it is temporarily unavailable, the CLI shows that error instead. To
+choose the baseline yourself, run `prompt-jail module list --offline`
+or `prompt-jail agent list --available --offline`. The CLI verifies the
+baseline before using it.
+
+### Troubleshooting downloads
 
 By default, a build configured with a catalogue server requests the entire
 signed catalogue over HTTPS each time you list components. The CLI uses
