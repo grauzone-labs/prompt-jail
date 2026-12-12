@@ -105,7 +105,7 @@ func TestBackendCommandLineThatIsNotUnderstoodSaysWhatIsWrong(t *testing.T) {
 			help:    "prompt-jail backend --help",
 		},
 		{
-			args:    []string{"backend", "list"},
+			args:    []string{"backend", "list", "podman"},
 			message: `unexpected argument "podman"`,
 			help:    "prompt-jail backend list --help",
 		},
