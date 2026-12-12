@@ -136,6 +136,7 @@ for every capability: "yes" where the backend has it, "no" where it does not.
 Below the list, every capability is explained.
 
 Readiness includes the shared workstation checks and the backend's checks.
+
   ready        All checks passed.
   needs setup  A prerequisite is missing or outdated.
   unknown      A check reported ERROR or the backend has no checks of its own.

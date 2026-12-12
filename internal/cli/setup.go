@@ -59,8 +59,9 @@ without rechecking. It discards any unfinished recheck.
 
 ` + forcedExitHelp + `
 
-Wait for any installer to finish before checking what remains. Run setup
-with --dry-run for the same backend.` + setupDefaultsHelp(registry.backends) + explanation + backendNamesHelp(registry.backends),
+An interrupted fix may have started an installer that is still running.
+Wait for it to finish, then run setup with --dry-run for the same backend
+to see what remains.` + setupDefaultsHelp(registry.backends) + explanation + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
@@ -180,6 +181,7 @@ func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) 
 }
 
 type setupPlan struct {
+	inspectionGuidance
 	Backend                string           `json:"backend"`
 	Steps                  []setupStep      `json:"plan"`
 	BackendChecksAvailable bool             `json:"backend_checks_available"`

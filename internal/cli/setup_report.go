@@ -78,17 +78,13 @@ var (
 	_ reportWithGuidance = setupResult{}
 )
 
-func (setupPlan) failureGuidance(format outputFormat, code errorCode) []string {
-	return inspectionGuidance(format, code)
-}
-
-func (r setupResult) failureGuidance(format outputFormat, code errorCode) []string {
-	guidance := inspectionGuidance(format, code)
-	if format == formatText && code == codePrerequisitesUnmet {
-		guidance = append(guidance, "See the report above for fixes")
+func (r setupResult) failureGuidance(code errorCode) reportGuidance {
+	guidance := r.setupPlan.failureGuidance(code)
+	if code == codePrerequisitesUnmet {
+		guidance.textReference = "See the report above for fixes"
 	}
 	if r.newRepair {
-		guidance = append(guidance, r.previewAdvice())
+		guidance.nextStep = r.previewAdvice()
 	}
 	return guidance
 }

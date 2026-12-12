@@ -49,7 +49,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 			if !registry.hasChecks(selected...) {
 				return &noChecksError{command: cmd.Name(), backend: name}
 			}
-			report := doctorResult{registry.inspect(cmd.Context(), selected)}
+			report := doctorResult{prerequisiteReport: registry.inspect(cmd.Context(), selected)}
 			if err := report.findings().inspectionFailure(); err != nil {
 				return &failedReport{error: err, report: report}
 			}
@@ -62,14 +62,11 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 }
 
 type doctorResult struct {
+	inspectionGuidance
 	prerequisiteReport
 }
 
 var _ reportWithGuidance = doctorResult{}
-
-func (doctorResult) failureGuidance(format outputFormat, code errorCode) []string {
-	return inspectionGuidance(format, code)
-}
 
 func (r doctorResult) text() string {
 	text := r.prerequisiteReport.text()

@@ -28,11 +28,15 @@ var (
 	errInspectionFailed     = withCode(codeCheckFailed, errors.New("could not determine the status of some prerequisites"))
 )
 
-func inspectionGuidance(format outputFormat, code errorCode) []string {
-	if format == formatText && code == codeCheckFailed {
-		return []string{"See the details above"}
+// Doctor and the setup preview both show the failed checks above
+// their summary. The final setup report can also suggest a next step.
+type inspectionGuidance struct{}
+
+func (inspectionGuidance) failureGuidance(code errorCode) reportGuidance {
+	if code == codeCheckFailed {
+		return reportGuidance{textReference: "See the details above"}
 	}
-	return nil
+	return reportGuidance{}
 }
 
 func backendCommand(command, name string) string {

@@ -40,9 +40,8 @@ JSON error codes:` + errorCodesHelp() + `
 
 JSON mode never prompts, so it cannot return "cancelled" today.
 
-Ctrl-C, Ctrl-Break on Windows or SIGTERM stops the command. In JSON mode
-the error code is "interrupted". In text mode, a forced exit prints one
-final line on stderr.
+Press Ctrl-C to stop the command. SIGTERM and, on Windows, Ctrl-Break
+also stop it. In JSON mode the error code is "interrupted".
 
 ` + forcedExitHelp + `
 

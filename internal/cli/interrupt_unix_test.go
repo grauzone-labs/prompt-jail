@@ -37,7 +37,7 @@ type interruptScenario struct {
 	signal           syscall.Signal
 	exit             int
 	text             bool
-	twice            bool
+	secondSignal     syscall.Signal
 	point            interruptPoint
 	wrapCancellation bool
 	repairError      bool
@@ -57,7 +57,9 @@ type interruptScenario struct {
 func TestInterrupt(t *testing.T) {
 	child := os.Getenv("PROMPT_JAIL_INTERRUPT_TEST")
 	for _, tc := range []interruptScenario{
-		{name: "doctor-twice-text", signal: syscall.SIGINT, exit: 130, point: duringDoctor, text: true, twice: true},
+		{name: "doctor-twice-text", signal: syscall.SIGINT, exit: 130, point: duringDoctor, text: true, secondSignal: syscall.SIGINT},
+		{name: "doctor-int-term-text", signal: syscall.SIGINT, exit: 130, point: duringDoctor, text: true, secondSignal: syscall.SIGTERM},
+		{name: "doctor-term-int-text", signal: syscall.SIGTERM, exit: 143, point: duringDoctor, text: true, secondSignal: syscall.SIGINT},
 		{name: "doctor-json", signal: syscall.SIGINT, exit: 130, point: duringDoctor},
 		{name: "setup-panic-json", signal: syscall.SIGINT, exit: 130, panicOnStop: true},
 		{name: "setup-term-panic-json", signal: syscall.SIGTERM, exit: 143, panicOnStop: true},
@@ -68,9 +70,9 @@ func TestInterrupt(t *testing.T) {
 		{name: "setup-term-json", signal: syscall.SIGTERM, exit: 143, repairError: true},
 		{name: "setup-text", signal: syscall.SIGINT, exit: 130, text: true, repairError: true},
 		{name: "setup-after-failure-text", signal: syscall.SIGINT, exit: 130, text: true, point: duringFailureRecheck},
-		{name: "setup-twice-text", signal: syscall.SIGINT, exit: 130, text: true, twice: true},
-		{name: "setup-term-twice-json", signal: syscall.SIGTERM, exit: 143, twice: true},
-		{name: "setup-value-twice-json", signal: syscall.SIGINT, exit: 130, twice: true, flagValue: true},
+		{name: "setup-twice-text", signal: syscall.SIGINT, exit: 130, text: true, secondSignal: syscall.SIGINT},
+		{name: "setup-term-twice-json", signal: syscall.SIGTERM, exit: 143, secondSignal: syscall.SIGINT},
+		{name: "setup-value-twice-json", signal: syscall.SIGINT, exit: 130, secondSignal: syscall.SIGINT, flagValue: true},
 		{name: "setup-after-recheck-json", signal: syscall.SIGINT, exit: 130, point: afterSetup},
 	} {
 		if child != "" {
@@ -83,17 +85,14 @@ func TestInterrupt(t *testing.T) {
 			continue
 		}
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestInterrupt$")
-			cmd.Env = append(os.Environ(), "PROMPT_JAIL_INTERRUPT_TEST="+tc.name)
+			cmd := interruptChild(t, tc.name)
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			err := cmd.Run()
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.exit {
 				t.Fatalf("want exit %d: %v, %s %s", tc.exit, err, &stdout, &stderr)
 			}
-			if tc.twice {
+			if tc.secondSignal != 0 {
 				if stdout.Len() != 0 || (!tc.text && stderr.Len() != 0) {
 					t.Errorf("second signal: %s %s", &stdout, &stderr)
 				}
@@ -185,6 +184,15 @@ func TestInterrupt(t *testing.T) {
 	}
 }
 
+func interruptChild(t *testing.T, name string) *exec.Cmd {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestInterrupt$")
+	cmd.Env = append(os.Environ(), "PROMPT_JAIL_INTERRUPT_TEST="+name)
+	return cmd
+}
+
 func interruptCommand(tc interruptScenario, manual bool) int {
 	interrupt := func(ctx context.Context) error {
 		if manual {
@@ -193,11 +201,11 @@ func interruptCommand(tc interruptScenario, manual bool) int {
 			syscall.Kill(os.Getpid(), tc.signal)
 		}
 		<-ctx.Done()
-		if tc.twice {
+		if tc.secondSignal != 0 {
 			if manual {
 				fmt.Fprintln(os.Stderr, "\nPress Ctrl-C again")
 			} else {
-				syscall.Kill(os.Getpid(), syscall.SIGINT)
+				syscall.Kill(os.Getpid(), tc.secondSignal)
 			}
 			select {}
 		}
@@ -262,7 +270,7 @@ func interruptCommand(tc interruptScenario, manual bool) int {
 			}}}, nil
 		}})
 	}
-	if tc.text && !tc.twice {
+	if tc.text && tc.secondSignal == 0 {
 		checks["podman"] = append(checks["podman"], checkResult("Settings", backend.PrerequisiteMissing, "Missing.", "Enable it manually."))
 	}
 	prepare := prepareSetupPrompt

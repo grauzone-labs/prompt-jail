@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-
-	"golang.org/x/term"
 )
 
 type promptPreparation func(io.Reader, io.Writer) error
@@ -21,13 +19,13 @@ func prepareSetupPrompt(in io.Reader, out io.Writer) error {
 
 // prepareTerminal checks both streams before discarding any queued input.
 func prepareTerminal(in io.Reader, out io.Writer, discard func(uintptr) error) error {
-	stdin, inputIsFile := in.(interface{ Fd() uintptr })
-	stderr, outputIsFile := out.(interface{ Fd() uintptr })
-	if !inputIsFile || !outputIsFile || !term.IsTerminal(int(stdin.Fd())) || !term.IsTerminal(int(stderr.Fd())) {
+	stdin, inputTerminal := terminalDescriptor(in)
+	_, outputTerminal := terminalDescriptor(out)
+	if !inputTerminal || !outputTerminal {
 		// Keep the existing text diagnostic for piped input.
 		return confirmationRequired("setup needs terminal confirmation. Use --yes to apply the plan or --dry-run to preview it")
 	}
-	if discard(stdin.Fd()) != nil {
+	if discard(stdin) != nil {
 		return confirmationRequired("setup cannot clear pending terminal input. " + previewBeforeApproval)
 	}
 	return nil

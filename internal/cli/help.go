@@ -2,9 +2,9 @@ package cli
 
 import "github.com/spf13/cobra"
 
-const forcedExitHelp = `A second signal, such as another Ctrl-C, forces immediate exit and can
-leave output empty or incomplete. The first signal determines the exit
-code in both text and JSON modes.`
+const forcedExitHelp = `A second signal, such as another Ctrl-C, forces immediate exit. Output may
+be empty or incomplete. The first signal determines the exit code in both
+modes. In text mode, a forced exit prints one final line on stderr.`
 
 func helpCommand(command string) string { return command + " --help" }
 

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -360,6 +361,12 @@ func TestInterruptedSetupOmitsPreviewAdviceForDryRunsAndMissingChecks(t *testing
 		if code, status := classifyFailure(err); code != codeInterrupted || status != 130 || strings.Contains(err.Error(), "--dry-run") {
 			t.Errorf("%s: want an interrupt without a preview suggestion, got %v (exit %d)", tc.option, err, status)
 		}
+		var stdout bytes.Buffer
+		status := publishJSONFailure(&stdout, err)
+		doc := requireFailure(t, execution{stdout: stdout.String(), exitCode: status}, "interrupted", 130)
+		if len(doc) != 1 {
+			t.Errorf("%s: unexpected report before applying fixes: %s", tc.option, &stdout)
+		}
 	}
 }
 
@@ -423,5 +430,13 @@ func TestOnlyPrerequisiteReportsReferToTheirDetails(t *testing.T) {
 		if text.Message != tc.cause.Error()+tc.want || doc.Message != tc.cause.Error() {
 			t.Errorf("%T: text %q, JSON %q", tc.report, text.Message, doc.Message)
 		}
+	}
+}
+
+func TestRedirectedInterruptStartsWithDiagnostic(t *testing.T) {
+	var redirected bytes.Buffer
+	publishResult(io.Discard, &redirected, &bytes.Buffer{}, false, &interruption{130})
+	if got := redirected.String(); got != "prompt-jail: interrupted\n" {
+		t.Errorf("redirected: %q", got)
 	}
 }

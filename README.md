@@ -139,7 +139,7 @@ In text mode, a successful dry run prints the plan on stdout. If a check reports
 
 With `--output json`, setup never prompts. Pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report. An automatic fix is also called a repair. If one fails, setup returns `repair_failed` and exits 1.
 
-If you interrupt the initial checks, the JSON object contains only `error`. Once setup starts applying fixes, an interrupt leaves `shared` and `checks` as `null` because no final results are available. Look in `error.details` for errors from automatic fixes or restart warnings.
+If you interrupt a dry run or the initial checks, the JSON object contains only `error`. Once setup starts applying fixes, an interrupt leaves `shared` and `checks` as `null` because no final results are available. Look in `error.details` for errors from automatic fixes or restart warnings.
 
 | Setup report field | Meaning |
 | --- | --- |

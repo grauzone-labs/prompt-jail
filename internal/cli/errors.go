@@ -230,8 +230,12 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 	var failed *failedReport
 	if errors.As(err, &failed) {
 		if report, ok := failed.report.(reportWithGuidance); ok {
-			for _, line := range report.failureGuidance(format, code) {
-				problem.Message += ". " + line
+			guidance := report.failureGuidance(code)
+			if format == formatText && guidance.textReference != "" {
+				problem.Message += ". " + guidance.textReference
+			}
+			if guidance.nextStep != "" {
+				problem.Message += ". " + guidance.nextStep
 			}
 		}
 	}

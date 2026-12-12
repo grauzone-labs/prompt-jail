@@ -65,11 +65,16 @@ type failedReport struct {
 
 func (r *failedReport) Unwrap() error { return r.error }
 
-// A reportWithGuidance supplies sentences to append to the diagnostic.
-// Only text can refer to an earlier report. Return nil for no guidance.
+// A reportWithGuidance supplies optional sentences for the diagnostic.
+// Only text can refer to an earlier report. Next steps apply in both modes.
 type reportWithGuidance interface {
 	result
-	failureGuidance(outputFormat, errorCode) []string
+	failureGuidance(errorCode) reportGuidance
+}
+
+type reportGuidance struct {
+	textReference string
+	nextStep      string
 }
 
 // encodeResult checks the shape of every command's JSON object. Preserve

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -64,10 +65,37 @@ func TestInterruptStartsOnFreshTerminalLine(t *testing.T) {
 	if got := stderr.String(); got != "^C\nprompt-jail: interrupted\n" {
 		t.Errorf("terminal: %q", got)
 	}
-	var redirected bytes.Buffer
-	publishResult(io.Discard, &redirected, &bytes.Buffer{}, false, &interruption{130})
-	if got := redirected.String(); got != "prompt-jail: interrupted\n" {
-		t.Errorf("redirected: %q", got)
+}
+
+// Run the same child as TestInterrupt with a terminal for stderr. The
+// terminal converts each newline to CRLF, including the one after ^C.
+func TestForcedExitStartsOnFreshTerminalLine(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		exit int
+	}{
+		{"doctor-twice-text", 130},
+		{"doctor-int-term-text", 130},
+		{"doctor-term-int-text", 143},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			master, terminal := openTestTerminal(t)
+			cmd := interruptChild(t, tc.name)
+			cmd.Stderr = terminal
+			err := cmd.Run()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.exit {
+				t.Fatalf("want exit %d: %v", tc.exit, err)
+			}
+			terminal.Close()
+			// A PTY master may report EIO when its last slave closes.
+			got, err := io.ReadAll(master)
+			if err != nil && !errors.Is(err, unix.EIO) {
+				t.Fatal(err)
+			}
+			if string(got) != "\r\nprompt-jail: interrupted again\r\n" {
+				t.Errorf("forced-exit warning: %q", got)
+			}
+		})
 	}
 }
 
