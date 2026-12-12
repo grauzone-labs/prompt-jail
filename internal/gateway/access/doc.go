@@ -2,14 +2,15 @@
 // container. Its connections use an address configured by the backend and
 // are separate from the gateway's DNS-steered egress.
 //
-// One listener serves token-gated requests to configured host names and
-// carries user-facing SSH through authenticated CONNECT requests. CONNECT
+// The local and optional tailnet listeners share one access policy. Both
+// serve token-gated requests to configured host names and
+// carry user-facing SSH through authenticated CONNECT requests. CONNECT
 // relays the SSH bytes without interpreting them. Disabling user-facing
 // SSH, removing a route or rotating the token revokes affected connections.
 // A gateway process binds up to 4096 distinct tool host names to their
 // original destinations, including names removed from the current policy.
 //
-// The listener serves up to 512 connections across both protocols. It
+// Each listener serves up to 512 connections across both protocols. It
 // allows 10 seconds for request headers, 10 seconds to dial an upstream,
 // and 10 seconds for the tool's response headers after sending the request.
 // Request and response headers are limited to about 64 KiB,

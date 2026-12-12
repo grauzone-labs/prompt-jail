@@ -28,6 +28,7 @@ type accessListener interface {
 type inboundAccess struct {
 	server  accessListener
 	history access.RouteHistory
+	tailnet *tailnetAccess
 }
 
 func (a *inboundAccess) done() <-chan struct{} {
@@ -39,7 +40,14 @@ func (a *inboundAccess) done() <-chan struct{} {
 
 func (a *inboundAccess) close() {
 	if a.server != nil {
+		if a.tailnet != nil {
+			a.tailnet.cancel()
+		}
 		a.server.Close()
+		if a.tailnet != nil {
+			<-a.tailnet.done
+			a.tailnet = nil
+		}
 		a.server = nil
 	}
 }
@@ -86,6 +94,9 @@ func (a *inboundAccess) load(path string, egress access.Reservations, stdout, st
 	a.server = server
 	if _, err := fmt.Fprintf(stdout, "Listening for access on %v\n", server.Address()); err != nil {
 		fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce inbound access: %s\n", terminal.Line(err.Error()))
+	}
+	if a.tailnet != nil {
+		a.tailnet.start(server, stdout, stderr)
 	}
 	return nil
 }

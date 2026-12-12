@@ -20,6 +20,8 @@ import (
 type Config struct {
 	// Mode defaults to ModeAllowList when empty.
 	Mode NetworkMode
+	// Tailscale reserves tailnet addresses even for explicit grants.
+	Tailscale bool
 	// EgressAudit receives a JSON line for each permitted outbound attempt.
 	// It is required in ModeFull and must return promptly on each Write.
 	// The caller owns the writer and may close it after Gateway.Close.
@@ -265,7 +267,7 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Gateway{
-		outbound:           outboundAccess{mode: cfg.Mode, allowList: cfg.AllowList},
+		outbound:           outboundAccess{mode: cfg.Mode, tailscale: cfg.Tailscale, allowList: cfg.AllowList},
 		egressAudit:        cfg.EgressAudit,
 		addresses:          addresses,
 		interfaceAddresses: interfaceAddresses,
@@ -453,9 +455,9 @@ func (g *Gateway) PermitsInbound() bool {
 }
 
 // ReservesAddress reports whether an address belongs to an egress listener
-// or a configured workstation service. Inbound access must use neither.
+// or workstation service, or is reserved for Tailscale.
 func (g *Gateway) ReservesAddress(address netip.Addr) bool {
-	if g.outbound.isWorkstationAddress(address) {
+	if g.outbound.tailnetAddress(address) || g.outbound.isWorkstationAddress(address) {
 		return true
 	}
 	for _, local := range g.addresses {

@@ -59,7 +59,7 @@ func TestGatewayNoneKeepsToolAndUserFacingSSHAccessClosed(t *testing.T) {
 		UserFacingSSHPort: 2222, UserFacingSSH: true,
 	}
 	writeGatewayAccess(t, path, cfg)
-	g := startGatewayWithAccess(t, nil, false, "--network-mode", "none", "--access-config", path)
+	g := startGatewayWithAccess(t, nil, false, "--network-mode", "none", "--access-config", path, "--tailscale")
 	for attempt := 1; attempt <= 2; attempt++ {
 		if attempt == 2 {
 			reloadGatewayAccess(t, g, path, cfg)

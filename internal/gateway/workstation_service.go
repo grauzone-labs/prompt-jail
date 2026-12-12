@@ -67,6 +67,8 @@ func (g *Gateway) workstationForward(service WorkstationService, own []netip.Add
 		problem = "specify a port from 1 to 65535"
 	case to.Addr().Zone() != "":
 		problem = "specify an address without an IPv6 zone"
+	case g.outbound.tailnetAddress(address):
+		problem = "Tailscale reserves this address for the tailnet"
 	case address.IsLoopback():
 		problem = fmt.Sprintf("%v is a loopback address in the gateway's own network", address)
 	case slices.Contains(g.addresses, address), slices.Contains(own, address):

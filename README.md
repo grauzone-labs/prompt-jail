@@ -19,6 +19,8 @@ ln -s prompt-jail bin/pjail
 
 The first line writes `prompt-jail`, the command-line interface, and `prompt-jail-gateway`, the gateway, to the `bin` folder, including on 32-bit Linux (`386` and `arm`). On Linux `amd64` and `arm64` it also writes `prompt-jail-helper`. A sandbox will start the helper automatically. You can [try it by hand](docs/helper.md#try-it-by-hand) today.
 
+For [Tailscale access](#tailscale-access), rebuild the Linux gateway with the build tag shown below.
+
 The second line creates `pjail`, an alias for `prompt-jail`: a symbolic link in the same folder that points to the program. The link holds the bare name `prompt-jail`, because a link looks for its target from its own folder. Create the link once; it stays valid when you build again.
 
 `prompt-jail` and `pjail` start the same program, so every command works with either. Under both names the program calls itself `prompt-jail` in help, version and error messages.
@@ -124,7 +126,7 @@ The gateway handles egress (the agent container's outbound traffic) and [inbound
 | Sends a plain HTTP request | It reads the host name in the request's `Host` header and dials port 80 when the network mode permits the connection. When the gateway refuses it, the HTTP response explains why. |
 | Connects to a dedicated TCP port | The gateway forwards the byte stream to that port's configured destination. |
 
-The gateway never decrypts TLS. It holds no key or certificate. Traffic encrypted between the agent container and an allowed host stays unreadable to the gateway.
+The gateway never decrypts TLS. It needs no TLS private key or server certificate for egress. Traffic encrypted between the agent container and an allowed host stays unreadable to the gateway.
 
 For egress, the gateway serves only DNS, named TLS, plain HTTP and TCP on configured dedicated ports.
 
@@ -380,6 +382,41 @@ curl --noproxy '*' -i --user prompt-jail http://editor-next.sandbox.localhost:70
 ```
 
 In the second terminal, run `kill -TERM "$gateway_pid"` and `wait "$gateway_pid"`, then remove the private access configuration with `rm -r -- "$demo_access"`. In the first terminal, stop the sample service with Ctrl+C and run `rm -r -- "$demo_site"`.
+
+#### Tailscale access
+
+A tailnet is a private Tailscale network. To reach the same tools and user-facing SSH from another device on yours, enable Tailscale in the Linux gateway. It is off by default. The gateway joins as a temporary device, without a system Tailscale daemon, exit node, subnet routing or public Tailscale Funnel. Only the gateway joins. Its embedded network stack supplies no interface or dialer to the agent container.
+
+Build the gateway with Tailscale's disk logging and log uploads compiled out. An ordinary build refuses `--tailscale` in modes that allow access. The gateway needs a writable memory-backed file system (tmpfs) at `/dev/shm`, trusted CA certificates, and outbound connectivity to Tailscale. Leave the sandbox's allow-list unchanged.
+
+```sh
+CGO_ENABLED=0 go build -tags ts_omit_logtail -o bin/prompt-jail-gateway ./cmd/prompt-jail-gateway
+```
+
+Use the private access file described above. Keep the existing workstation listener private. The backend must still isolate its address from the agent container and publish only to loopback. With `--tailscale`, the gateway reserves `100.64.0.0/10` and `fd7a:115c:a1e0::/48` for the tailnet. Choose other addresses for inbound access and workstation services. Even explicit allow-list entries and TCP forwards cannot dial these ranges.
+
+Use a short-lived, single-use Tailscale auth key for an ephemeral device. Limit access to the gateway port in your tailnet policy. The auth key enrolls the gateway. The separate access token in the private file signs you in to the gateway.
+
+On Linux with systemd, the following example prompts without echoing the key. Run it in the foreground with the private file in place, adjusting the addresses for your gateway. Keep the key out of command arguments, environment variables, files and logs.
+
+```sh
+systemd-ask-password 'Tailscale auth key' | bin/prompt-jail-gateway \
+  --listen 10.89.0.2 --access-config /run/prompt-jail/access.json --tailscale
+```
+
+The gateway reads one key from a pipe on standard input before opening any ports. Close the pipe within 10 seconds. The limit is 4096 printable ASCII bytes including an optional final newline, with no spaces. In network mode `none`, the gateway skips both the key and the access file and never joins.
+
+Wait for `Listening for tailnet access on` and the gateway's Tailscale address and port. From a device connected to that tailnet, substitute the printed IPv4 address and port below. The example uses curl to connect to the gateway while preserving the configured tool name in the HTTP request. Enter the sandbox access token at curl's password prompt.
+
+```sh
+curl --noproxy '*' --user prompt-jail \
+  --connect-to editor.sandbox.localhost:7000:100.80.20.10:7000 \
+  http://editor.sandbox.localhost:7000/
+```
+
+A browser normally resolves `.localhost` to its own device. For a browser, use a trusted TCP forwarder on that device bound only to loopback, forwarding to the printed address and port. Open the tool's configured name on the local port. For user-facing SSH, use the printed address and port as the HTTP proxy for the CONNECT client described below.
+
+Both listeners use the same authentication and live policy. Each allows up to 512 connections. The gateway drops the Tailscale peer address from the proxy's `X-Forwarded-For` header. Keep the gateway running to stay connected. Enrollment starts once local access opens and has a one-minute deadline. If it fails, local access and egress continue. Check the tmpfs mount, connectivity and device approval. Restart with a fresh key to retry enrollment or recover a stopped tailnet listener. Restart without `--tailscale` to turn it off.
 
 #### User-facing SSH
 

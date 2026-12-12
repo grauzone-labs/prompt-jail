@@ -52,7 +52,7 @@ What the gateway does:
     port 80 of the host in its Host header, when the network mode permits it.
   - It uses a dedicated port for each configured TCP forward and workstation
     service. Each port forwards to one destination.
-  - It never decrypts TLS: it has no key and no certificate, and passes the
+  - It never decrypts outbound TLS. It passes the
     encrypted bytes on unchanged.
   - In allowlist and full modes, --access-config serves tool web interfaces
     and can relay user-facing SSH on one HTTP port.
@@ -64,6 +64,13 @@ What the gateway does:
     With --access-config, writes to either stream have a one-second limit
     starting with the egress announcements. If those announcements fail,
     the gateway exits with code 1. See "Inbound access" in the README.
+
+  - On Linux, --tailscale adds a private tailnet listener on the same
+    access port. It requires --access-config and a gateway built with
+    -tags ts_omit_logtail. Pipe one auth key to stdin and close the pipe
+    within 10 seconds. Never pass the key as an argument. Network mode
+    none skips the pipe and keeps both listeners closed.
+    See "Tailscale access" in the README for setup and connection examples.
 
 Write the allow-list in a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:
@@ -197,6 +204,10 @@ type options struct {
 // run executes the command line in args, without the program name, and
 // returns the process exit code.
 func run(args []string, stdout, stderr io.Writer) (code int) {
+	return runGateway(args, stdout, stderr, os.Stdin, joinTailscale)
+}
+
+func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join joinTailnet) (code int) {
 	fail := func(format string, a ...any) int {
 		fmt.Fprintf(stderr, "prompt-jail-gateway: %s\n", fmt.Sprintf(format, a...))
 		return commandline.ExitFailure
@@ -233,6 +244,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	flags.StringArrayVar(&o.workstationServices, "workstation-service", nil, "Add a workstation service `entry` (repeatable)")
 	flags.StringVar(&o.auditEvents, "audit-events", "", "Append outbound audit events to `file`")
 	flags.StringVar(&o.accessConfig, "access-config", "", "Read access configuration from a private `file`")
+	tailscale := flags.Bool("tailscale", false, "Serve inbound access on the tailnet using an auth key piped to stdin")
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
 	flags.Var((*port)(&o.ports.TLS), "tls-port", "Accept TLS connections on `port`")
 	flags.Var((*port)(&o.ports.HTTP), "http-port", "Accept plain HTTP connections on `port`")
@@ -240,6 +252,9 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	showHelp := flags.BoolP("help", "h", false, "Show this help")
 
 	if err := flags.Parse(args); err != nil {
+		if invalid, ok := errors.AsType[*pflag.InvalidValueError](err); ok && invalid.GetFlag().Name == "tailscale" {
+			return usage("--tailscale is a switch. Pipe the auth key to stdin")
+		}
 		if message, known := commandline.OptionProblem(err); known {
 			return usage("%s", message)
 		}
@@ -256,8 +271,12 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			return fail("%v", err)
 		}
 		return commandline.ExitOK
+	case flags.NArg() > 0 && *tailscale:
+		return usage("unexpected argument with --tailscale. Pipe the auth key to stdin")
 	case flags.NArg() > 0:
 		return usage("unexpected argument %q: prompt-jail-gateway takes options only", flags.Arg(0))
+	case *tailscale && o.accessConfig == "":
+		return usage("option --tailscale requires --access-config")
 	case runtime.GOOS == "windows" && flags.Changed("access-config"):
 		return usage("inbound access is unavailable on Windows. Omit --access-config to run egress")
 	case len(o.listen) == 0:
@@ -271,11 +290,19 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	case flags.Changed("access-config") && o.accessConfig == "":
 		return usage("option --access-config has an empty value: give the path of the private configuration file or leave the option out")
 	}
+	if *tailscale && o.mode != string(gateway.ModeNone) {
+		if join == nil {
+			return usage("--tailscale requires a Linux gateway built with -tags ts_omit_logtail")
+		}
+		if !isPipe(input) {
+			return usage("--tailscale requires the auth key through a pipe on standard input")
+		}
+	}
 	if first, second, shared := samePort(o.ports); shared != 0 {
 		return usage("options %s and %s name the same port %d: each service needs a port of its own", first, second, shared)
 	}
 
-	cfg := gateway.Config{Mode: gateway.NetworkMode(o.mode), Addresses: o.listen, Ports: o.ports}
+	cfg := gateway.Config{Tailscale: *tailscale, Mode: gateway.NetworkMode(o.mode), Addresses: o.listen, Ports: o.ports}
 	if err := cfg.Mode.Validate(); err != nil {
 		return usage("%v", err)
 	}
@@ -311,6 +338,13 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		stderr = withOutputDeadline(stderr)
 		cfg.EgressAudit = stderr
 	}
+	var authKey string
+	if *tailscale && cfg.Mode != gateway.ModeNone {
+		authKey = readAuthKey(input)
+		if authKey == "" {
+			return fail("pipe one auth key to stdin and close the pipe within 10 seconds (up to 4096 bytes including an optional newline)")
+		}
+	}
 	// Ask for the signals before the ports open, so that none is missed.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
@@ -333,6 +367,9 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	defer g.Close()
 	panicStatus = stoppedMessage
 	var inbound inboundAccess
+	if authKey != "" {
+		inbound.tailnet = &tailnetAccess{join: join, key: authKey}
+	}
 	defer inbound.close()
 	loadInbound := func() {
 		if !g.PermitsInbound() {

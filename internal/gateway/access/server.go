@@ -48,7 +48,7 @@ type Policy struct {
 	Routes        map[string]uint16 `json:"routes"`
 }
 
-// Server serves the reverse proxy and user-facing SSH on one listener.
+// Server serves the reverse proxy and user-facing SSH under one policy.
 type Server struct {
 	endpoints   EndpointConfig
 	history     *RouteHistory
@@ -124,10 +124,10 @@ func Start(config Config, reserved Reservations, history *RouteHistory) (*Server
 		return nil, err
 	}
 	if reserved.ReservesAddress(s.endpoints.Listen.Addr()) {
-		return nil, errors.New("listen cannot use a gateway egress address or a workstation service address")
+		return nil, errors.New("listen cannot use a gateway egress address or a workstation service address, or a reserved tailnet address")
 	}
 	if reserved.ReservesAddress(s.endpoints.AgentContainer) {
-		return nil, errors.New("agent_container cannot use a gateway egress address or a workstation service address")
+		return nil, errors.New("agent_container cannot use a gateway egress address or a workstation service address, or a reserved tailnet address")
 	}
 	listener, err := listenForAccess(s.endpoints.Listen, reserved)
 	if err != nil {
@@ -361,4 +361,13 @@ func (s *Server) compilePolicy(settings Policy) (compiledPolicy, error) {
 		next.userFacingSSH = route{s.endpoints.UserFacingSSHPort, http.HandlerFunc(s.serveUserFacingSSH)}
 	}
 	return next, nil
+}
+
+// ServeTailnet serves a private listener under the same policy and active
+// request registry as local access. Close stops both listeners. A failure
+// of the additional listener leaves the local one running.
+func (s *Server) ServeTailnet(listener net.Listener) {
+	limited := limitConnections(listener, s.endpoints.AgentContainer)
+	limited.tailnet = true
+	s.http.Serve(limited)
 }

@@ -1,0 +1,297 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestTailscaleRequiresAccess(t *testing.T) {
+	var stderr bytes.Buffer
+	code := run([]string{"--listen", "127.0.0.1", "--tailscale"}, io.Discard, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "requires --access-config") {
+		t.Fatalf("got exit %d, %s", code, &stderr)
+	}
+}
+
+func tailnetArgs(path string) []string {
+	return []string{"--listen", "127.0.0.1", "--access-config", path, "--tailscale", "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}
+}
+
+func unexpectedJoin(context.Context, string, uint16) (tailnetEndpoint, error) {
+	panic("unexpected join")
+}
+
+func TestTailscaleRequiresPrivatePipe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no inbound access on Windows")
+	}
+	var stderr bytes.Buffer
+	file, err := os.CreateTemp(t.TempDir(), "empty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	code := runGateway(tailnetArgs("unused"), io.Discard, &stderr, file, unexpectedJoin)
+	if code != 2 || !strings.Contains(stderr.String(), "pipe") {
+		t.Fatalf("got exit %d, %s", code, &stderr)
+	}
+}
+
+func TestTailscaleRejectsInvalidInput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no inbound access on Windows")
+	}
+	for _, input := range []string{"", " \n", "two\nlines", "bad\x00input", strings.Repeat("x", 4097)} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		go func() { defer w.Close(); io.WriteString(w, input) }()
+		var stderr bytes.Buffer
+		code := runGateway(tailnetArgs("unused"), io.Discard, &stderr, r, unexpectedJoin)
+		if code != 1 || !strings.Contains(stderr.String(), "one auth key") {
+			t.Fatalf("invalid input of length %d was not refused", len(input))
+		}
+	}
+}
+
+// Exercise the command, including signal handling, with a loopback listener
+// in place of the embedded node. The fake binds the same port on another IP.
+func TestTailnetAccess(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux gateway")
+	}
+	if path := os.Getenv("PJ_TEST_TAILNET_CONFIG"); path != "" {
+		join := func(ctx context.Context, key string, port uint16) (tailnetEndpoint, error) {
+			if key == "" || port == 0 {
+				return tailnetEndpoint{}, errors.New("missing settings")
+			}
+			ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.4:%d", port))
+			if err != nil {
+				return tailnetEndpoint{}, err
+			}
+			return tailnetEndpoint{ln, ln, ln.Addr().(*net.TCPAddr).AddrPort()}, nil
+		}
+		os.Exit(runGateway(tailnetArgs(path), os.Stdout, os.Stderr, os.Stdin, join))
+	}
+	tool := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("X-Forwarded-For") != "" {
+			t.Error("peer details reached tool")
+		}
+		io.WriteString(w, "editor")
+	}))
+	tool.Listener.Close()
+	var err error
+	tool.Listener, err = net.Listen("tcp4", "127.0.0.3:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.Start()
+	defer tool.Close()
+	token := rand.Text() + rand.Text()
+	path := filepath.Join(t.TempDir(), "access.json")
+	write := func(ssh bool, port int) {
+		body := fmt.Sprintf(`{"listen":"127.0.0.2:0","agent_container":"127.0.0.3","token":%q,"routes":{"editor.localhost":%d},"user_facing_ssh_port":%d,"user_facing_ssh":%t}`, token, tool.Listener.Addr().(*net.TCPAddr).Port, port, ssh)
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ssh, err := net.Listen("tcp4", "127.0.0.3:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ssh.Close()
+	port := ssh.Addr().(*net.TCPAddr).Port
+	write(false, port)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTailnetAccess$")
+	cmd.Env = append(os.Environ(), "PJ_TEST_TAILNET_CONFIG="+path)
+	key := rand.Text()
+	cmd.Stdin = strings.NewReader(key + "\n")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cmd.Process.Signal(os.Interrupt)
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("gateway shutdown: %v", err)
+		}
+		if strings.Contains(stderr.String(), key) || strings.Contains(stderr.String(), token) {
+			t.Error("private input reached stderr")
+		}
+	}()
+	lines := bufio.NewScanner(out)
+	var addr string
+	for lines.Scan() {
+		if strings.Contains(lines.Text(), key) || strings.Contains(lines.Text(), token) {
+			t.Fatal("private input reached stdout")
+		}
+		if p, ok := strings.CutPrefix(lines.Text(), "Listening for tailnet access on "); ok {
+			addr = p
+			break
+		}
+	}
+	if addr == "" {
+		t.Fatal("missing tailnet access listener")
+	}
+	request := func(auth bool) int {
+		req, err := http.NewRequestWithContext(ctx, "GET", "http://"+addr, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = "editor.localhost"
+		if auth {
+			req.SetBasicAuth("prompt-jail", token)
+		}
+		resp, err := (&http.Client{Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+		if err != nil {
+			return 0
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == 200 {
+			body, _ := io.ReadAll(resp.Body)
+			if string(body) != "editor" {
+				t.Error("wrong tool response")
+			}
+		}
+		return resp.StatusCode
+	}
+	if request(false) != 401 {
+		t.Fatal("missing authentication challenge")
+	}
+	if request(true) != 200 {
+		t.Fatal("tailnet tool request failed")
+	}
+	status, closed := tailnetSSH(t, addr, token)
+	closed.Close()
+	if status != 404 {
+		t.Fatal("user-facing SSH was not off by default")
+	}
+	reload := func(enabled bool) {
+		write(enabled, port)
+		if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reload(true)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		status, conn := tailnetSSH(t, addr, token)
+		if status == 200 {
+			defer conn.Close()
+			ssh.(*net.TCPListener).SetDeadline(deadline)
+			upstream, err := ssh.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer upstream.Close()
+			upstream.SetDeadline(deadline)
+			if _, err := io.WriteString(conn, "hello"); err != nil {
+				t.Fatal(err)
+			}
+			got := make([]byte, 5)
+			if _, err := io.ReadFull(upstream, got); err != nil || string(got) != "hello" {
+				t.Fatal("SSH bytes did not reach service")
+			}
+			reload(false)
+			if _, err := conn.Read(got); err != io.EOF {
+				t.Fatalf("expected SSH revocation, got %v", err)
+			}
+			break
+		}
+		conn.Close()
+		if status != 404 || time.Now().After(deadline) {
+			t.Fatalf("enabling user-facing SSH returned %d", status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func tailnetSSH(t *testing.T, addr, token string) (int, net.Conn) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.SetDeadline(time.Now().Add(4 * time.Second))
+	credential := base64.StdEncoding.EncodeToString([]byte("prompt-jail:" + token))
+	if _, err := fmt.Fprintf(conn, "CONNECT prompt-jail-ssh:22 HTTP/1.1\r\nHost: prompt-jail-ssh:22\r\nProxy-Authorization: Basic %s\r\n\r\n", credential); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, conn
+}
+
+func TestTailscaleRejectsValueWithoutEcho(t *testing.T) {
+	var stderr bytes.Buffer
+	value := rand.Text()
+	code := run([]string{"--tailscale=" + value}, io.Discard, &stderr)
+	if code != 2 || strings.Contains(stderr.String(), value) {
+		t.Fatal("unexpected flag value was accepted or disclosed")
+	}
+}
+
+func TestTailnetEnrollmentFailureIsPrivate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no inbound access on Windows")
+	}
+	path := filepath.Join(t.TempDir(), "access.json")
+	body := fmt.Sprintf(`{"listen":"127.0.0.2:0","agent_container":"127.0.0.3","token":%q}`, rand.Text()+rand.Text())
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	key := rand.Text()
+	join := func(ctx context.Context, input string, port uint16) (tailnetEndpoint, error) {
+		if key != input {
+			t.Error("wrong enrollment input")
+		}
+		return tailnetEndpoint{}, errors.New(input)
+	}
+	inbound := inboundAccess{tailnet: &tailnetAccess{join: join, key: key}}
+	defer inbound.close()
+	var stderr bytes.Buffer
+	if err := inbound.load(path, allowAccess{}, io.Discard, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-inbound.tailnet.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("enrollment did not finish")
+	}
+	if !strings.Contains(stderr.String(), "Tailscale access is closed") || strings.Contains(stderr.String(), key) {
+		t.Error("enrollment failure missing or leaked private input")
+	}
+	conn, err := net.DialTimeout("tcp", inbound.server.Address().String(), time.Second)
+	if err != nil {
+		t.Fatal("enrollment failure halted local access")
+	}
+	conn.Close()
+}

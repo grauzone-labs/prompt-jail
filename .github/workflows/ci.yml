@@ -52,3 +52,6 @@ jobs:
       # -count=1 makes Go run every test, never reuse an earlier result.
       - name: Run the tests
         run: go test -count=1 ./...
+
+      - name: Check the Linux gateway with embedded Tailscale
+        run: go test -count=1 -tags ts_omit_logtail ./cmd/prompt-jail-gateway

@@ -80,6 +80,9 @@ func (outbound outboundAccess) destinations(found, own []netip.Addr, access host
 	var outside []netip.Addr
 	refusedWorkstation := false
 	for _, address := range found {
+		if outbound.tailnetAddress(address) {
+			continue
+		}
 		if outbound.isWorkstationAddress(address) {
 			refusedWorkstation = true
 			continue
@@ -104,7 +107,19 @@ func (outbound outboundAccess) destinations(found, own []netip.Addr, access host
 	return outside, nil
 }
 
+// Even if the system has another route to a peer, never use it for the
+// agent container. Check the same IPv4 aliases as workstation reservations.
+func (outbound outboundAccess) tailnetAddress(address netip.Addr) bool {
+	if !outbound.tailscale {
+		return false
+	}
+	ip := workstationAddressKey(address)
+	return sharedIPv4.Contains(ip) || tailscaleIPv6.Contains(ip)
+}
+
 var (
+	sharedIPv4     = netip.MustParsePrefix("100.64.0.0/10")
+	tailscaleIPv6  = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
 	publicIPv6     = netip.MustParsePrefix("2000::/3") // IANA's assignable IPv6 global unicast space.
 	wellKnownNAT64 = netip.MustParsePrefix("64:ff9b::/96")
 	sixToFour      = netip.MustParsePrefix("2002::/16")
@@ -117,7 +132,7 @@ var (
 // entries here are within the assignable range checked by publicAddress.
 var nonPublicNetworks = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
+	sharedIPv4,
 	netip.MustParsePrefix("168.63.129.16/32"), // Azure WireServer, a host platform address.
 	netip.MustParsePrefix("192.0.0.0/24"),
 	netip.MustParsePrefix("192.0.2.0/24"),

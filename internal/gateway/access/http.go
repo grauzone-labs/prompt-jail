@@ -55,6 +55,10 @@ func (p *compiledPolicy) proxy(agentContainer netip.Addr, port uint16) http.Hand
 			r.Out.Header.Del("Proxy-Authorization")
 			r.Out.Trailer = nil
 			r.SetXForwarded()
+			// A tool does not need the tailnet peer's address.
+			if conn, ok := r.In.Context().Value(accessConnKey{}).(*limitedConn); ok && conn.tailnet {
+				r.Out.Header.Del("X-Forwarded-For")
+			}
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
