@@ -332,32 +332,20 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	}
 	defer g.Close()
 	panicStatus = stoppedMessage
-	const retryInbound = "Egress is running. Resolve the error and send SIGHUP to retry inbound access."
-	reportInboundClosed := func(err error) {
-		fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s. %s\n", terminal.Line(fmt.Sprint(err)), retryInbound)
-	}
 	var inbound inboundAccess
 	defer inbound.close()
-	announceInbound := func() {
-		if err := writeOutput("Listening for access on %v\n", inbound.server.Address()); err != nil {
-			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce inbound access: %s\n", terminal.Line(err.Error()))
-		}
-	}
 	loadInbound := func() {
 		if !g.PermitsInbound() {
 			fmt.Fprintln(stderr, "prompt-jail-gateway: network mode none keeps inbound access closed. Restart with --network-mode allowlist or --network-mode full to enable inbound access.")
 			return
 		}
-		previous := inbound.done()
-		problem := inbound.load(o.accessConfig, g, stderr)
-		switch {
-		case problem == nil:
-			if inbound.done() != previous {
-				announceInbound()
-			}
-		case inbound.server == nil:
-			reportInboundClosed(problem)
-		default:
+		problem := inbound.load(o.accessConfig, g, stdout, stderr)
+		if problem == nil {
+			return
+		}
+		if inbound.server == nil {
+			reportInboundClosed(stderr, problem, retryInbound)
+		} else {
 			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s. The previous access policy remains in effect.\n", terminal.Line(problem.Error()))
 		}
 	}
@@ -392,8 +380,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		case <-reload:
 			loadInbound()
 		case <-inbound.done():
-			reportInboundClosed(inbound.server.Err())
-			inbound.close()
+			inbound.retireStopped(stderr, retryInbound)
 		case <-g.Failed():
 			inbound.close()
 			return reportGatewayFailure(stderr, g.Err())

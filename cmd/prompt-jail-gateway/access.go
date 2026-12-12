@@ -44,38 +44,50 @@ func (a *inboundAccess) close() {
 	}
 }
 
+const retryInbound = "Egress is running. Resolve the error and send SIGHUP to retry inbound access."
+const retryingInbound = "Retrying inbound access on this SIGHUP."
+
+func reportInboundClosed(stderr io.Writer, cause error, recovery string) {
+	fmt.Fprintf(stderr, "prompt-jail-gateway: inbound access is closed: %s. %s\n", terminal.Line(fmt.Sprint(cause)), recovery)
+}
+
 // A reload and a listener failure can be ready together. Keep the
 // original failure diagnostic even when this reload reopens the listener.
-func (a *inboundAccess) retireStopped(stderr io.Writer) {
+func (a *inboundAccess) retireStopped(stderr io.Writer, recovery string) {
 	select {
 	case <-a.done():
 		cause := a.server.Err()
 		a.close()
-		fmt.Fprintf(stderr, "prompt-jail-gateway: previous access listener stopped: %s. Egress is running.\n", terminal.Line(fmt.Sprint(cause)))
+		reportInboundClosed(stderr, cause, recovery)
 	default:
 	}
 }
 
-// load applies the file to the running listener, or starts a new one.
-func (a *inboundAccess) load(path string, egress access.Reservations, stderr io.Writer) error {
+// load silently updates a running listener or announces a newly opened one.
+// If the listener stops during reload, report the cause and retry once.
+func (a *inboundAccess) load(path string, egress access.Reservations, stdout, stderr io.Writer) error {
 	config, err := readAccessFile(path)
-	a.retireStopped(stderr)
+	a.retireStopped(stderr, retryingInbound)
 	if err != nil {
 		return err
 	}
 	if a.server != nil {
 		err := a.server.Update(config)
 		// The listener may have stopped while Update checked the policy.
-		a.retireStopped(stderr)
+		a.retireStopped(stderr, retryingInbound)
 		if a.server != nil {
 			return err
 		}
 	}
 	server, err := access.Start(config, egress, &a.history)
-	if err == nil {
-		a.server = server
+	if err != nil {
+		return err
 	}
-	return err
+	a.server = server
+	if _, err := fmt.Fprintf(stdout, "Listening for access on %v\n", server.Address()); err != nil {
+		fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce inbound access: %s\n", terminal.Line(err.Error()))
+	}
+	return nil
 }
 
 // readAccessFile reads the private JSON file without echoing its values.

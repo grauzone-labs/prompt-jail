@@ -94,8 +94,9 @@ func TestAccessConfigurationRejectsANamedPipeBeforeOpeningIt(t *testing.T) {
 }
 
 type stoppedListener struct {
-	done   chan struct{}
-	closed bool
+	done      chan struct{}
+	closed    bool
+	updateErr error
 }
 
 func (l *stoppedListener) Done() <-chan struct{}   { return l.done }
@@ -104,7 +105,7 @@ func (l *stoppedListener) Close()                  { l.closed = true }
 func (l *stoppedListener) Address() netip.AddrPort { return netip.AddrPort{} }
 func (l *stoppedListener) Update(access.Config) error {
 	close(l.done)
-	return net.ErrClosed
+	return l.updateErr
 }
 
 type allowAccess struct{}
@@ -112,6 +113,18 @@ type allowAccess struct{}
 func (allowAccess) PermitsInbound() bool            { return true }
 func (allowAccess) ReservesAddress(netip.Addr) bool { return false }
 func (allowAccess) ReservesPort(uint16) bool        { return false }
+
+func TestAccessStoppedListenerReportsHowToRetry(t *testing.T) {
+	old := &stoppedListener{done: make(chan struct{})}
+	close(old.done)
+	inbound := inboundAccess{server: old}
+	var stderr bytes.Buffer
+	inbound.retireStopped(&stderr, retryInbound)
+	const want = "prompt-jail-gateway: inbound access is closed: test accept failure. Egress is running. Resolve the error and send SIGHUP to retry inbound access.\n"
+	if !old.closed || inbound.done() != nil || stderr.String() != want {
+		t.Errorf("stopped listener closed = %v, stderr = %q", old.closed, stderr.String())
+	}
+}
 
 func TestAccessReloadReportsStoppedListenerBeforeRetry(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -121,9 +134,11 @@ func TestAccessReloadReportsStoppedListenerBeforeRetry(t *testing.T) {
 		name             string
 		missingFile      bool
 		stopDuringUpdate bool
+		updateErr        error
 	}{
 		{name: "already stopped"},
-		{name: "stops during update", stopDuringUpdate: true},
+		{name: "stops during update", stopDuringUpdate: true, updateErr: net.ErrClosed},
+		{name: "stops just after applying update", stopDuringUpdate: true},
 		{name: "missing file", missingFile: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -136,23 +151,33 @@ func TestAccessReloadReportsStoppedListenerBeforeRetry(t *testing.T) {
 			}
 			// Model SIGHUP winning the select when Done is also ready,
 			// or the listener failing during the reload.
-			old := &stoppedListener{done: make(chan struct{})}
+			old := &stoppedListener{done: make(chan struct{}), updateErr: tc.updateErr}
 			if !tc.stopDuringUpdate {
 				close(old.done)
 			}
 			inbound := inboundAccess{server: old}
 			defer inbound.close()
-			var stderr bytes.Buffer
-			err := inbound.load(path, allowAccess{}, &stderr)
-			if !old.closed || strings.Count(stderr.String(), "test accept failure") != 1 {
+			var stdout, stderr bytes.Buffer
+			err := inbound.load(path, allowAccess{}, &stdout, &stderr)
+			const want = "prompt-jail-gateway: inbound access is closed: test accept failure. Retrying inbound access on this SIGHUP.\n"
+			if !old.closed || stderr.String() != want {
 				t.Errorf("stopped listener closed = %v, stderr = %q", old.closed, stderr.String())
 			}
 			if !tc.missingFile {
 				if err != nil || inbound.done() == nil || inbound.done() == old.done {
 					t.Fatalf("did not reopen the listener on the same SIGHUP: %v", err)
 				}
-			} else if err == nil || inbound.done() != nil {
-				t.Fatalf("expected a failed retry with no listener, got %v", err)
+				wantAddress := "Listening for access on " + inbound.server.Address().String() + "\n"
+				if stdout.String() != wantAddress {
+					t.Errorf("recovery announcement = %q, want %q", stdout.String(), wantAddress)
+				}
+				stdout.Reset()
+				stderr.Reset()
+				if err := inbound.load(path, allowAccess{}, &stdout, &stderr); err != nil || stdout.Len() != 0 || stderr.Len() != 0 {
+					t.Errorf("unchanged reload should be silent, got %q, %q, %v", stdout.String(), stderr.String(), err)
+				}
+			} else if err == nil || inbound.done() != nil || stdout.Len() != 0 {
+				t.Fatalf("expected a failed retry with no listener or announcement, got %v and %q", err, stdout.String())
 			}
 		})
 	}
