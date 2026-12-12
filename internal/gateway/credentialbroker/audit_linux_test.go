@@ -17,7 +17,7 @@ func TestAuditFileWarnsOnceAtEachCapacityThreshold(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { audit.Close() })
-	audit.credential.Limit = 2048
+	audit.usage.CredentialUse.Limit = 2048
 	for range 40 {
 		err := audit.record(auditEvent{Event: auditCredentialUse, Destination: "https://github.com/team/project.git"})
 		if err != nil && !errors.Is(err, errAuditAllowanceFull) {
@@ -81,13 +81,13 @@ func TestAuditFileStopsAfterUnrepairableWrites(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { audit.Close() })
-			if err := audit.appendLine(&tt.fault, []byte("{}\n"), &audit.credential); err == nil {
+			if err := audit.appendLine(&tt.fault, []byte("{}\n"), &audit.usage.CredentialUse); err == nil {
 				t.Fatal("broken audit append was accepted")
 			}
 			if tt.fault.failedSync && !tt.fault.synced {
 				t.Fatal("append did not sync the audit event")
 			}
-			if !tt.fault.truncated || audit.credential.Bytes != 0 {
+			if !tt.fault.truncated || audit.usage.CredentialUse.Bytes != 0 {
 				t.Fatal("failed audit event was kept or counted")
 			}
 			if err := audit.record(auditEvent{Event: auditCredentialUse}); !errors.Is(err, tt.want) {

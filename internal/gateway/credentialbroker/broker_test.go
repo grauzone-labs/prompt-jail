@@ -347,6 +347,16 @@ func TestBrokerReturnsAuditFailureWhenItCannotRecordDestinationRefusal(t *testin
 	if status != http.StatusServiceUnavailable || !strings.Contains(body, "could not write") {
 		t.Fatalf("scope refusal with a full allowance returned %d, want audit failure (503)", status)
 	}
+	_, status = b.request(t, http.MethodGet,
+		b.gitURL+"/git/github.com/another/project.git/info/refs?service=git-upload-pack", nil)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("later request at capacity returned %d, want 503", status)
+	}
+	snapshot, err := b.management.Status(t.Context())
+	if err != nil || snapshot.Audit.DestinationRefusals.BlockedRequests != 2 ||
+		snapshot.Audit.OtherRefusals.BlockedRequests != 0 || snapshot.Audit.CredentialUse.BlockedRequests != 0 {
+		t.Fatalf("requests blocked by audit capacity were not counted separately: %+v, %v", snapshot.Audit, err)
+	}
 	file, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -355,6 +365,13 @@ func TestBrokerReturnsAuditFailureWhenItCannotRecordDestinationRefusal(t *testin
 	if !strings.Contains(added, `"event":"git-audit-allowance-full"`) ||
 		!strings.Contains(added, `"allowance":"destination-refusals"`) {
 		t.Error("the full destination-refusal allowance was not recorded")
+	}
+	if _, err := b.management.RotateAudit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err = b.management.Status(t.Context())
+	if err != nil || snapshot.Audit.DestinationRefusals.BlockedRequests != 0 {
+		t.Fatalf("rotation did not reset the count: %+v, %v", snapshot.Audit, err)
 	}
 }
 

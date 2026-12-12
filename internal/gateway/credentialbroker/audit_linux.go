@@ -33,12 +33,10 @@ func OpenAudit(path string, warnings io.Writer) (*AuditFile, error) {
 		return nil, errAuditUnreadable
 	}
 	audit := &AuditFile{
-		file:        file,
-		path:        path,
-		warnings:    warnings,
-		credential:  auditAllowance{name: credentialUse, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditCredentialUseLimit}},
-		destination: auditAllowance{name: destinationRefusals, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditDestinationRefusalLimit}},
-		other:       auditAllowance{name: otherRefusals, AuditAllowanceStatus: AuditAllowanceStatus{Limit: AuditOtherRefusalLimit}},
+		file:     file,
+		path:     path,
+		warnings: warnings,
+		usage:    newAuditUsage(),
 	}
 	if info.Size() > AuditFileLimit || audit.readUsage() != nil {
 		audit.problem = errAuditUnreadable
