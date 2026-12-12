@@ -58,19 +58,24 @@ With --output json, setup never prompts. Use --dry-run to review the plan
 or --yes to apply it. Choose one even if you expect no fixes. The JSON
 report includes the plan.
 
-After attempting fixes, setup checks the prerequisites again. A failed fix
-stops the remaining fixes. Setup exits 1 if no checks are available, a check
-reports ERROR, a fix fails, a prerequisite still needs a fix, or confirmation
-is missing or declined. Setup exits 0 if all checked prerequisites are met
-or the only remaining step is a restart after an applied fix.
+Unless interrupted, setup rechecks prerequisites after attempting fixes.
+A failed fix stops later fixes. Setup exits 1 if no checks are available,
+a check reports ERROR, a fix fails, a prerequisite still needs a fix, or
+confirmation is missing or declined. Setup exits 0 if all checks pass or
+the only remaining step is a restart after an applied fix.
 In text mode, checks that report ERROR appear under "Checks without a result".
 
-Ctrl-C asks the running automatic fix to stop. Setup skips later automatic
-fixes and reports each step's outcome. Setup exits 130 after Ctrl-C or
-Ctrl-Break on Windows and 143 after SIGTERM. A second signal forces
-prompt-jail to exit and can cut off the report. An installer started by
-a fix may keep running. Wait for it to finish, then check what remains
-with "prompt-jail setup --backend <name> --dry-run" for the same backend.` + backendNamesHelp(registry.backends),
+Ctrl-C during the initial checks or confirmation stops setup before it
+applies any fixes. Once setup starts applying fixes, Ctrl-C asks the
+running automatic fix to stop. Setup skips later automatic fixes and
+reports each step's outcome without checking again. If a recheck is
+already running, setup discards its partial results.
+
+Setup exits 130 after Ctrl-C or Ctrl-Break on Windows and 143 after
+SIGTERM. A second signal forces prompt-jail to exit and can cut off
+the report. An installer may keep running. Wait for it to finish,
+then run "prompt-jail setup --backend <name> --dry-run" to see what
+remains. Replace <name> with the backend you were setting up.` + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 

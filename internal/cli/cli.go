@@ -145,7 +145,7 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 			if state.jsonOutput.Load() {
 				// A panic can contain input data. Give scripts reporting guidance
 				// without copying the panic payload into their logs.
-				printJSONFailure(stdout, codeInternal, &detailedError{
+				printJSONFailure(stdout, &detailedError{
 					summary: "internal error. " + commandline.BugReport,
 					details: []string{"Include the output of prompt-jail version and steps to reproduce the problem. Omit sensitive information."},
 				})
@@ -201,19 +201,16 @@ func publishResult(stdout, stderr io.Writer, out *bytes.Buffer, jsonOutput bool,
 			return commandline.ExitFailure
 		}
 	}
-	code, status := classifyFailure(err)
 	if jsonOutput {
-		if printJSONFailure(stdout, code, err) != nil {
-			return commandline.ExitFailure
-		}
-	} else {
-		var failed *failedReport
-		if errors.As(err, &failed) {
-			if writeErr := printReport(stderr, failed.report); writeErr != nil {
-				err = fmt.Errorf("%w. Could not write the report: %w", err, writeErr)
-			}
-		}
-		printError(stderr, err)
+		return printJSONFailure(stdout, err)
 	}
+	_, status := classifyFailure(err)
+	var failed *failedReport
+	if errors.As(err, &failed) {
+		if writeErr := printReport(stderr, failed.report); writeErr != nil {
+			err = fmt.Errorf("%w. Could not write the report: %w", err, writeErr)
+		}
+	}
+	printError(stderr, err)
 	return status
 }

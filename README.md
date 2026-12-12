@@ -76,13 +76,15 @@ Your workstation is the machine you run prompt-jail on. A Proxmox VE server is a
 
 `doctor` checks the programs and system settings that backends need, including workstation requirements they share. It exits with code 0 when it can determine the status of each prerequisite, including when a prerequisite is missing or outdated.
 
-`setup` shows the proposed fixes, asks for confirmation in the terminal, and checks the prerequisites again after attempting fixes. It defaults to Podman on Linux and WSL Containers on Windows. Use `--backend` to choose a backend explicitly.
+`setup` shows the proposed fixes, asks for confirmation in the terminal, and rechecks the prerequisites after attempting fixes unless interrupted. It defaults to Podman on Linux and WSL Containers on Windows. Use `--backend` to choose a backend explicitly.
 
 Use `--dry-run` to preview fixes. In text mode, the plan goes to stdout on success and to stderr if a prerequisite check reports ERROR. When applying fixes in text mode, setup writes the plan and any prompt to stderr. Answer after the question appears. Setup discards earlier input. If your terminal cannot discard input, use `--dry-run` to review the plan before applying it with `--yes`.
 
 With `--output json`, setup never prompts. Pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report.
 
-Ctrl-C asks the running automatic fix to stop. Setup reports each step's outcome. An interrupted automatic fix may have made changes. Use `prompt-jail setup --backend <name> --dry-run` for the same backend to see what remains. Pressing Ctrl-C again forces prompt-jail to exit and can cut off the report. An installer started by a fix may keep running. Wait for it to finish before checking what remains or retrying setup.
+Ctrl-C during the initial checks or confirmation stops setup before it applies any fixes. Once setup starts applying fixes, Ctrl-C asks the running automatic fix to stop. Setup skips later automatic fixes and reports each step's outcome without checking again. It discards an unfinished recheck. An interrupted automatic fix may have made changes.
+
+Pressing Ctrl-C again forces prompt-jail to exit and can cut off the report. An installer started by a fix may keep running. Wait for it to finish before checking what remains. Run `prompt-jail setup --backend <name> --dry-run`, replacing `<name>` with the backend you were setting up.
 
 After an interrupt, the JSON setup report sets `shared` and `checks` to `null` because setup skips the recheck. Check `error.details` for any additional repair errors or restart warnings.
 

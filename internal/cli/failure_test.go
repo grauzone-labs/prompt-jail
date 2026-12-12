@@ -228,3 +228,32 @@ func TestJSONFailureKeepsReadableCharacters(t *testing.T) {
 		t.Errorf("unexpected HTML escaping in JSON: %s", got.stdout)
 	}
 }
+
+// A report can't supply its own top-level error, even a null one.
+func TestJSONFailureRejectsReservedReportField(t *testing.T) {
+	type conflictingReport struct {
+		outsideText
+		Problem any `json:"error"`
+	}
+	command := readOnly(&cobra.Command{Use: "inspect", RunE: func(*cobra.Command, []string) error {
+		return &failedReport{errInspectionFailed, conflictingReport{}}
+	}})
+	got := execute([]string{"inspect", "--output=json"}, command)
+	doc := requireFailure(t, got, "internal", 1)
+	if len(doc) != 1 || !strings.Contains(got.stdout, "reserved") {
+		t.Errorf("want only a diagnostic about the reserved field: %s", got.stdout)
+	}
+}
+
+func TestJSONResultsReserveErrorForFailures(t *testing.T) {
+	for _, report := range []result{versionResult{}, backendListResult{}, doctorResult{}, setupPlan{}, setupResult{}, interruptedSetupReport{}, definitionPreview{}} {
+		b, err := encodeJSON(report)
+		if err != nil {
+			t.Fatalf("encode %T: %v", report, err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(b, &fields); err != nil || fields == nil || fields["error"] != nil {
+			t.Errorf("%T must be an object without a top-level error: %s", report, b)
+		}
+	}
+}

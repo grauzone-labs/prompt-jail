@@ -31,6 +31,10 @@ func (p *promptTerminal) Write(b []byte) (int, error) {
 func TestSetupDiscardsInputBeforeAsking(t *testing.T) {
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
+		// Hosted Linux runners provide a PTY. Fail if that coverage disappears.
+		if _, ci := os.LookupEnv("CI"); ci {
+			t.Fatal(err)
+		}
 		t.Skip(err)
 	}
 	defer master.Close()

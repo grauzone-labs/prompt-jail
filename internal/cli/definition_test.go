@@ -222,3 +222,10 @@ func TestProblemsBeyondThoseShownAreCounted(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewHelpExplainsDashPrefixedFiles(t *testing.T) {
+	got := execute([]string{"definition", "preview", "--help"})
+	if got.exitCode != 0 || !strings.Contains(got.stdout, "preview -- -test.yaml") || !strings.Contains(got.stdout, "./-test.yaml") {
+		t.Errorf("want both ways to pass a file named -test.yaml: %s", got.stdout)
+	}
+}

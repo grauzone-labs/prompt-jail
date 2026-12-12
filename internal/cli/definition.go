@@ -94,7 +94,10 @@ The format of a definition is described at
   prompt-jail definition preview team-tools.yaml
 
   # Show it as JSON, for scripts
-  pjail definition preview team-tools.yaml --output json`,
+  pjail definition preview team-tools.yaml --output json
+
+  # Use -- before a file name that starts with a dash, or write ./-test.yaml
+  prompt-jail definition preview -- -test.yaml`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			switch len(args) {
 			case 0:

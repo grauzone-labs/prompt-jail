@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"unicode/utf16"
 
+	"github.com/grauzone-labs/prompt-jail/internal/commandline"
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
@@ -68,26 +69,42 @@ type failedReport struct {
 
 func (r *failedReport) Unwrap() error { return r.error }
 
-func printJSONFailure(stdout io.Writer, code errorCode, err error) error {
-	// Preserve the report's fields, including nested objects and large numbers,
-	// without a list of the commands that can produce a failure report.
-	document := make(map[string]json.RawMessage)
+// failureFields keeps nested objects and large numbers intact. The top-level
+// error field belongs to the CLI, even when a report also contains errors.
+func failureFields(err error) (map[string]json.RawMessage, error) {
+	fields := make(map[string]json.RawMessage)
 	var failed *failedReport
-	if errors.As(err, &failed) {
-		encoded, encodeErr := encodeJSON(failed.report)
-		if encodeErr != nil {
-			return encodeErr
-		}
-		if decodeErr := json.Unmarshal(encoded, &document); decodeErr != nil {
-			return decodeErr
-		}
+	if !errors.As(err, &failed) {
+		return fields, nil
 	}
+	encoded, encodeErr := encodeJSON(failed.report)
+	if encodeErr != nil || json.Unmarshal(encoded, &fields) != nil || fields == nil {
+		return nil, errors.New("internal error. The report could not be encoded as a JSON object. " + commandline.BugReport)
+	}
+	if _, found := fields["error"]; found {
+		return nil, errors.New(`internal error. The report uses the reserved "error" field. ` + commandline.BugReport)
+	}
+	return fields, nil
+}
+
+// printJSONFailure returns the status of the failure it actually prints.
+// Handle an invalid report before writing any part of the document.
+func printJSONFailure(stdout io.Writer, err error) int {
+	document, reportErr := failureFields(err)
+	if reportErr != nil {
+		document = make(map[string]json.RawMessage)
+		err = reportErr
+	}
+	code, status := classifyFailure(err)
 	problem, encodeErr := encodeJSON(describeFailure(code, err))
 	if encodeErr != nil {
-		return encodeErr
+		return commandline.ExitFailure
 	}
 	document["error"] = problem
-	return printJSON(stdout, document)
+	if printJSON(stdout, document) != nil {
+		return commandline.ExitFailure
+	}
+	return status
 }
 
 // harmlessJSON makes encoded JSON safe to print without changing its
