@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/grauzone-labs/prompt-jail/internal/backend"
 )
@@ -463,5 +464,34 @@ func TestRootHelpPutsCommandsBeforeTheReference(t *testing.T) {
 		if strings.Contains(execute([]string{name, "--help"}).stdout, "JSON error codes:") {
 			t.Errorf("%s inherited the root reference", name)
 		}
+	}
+}
+
+func TestEarlyScanHasNoShortOptionsThatConsumeValues(t *testing.T) {
+	var visit func(*cobra.Command)
+	visit = func(cmd *cobra.Command) {
+		cmd.LocalFlags().VisitAll(func(flag *pflag.Flag) {
+			if flag.Shorthand != "" && flag.NoOptDefVal == "" {
+				t.Errorf("%s: teach takesSeparateValue about -%s before adding a short option that can consume --", cmd.CommandPath(), flag.Shorthand)
+			}
+		})
+		for _, child := range cmd.Commands() {
+			visit(child)
+		}
+	}
+	visit(newRootCommand())
+}
+
+func TestOnlyOutermostDiagnosticSuppliesDetails(t *testing.T) {
+	inner := &noChecksError{command: "doctor"}
+	err := fmt.Errorf("setup: %w", &detailedError{
+		summary: "inspection failed",
+		details: []string{"see the setup plan"},
+		cause:   inner,
+	})
+	problem, status := describeFailure(formatJSON, err)
+	if status != 1 || problem.Code != "no_checks" || problem.Message != err.Error() ||
+		!slices.Equal(problem.Details, []string{"see the setup plan"}) {
+		t.Errorf("want the wrapped code with only the outer diagnostic, got %+v (exit %d)", problem, status)
 	}
 }

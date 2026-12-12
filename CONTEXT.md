@@ -141,7 +141,7 @@ A named, read-only inspection of a requirement shared by all backends or specifi
 _Avoid_: Probe
 
 **Repair**:
-The CLI calls a repair an **automatic fix**. With approval, `setup` can apply it to meet a missing or outdated prerequisite. The backend interface and the `repair_failed` error code use "repair". A manual fix is a step the user carries out.
+An **automatic fix** that `setup` can apply with approval to meet a missing or outdated prerequisite. The backend interface and the `repair_failed` error code use "repair". A manual fix is a step the user carries out.
 _Avoid_: Auto-fix
 
 **Capability**:

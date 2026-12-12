@@ -11,7 +11,23 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/backend"
 )
 
-const setupReference = `
+func setupReference() string {
+	return `Confirmation and interrupts:
+  Setup discards earlier input. If your terminal cannot discard input,
+  setup refuses to ask. If setup cannot read your answer, it applies no fixes.
+
+  If an automatic fix fails, setup stops later automatic fixes and rechecks
+  the workstation. Ctrl-C during initial checks or at the prompt prevents
+  all fixes. During a fix, Ctrl-C asks it to stop. Setup then
+  skips later automatic fixes and reports each step without rechecking.
+  It discards any unfinished recheck.
+
+  ` + strings.ReplaceAll(forcedExitHelp, "\n", "\n  ") + `
+
+  An interrupted fix may have started an installer that is still running.
+  Wait for it to finish, then run setup with --dry-run for the same backend
+  to see what remains.
+
 Exit codes:
     0  all checks pass, only a restart remains, or a dry run finds
        missing or outdated prerequisites without a check failure
@@ -25,8 +41,9 @@ Exit codes:
 JSON fields for scripts:
   If "backend_checks_available" is false, only shared checks ran. A report
   interrupted during fixes or rechecking has null "shared" and "checks".
-  See "Setup output for scripts" in the README for all fields and warnings.
-`
+  For the full field list and warnings, see "Setup output for scripts" at
+  https://github.com/grauzone-labs/prompt-jail#setup-output-for-scripts`
+}
 
 type setupCommand struct {
 	options       *globalOptions
@@ -44,24 +61,11 @@ func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, prep
 		Short: "Preview and apply fixes for a backend's prerequisites",
 		Long: `Setup checks backend and workstation prerequisites and offers to fix them.
 The plan lists automatic fixes, their sources and manual steps. It also
-shows which fixes need administrator rights or a restart. A failed fix
-stops later fixes. Setup rechecks after attempting fixes unless interrupted.
+shows which fixes need administrator rights or a restart.
 
-Preview with --dry-run. To apply fixes, run setup and wait for the question.
-Setup discards earlier input. If setup cannot read your answer, it applies
-no fixes. If your terminal cannot discard input, setup refuses to ask.
-Review the plan with --dry-run before using --yes to apply it without a
-prompt. JSON mode requires --dry-run or --yes and never prompts.
-
-Ctrl-C during initial checks or at the prompt prevents all fixes. During a
-fix, Ctrl-C asks it to stop. Setup skips later fixes and reports each step
-without rechecking. It discards any unfinished recheck.
-
-` + forcedExitHelp + `
-
-An interrupted fix may have started an installer that is still running.
-Wait for it to finish, then run setup with --dry-run for the same backend
-to see what remains.` + setupDefaultsHelp(registry.backends) + explanation + backendNamesHelp(registry.backends),
+Preview the plan with --dry-run. Once you have reviewed it, run setup and
+answer the question or use --yes to apply fixes without a prompt.
+JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + explanation + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
@@ -87,10 +91,10 @@ to see what remains.` + setupDefaultsHelp(registry.backends) + explanation + bac
 					return newUsageError(cmd, "setup requires --backend on this operating system. %s", backendNamesHint)
 				}
 			}
-			return setup.run(cmd, selected)
+			return setup.run(cmd, selected, interruptStateFrom(cmd.Context()))
 		},
 	})
-	setHelpReference(cmd, installation+"\n"+setupReference)
+	setHelpReference(cmd, installation+"\n\n"+setupReference())
 	cmd.Flags().StringVar(&name, "backend", "", "Use this `backend` (see defaults above)")
 	cmd.Flags().BoolVar(&setup.yes, "yes", false, "Apply fixes without asking for confirmation")
 	return cmd
@@ -119,29 +123,37 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 	return backendRegistration{}, false
 }
 
-// checkRequest rejects an unapproved JSON request before any inspection.
-func (setup setupCommand) checkRequest(command string, selected backendRegistration) error {
-	needsConfirmation := setup.options.output == formatJSON && !setup.yes && !setup.options.dryRun
-	if !setup.registry.hasChecks(selected) {
-		missing := &noChecksError{command: command, backend: selected.Name}
-		if needsConfirmation {
-			return missing.confirmationFailure()
-		}
-		return missing
-	}
-	if needsConfirmation {
+func (setup setupCommand) requireJSONApproval() error {
+	if !setup.yes {
 		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 	}
 	return nil
 }
 
-// approve shows the plan before asking. JSON requests already passed
-// checkRequest, so applying in that mode always requires --yes.
-func (setup setupCommand) approve(cmd *cobra.Command, plan setupPlan) error {
-	if setup.options.output == formatText {
-		if err := printReport(cmd.ErrOrStderr(), plan); err != nil {
-			return fmt.Errorf("show setup plan: %w", err)
+// checkRequest rejects an unapproved JSON request before any inspection.
+func (setup setupCommand) checkRequest(command string, selected backendRegistration) error {
+	var approvalErr error
+	if setup.options.output == formatJSON && !setup.options.dryRun {
+		approvalErr = setup.requireJSONApproval()
+	}
+	if !setup.registry.hasChecks(selected) {
+		missing := &noChecksError{command: command, backend: selected.Name}
+		if approvalErr != nil {
+			return missing.confirmationFailure()
 		}
+		return missing
+	}
+	return approvalErr
+}
+
+// approve shows the plan before asking. JSON mode cannot prompt, even
+// if called independently of the pre-inspection check.
+func (setup setupCommand) approve(cmd *cobra.Command, plan setupPlan) error {
+	if setup.options.output == formatJSON {
+		return setup.requireJSONApproval()
+	}
+	if err := printReport(cmd.ErrOrStderr(), plan); err != nil {
+		return fmt.Errorf("show setup plan: %w", err)
 	}
 	if setup.yes {
 		return nil
@@ -149,12 +161,11 @@ func (setup setupCommand) approve(cmd *cobra.Command, plan setupPlan) error {
 	return confirmSetup(cmd.Context(), cmd.InOrStdin(), cmd.ErrOrStderr(), setup.preparePrompt)
 }
 
-func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) error {
+func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration, state *interruptState) error {
 	ctx := cmd.Context()
 	if err := setup.checkRequest(cmd.Name(), selected); err != nil {
 		return err
 	}
-	state := interruptStateFrom(ctx)
 	changes := newSetupRun(selected.Name)
 	if !setup.options.dryRun {
 		if err := state.trackChanges(changes); err != nil {

@@ -21,7 +21,7 @@ The code is one of a closed, documented set, each naming what a script would do 
 
 ## Consequences
 
-- A diagnostic that fails, such as `doctor` with a check that reports ERROR, puts its report inside the failure document instead of on stderr.
+- If a command such as `doctor` fails and has a report, the JSON failure document includes that report. The command leaves stderr empty.
 - The root help's "error messages go to stderr" holds for text mode only and must say so.
 - The root help documents the failure shape and every code with a one-line meaning, and a test keeps that list equal to the code set; the README's rules table summarises it. Commands' own help does not list codes, so the list cannot drift per command.
 - With `--output json`, `setup` never asks a question and prints no plan before applying it: it needs `--yes` or `--dry-run`, and without either it fails with `confirmation_required` and changes nothing. A person or script can review the plan with `--dry-run` first. The final document carries the plan.

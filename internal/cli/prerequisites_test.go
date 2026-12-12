@@ -640,8 +640,17 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 	got := execute([]string{"setup", "--help"})
 	usage, fields, found := strings.Cut(got.stdout, "JSON fields for scripts")
 	beforeUsage, reference, hasUsage := strings.Cut(usage, "Usage:")
-	if !strings.Contains(beforeUsage, "Ctrl-C") || !strings.Contains(beforeUsage, "without rechecking") {
-		t.Error("explain how Ctrl-C affects fixes before the usage and options")
+	if !strings.Contains(beforeUsage, "--dry-run") || !strings.Contains(beforeUsage, "--yes") {
+		t.Error("introduce preview and approval before usage")
+	}
+	_, afterExamples, _ := strings.Cut(reference, "Examples:")
+	for _, want := range []string{"cannot discard", "Ctrl-C", "skips later automatic fixes", "without rechecking"} {
+		if !strings.Contains(afterExamples, want) {
+			t.Errorf("missing setup guidance after examples: %q", want)
+		}
+	}
+	if !strings.Contains(fields, "https://github.com/grauzone-labs/prompt-jail#setup-output-for-scripts") {
+		t.Error("link to the field reference for users without a local README")
 	}
 	if !strings.Contains(reference, "cannot ask") {
 		t.Error("explain that setup exits 1 when it cannot ask for confirmation")
@@ -796,10 +805,31 @@ func TestPrerequisiteHelpListsExitCodes(t *testing.T) {
 		help := execute([]string{name, "--help"})
 		_, table, found := strings.Cut(help.stdout, "Exit codes:\n")
 		table, _, _ = strings.Cut(table, "\n\n")
+		if !strings.Contains(table, "2  the command line was not understood, and nothing ran") {
+			t.Errorf("%s help must explain that nothing ran on exit 2", name)
+		}
 		for _, status := range []string{"0", "1", "2", "130", "143"} {
 			if !found || !strings.Contains(table, " "+status+"  ") {
 				t.Errorf("%s help does not list exit %s", name, status)
 			}
 		}
+	}
+}
+
+func TestSetupApprovalNeverPromptsInJSONMode(t *testing.T) {
+	cmd := &cobra.Command{}
+	cmd.SetContext(t.Context())
+	var stderr bytes.Buffer
+	cmd.SetErr(&stderr)
+	setup := setupCommand{options: &globalOptions{output: formatJSON}, preparePrompt: func(io.Reader, io.Writer) error {
+		t.Fatal("JSON approval tried to ask a question")
+		return nil
+	}}
+	if code, status := classifyFailure(setup.approve(cmd, setupPlan{})); code != codeConfirmationRequired || status != 1 {
+		t.Errorf("missing --yes: code %v, status %d", code, status)
+	}
+	setup.yes = true
+	if err := setup.approve(cmd, setupPlan{}); err != nil || stderr.Len() != 0 {
+		t.Errorf("explicit JSON approval: %v, stderr %q", err, &stderr)
 	}
 }

@@ -211,16 +211,26 @@ func classifyFailure(err error) (errorCode, int) {
 	}
 }
 
-// A textListError introduces detail lines with a colon in text mode.
-type textListError interface {
+// A diagnosticError owns the details of a failure. Only the outermost
+// such error contributes them, even if its cause also has guidance.
+type diagnosticError interface {
 	error
-	introducesList() bool
+	addDetails(outputFormat, *diagnostic)
 }
 
-// A jsonHintError adds a line of guidance to the JSON details array.
-type jsonHintError interface {
-	error
-	jsonHint() string
+var (
+	_ diagnosticError = (*usageError)(nil)
+	_ diagnosticError = (*detailedError)(nil)
+)
+
+func (e *usageError) addDetails(format outputFormat, problem *diagnostic) {
+	if format == formatText {
+		problem.usage = fmt.Sprintf("Run %q for usage.", e.helpCommand)
+	}
+}
+
+func (e *detailedError) addDetails(_ outputFormat, problem *diagnostic) {
+	problem.Details = append(problem.Details, e.details...)
 }
 
 // describeFailure assembles the diagnostic for either output format.
@@ -239,21 +249,9 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 			}
 		}
 	}
-	var detailed *detailedError
-	if errors.As(err, &detailed) {
-		problem.Details = append(problem.Details, detailed.details...)
-	}
-	var list textListError
-	if format == formatText && errors.As(err, &list) && list.introducesList() {
-		problem.Message += ":"
-	}
-	var hint jsonHintError
-	if format == formatJSON && errors.As(err, &hint) {
-		problem.Details = append(problem.Details, hint.jsonHint())
-	}
-	var usage *usageError
-	if format == formatText && errors.As(err, &usage) {
-		problem.usage = fmt.Sprintf("Run %q for usage.", usage.helpCommand)
+	var detail diagnosticError
+	if errors.As(err, &detail) {
+		detail.addDetails(format, &problem)
 	}
 	return problem, status
 }

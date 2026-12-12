@@ -62,15 +62,21 @@ func (e *noChecksError) Error() string {
 	return message
 }
 
-var _ jsonHintError = (*noChecksError)(nil)
+var _ diagnosticError = (*noChecksError)(nil)
 
-func (e *noChecksError) jsonHint() string {
+func (e *noChecksError) addDetails(format outputFormat, problem *diagnostic) {
+	if format == formatJSON {
+		problem.Details = append(problem.Details, e.helpHint())
+	}
+}
+
+func (e *noChecksError) helpHint() string {
 	return fmt.Sprintf("See %q.", helpCommand(backendCommand(e.command, e.backend)))
 }
 
 func (e *noChecksError) confirmationFailure() error {
 	return confirmationRequired(e.Error()+" and setup cannot ask for confirmation in JSON mode",
-		"There is no plan to preview with --dry-run or apply with --yes.", e.jsonHint())
+		"There is no plan to preview with --dry-run or apply with --yes.", e.helpHint())
 }
 
 func noChecksGuidance(command string) string {

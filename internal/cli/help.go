@@ -6,7 +6,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const usageAndSignalExits = `    2  the command line was not understood
+const usageAndSignalExits = `    2  the command line was not understood, and nothing ran
   130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
   143  interrupted by SIGTERM`
 

@@ -137,7 +137,9 @@ Run "prompt-jail --help" for usage.
 
 In text mode, a successful dry run prints the plan on stdout. If a check reports ERROR, the plan goes to stderr. When applying fixes, setup writes the plan and any prompt to stderr.
 
-With `--output json`, setup never prompts. Pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report. An automatic fix is also called a repair. If one fails, setup returns `repair_failed` and exits 1.
+With `--output json`, setup never prompts. Without `--dry-run` or `--yes`, it exits 1 with `confirmation_required` before running checks. This version has no prerequisite checks, so either option gives `no_checks` and exit 1. There is no plan to preview or apply.
+
+When checks are available, pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report. An automatic fix is also called a repair. If one fails, setup returns `repair_failed` and exits 1.
 
 If you interrupt a dry run or the initial checks, the JSON object contains only `error`. Once setup starts applying fixes, an interrupt leaves `shared` and `checks` as `null` because no final results are available. Look in `error.details` for errors from automatic fixes or restart warnings.
 

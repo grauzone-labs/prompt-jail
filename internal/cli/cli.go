@@ -25,13 +25,16 @@
 //     (exit 2). For other failures use withCode and a code documented in
 //     the root help (exit 1). Uncoded errors such as output failures map
 //     to internal. A detailedError adds one line per detail in both
-//     formats. Implement textListError to introduce a list in text mode
-//     or jsonHintError to add guidance to the JSON details array.
+//     formats. For format-specific details implement diagnosticError.
+//     Only the outermost diagnosticError supplies the details. Preserve
+//     the code and summary when adding punctuation or guidance.
 //     Explain what went wrong and name a command that can fix it.
 //   - Honor cancellation of cmd.Context(). An interrupt exits with 130
 //     or 143 and supersedes the command's result (ADR 0025). A command
-//     that makes changes must register with trackChanges before applying
-//     any fix. Registration fails outside run or if already registered.
+//     that makes changes takes the interrupt state from cmd.Context()
+//     in its RunE and passes it explicitly to the action. Call trackChanges
+//     before applying any fix. Registration fails outside run or if already
+//     registered.
 //   - Results and error messages are escaped through terminal.Text,
 //     terminal.Line and harmlessJSON so control characters cannot alter
 //     what the terminal displays. terminal.Text keeps line breaks.

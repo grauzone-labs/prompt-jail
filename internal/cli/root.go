@@ -20,9 +20,7 @@ also stop it. In JSON mode the error code is "interrupted".
 Exit codes:
     0  the command succeeded
     1  the command failed
-    2  the command line was not understood, and nothing ran
-  130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
-  143  interrupted by SIGTERM`
+` + usageAndSignalExits
 }
 
 func newRootCommand() *cobra.Command {
