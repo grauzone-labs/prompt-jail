@@ -35,26 +35,30 @@ Check `server_configured` in `prompt-jail module list --offline --output json`.
 
 ## Troubleshooting downloads
 
+**Warning with a list (exit 0).** If no reply arrives, the CLI warns on
+standard error and shows the baseline. It may be out of date.
+
+**Error with no list (exit 1).** Retry with `--offline` to see the baseline.
+If that fails too, [check your build](#build-errors). The CLI stops on HTTP
+errors, redirects, certificate failures, unexpected replies, incomplete data
+and failed verification. On networks that require it, sign in before retrying online.
+
+<details>
+<summary>Download warnings, error messages and who to contact</summary>
+
 Your **CLI provider** distributed your copy of `prompt-jail`. The **catalogue publisher**
 serves the signed revisions. If you don’t know who publishes the signed catalogue,
 ask your CLI provider. For **network support**, contact whoever manages your
 network or proxy.
 
-**Warning with a list (exit 0).** With no reply, the CLI warns on standard error
-and uses the baseline, which may be stale.
-
 - `hostname lookup failed` — Check DNS and [proxy settings](#proxy-settings-and-time-limits). Ask your CLI provider to confirm the address.
 - `could not connect` — Check your network and [proxy settings](#proxy-settings-and-time-limits) before retrying.
 - `could not get a reply` — Retry on a stable connection.
 
-**Error with no list (exit 1).** HTTP errors from the server or proxy,
-unexpected replies, incomplete data and failed verification stop the command.
-Use `--offline` for the baseline. If that fails too, [check your build](#build-errors).
-
 | Error message excerpt | What to do |
 | --- | --- |
 | `could not complete the exchange with the catalogue server or proxy` | Ask network support to check the connection and proxy settings. If both work, contact the catalogue publisher. |
-| `could not verify the TLS certificate for the catalogue connection` | Sign in to the network if required. If retrying fails, ask network support to check the certificate. |
+| `could not verify the TLS certificate for the catalogue connection` | Ask network support to check the certificate if retrying fails. |
 | `catalogue server returned HTTP 301`, `HTTP 302`, `HTTP 303`, `HTTP 307` or `HTTP 308` | Ask the catalogue publisher to serve the file without redirecting. |
 | `catalogue server returned HTTP 401` or `catalogue server returned HTTP 403` | Ask the catalogue publisher to allow downloads without sign-in. |
 | `catalogue server returned HTTP 404` | Ask the catalogue publisher to check the URL. |
@@ -66,10 +70,17 @@ Use `--offline` for the baseline. If that fails too, [check your build](#build-e
 
 Report other HTTP codes from the server to the catalogue publisher and from
 the proxy to network support. For rejected downloads, contact the catalogue publisher.
-Include `prompt-jail version` output and the full error, such as
-`catalogue signature is missing or uses an unsupported format`,
-a `catalogue document` error, a download over 16 MiB after decompression,
-an older version or an invalid definition.
+Include `prompt-jail version` output and the full error. These excerpts use
+example names and numbers.
+
+- `catalogue signature rejected` or `catalogue signature is missing or uses an unsupported format`
+- `signed catalogue exceeds the 16 MiB limit` (after decompression)
+- `downloaded catalogue version 1 is older than embedded version 2` or
+  `downloaded catalogue differs from the embedded baseline at version 2`
+- Errors beginning with `catalogue document` or `catalogue purpose must be prompt-jail/catalogue`
+- `catalogue definition 1 is invalid` or `catalogue defines module "example" more than once`
+
+</details>
 
 ## Build errors
 
