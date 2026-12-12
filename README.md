@@ -72,7 +72,7 @@ Capabilities:
 For help with prerequisites, run "prompt-jail setup --backend podman --help".
 ```
 
-The quoted command opens help with installation guides for each backend.
+The command on the last line of the example opens setup help with installation guides for each backend.
 
 In general, readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if all shared checks pass. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results.
 

@@ -74,33 +74,32 @@ func (d dryRunOption) Set(value string) error {
 	return nil
 }
 
-// beforeSeparator excludes arguments after a real separator. Keep "--" used by
-// an option such as --backend. Consult the flag declarations for options
-// that take a separate argument. Do not parse or change any option here.
-func beforeSeparator(root *cobra.Command, args []string) []string {
-	if !slices.Contains(args, "--") {
-		return args
+// scanEarlyOptions handles the two raw-word rules that must work even
+// when cobra cannot parse the command. The first -test. word is an error
+// because pflag silently skips Go test flags. Keep scanning for the last
+// --output before the separator, even after an error. This fallback format
+// affects diagnostics only. The independent dry-run guard needs cobra's
+// actual parse and must retain the full original command line.
+func scanEarlyOptions(root *cobra.Command, args []string) (outputFormat, error) {
+	var cmd *cobra.Command
+	if slices.Contains(args, "--") {
+		cmd, _, _ = root.Find(args)
 	}
-	cmd, _, _ := root.Find(args)
-	for i := 0; i < len(args); i++ {
-		word := args[i]
-		if word == "--" {
-			return args[:i]
-		}
-		if name, ok := strings.CutPrefix(word, "--"); ok && !strings.Contains(name, "=") {
-			if flag := cmd.Flag(name); flag != nil && flag.NoOptDefVal == "" {
-				i++
-			}
-		}
-	}
-	return args
-}
-
-// A parse error can stop cobra before it reaches --output. This fallback
-// chooses the diagnostic format only. Never use it to run a command.
-func initialOutput(args []string) outputFormat {
+	var refusal error
 	var value string
+	isValue := false
 	for i, word := range args {
+		// An option such as --backend can consume "--" as its value.
+		// Both raw-word rules still apply to option values.
+		if word == "--" && !isValue {
+			break
+		}
+		isValue = !isValue && cmd != nil && takesSeparateValue(cmd, word)
+		if refusal == nil && strings.HasPrefix(word, "-test.") {
+			owner, _, _ := root.Find(args[:i])
+			name, _, _ := strings.Cut(word, "=")
+			refusal = newUsageError(owner, "unknown option %q", name)
+		}
 		if word == "--"+outputOption {
 			value = ""
 			if i+1 < len(args) {
@@ -111,21 +110,17 @@ func initialOutput(args []string) outputFormat {
 		}
 	}
 	if outputFormat(value) == formatJSON {
-		return formatJSON
+		return formatJSON, refusal
 	}
-	return formatText
+	return formatText, refusal
 }
 
-// pflag silently skips the Go test runner's single-dash options. They are
-// never options of prompt-jail, even when it runs under go test. Refuse
-// every such word before the separator, including potential option values.
-func rejectTestOptions(root *cobra.Command, args []string) error {
-	for i, word := range args {
-		if strings.HasPrefix(word, "-test.") {
-			cmd, _, _ := root.Find(args[:i])
-			name, _, _ := strings.Cut(word, "=")
-			return newUsageError(cmd, "unknown option %q", name)
-		}
+// The CLI's only short option is -h, which takes no value.
+func takesSeparateValue(cmd *cobra.Command, word string) bool {
+	name, long := strings.CutPrefix(word, "--")
+	if !long || strings.Contains(name, "=") {
+		return false
 	}
-	return nil
+	flag := cmd.Flag(name)
+	return flag != nil && flag.NoOptDefVal == ""
 }

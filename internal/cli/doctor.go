@@ -59,7 +59,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 			return options.print(cmd.OutOrStdout(), report)
 		},
 	})
-	setPrerequisiteHelp(cmd, installation, doctorReference)
+	setHelpReference(cmd, installation+"\n"+doctorReference)
 	cmd.Flags().StringVar(&name, "backend", "", "Check this `backend` (default: all)")
 	return cmd
 }

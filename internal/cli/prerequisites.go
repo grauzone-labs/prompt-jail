@@ -104,8 +104,8 @@ func noChecksHelp(registry prerequisiteRegistry) (explanation, installation stri
 	}
 	explanation = `
 
-This version has no prerequisite checks.
-"prompt-jail backend list" shows readiness as unknown for every backend.`
+` + noChecksReadiness + `
+Run "prompt-jail backend list" to see each backend's capabilities.`
 	var links strings.Builder
 	for _, b := range registry.backends {
 		if b.DocumentationURL != "" {

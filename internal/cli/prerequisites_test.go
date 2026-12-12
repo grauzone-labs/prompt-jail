@@ -643,6 +643,9 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 	if !strings.Contains(beforeUsage, "Ctrl-C") || !strings.Contains(beforeUsage, "without rechecking") {
 		t.Error("explain how Ctrl-C affects fixes before the usage and options")
 	}
+	if !strings.Contains(reference, "cannot ask") {
+		t.Error("explain that setup exits 1 when it cannot ask for confirmation")
+	}
 	if !strings.Contains(reference, "the plan was declined") {
 		t.Error("explain that declining the plan exits with status 1")
 	}
@@ -674,8 +677,8 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 			!strings.Contains(intro, "Options for every command:") || !strings.Contains(guides, "https://podman.io/docs/installation") {
 			t.Errorf("%s help should point directly to installation guides: %s", command, empty.stdout)
 		}
-		if empty.exitCode != 0 || !strings.Contains(empty.stdout, unavailable) ||
-			!strings.Contains(empty.stdout, `"prompt-jail backend list" shows readiness`) {
+		if empty.exitCode != 0 || !strings.Contains(empty.stdout, noChecksReadiness) ||
+			!strings.Contains(empty.stdout, `"prompt-jail backend list"`) {
 			t.Errorf("%s help should explain why readiness is unknown", command)
 		}
 		for _, guide := range []string{
@@ -778,11 +781,11 @@ func TestSetupAssignsAnOutcomeWhenTheRepairStops(t *testing.T) {
 	}
 }
 
-func TestPrerequisiteHelpDoesNotDependOnDryRunRegistration(t *testing.T) {
+func TestHelpReferenceDoesNotDependOnDryRunRegistration(t *testing.T) {
 	for _, cmd := range []*cobra.Command{{}, readOnly(&cobra.Command{})} {
 		hadDeclaration := declared(cmd, readOnlyAnnotation)
-		setPrerequisiteHelp(cmd, "links", "")
-		if cmd.Annotations["installationHelp"] != "links" || declared(cmd, readOnlyAnnotation) != hadDeclaration {
+		setHelpReference(cmd, "links")
+		if cmd.Annotations["helpReference"] != "links" || declared(cmd, readOnlyAnnotation) != hadDeclaration {
 			t.Errorf("installation help lost or changed the command declaration: %v", cmd.Annotations)
 		}
 	}

@@ -2,6 +2,29 @@ package cli
 
 import "github.com/spf13/cobra"
 
+func rootReference() string {
+	return `With --output json, stdout contains one JSON object and stderr stays empty.
+A failure adds "error" beside any report fields. It contains a stable "code",
+a "message" and "details" (one string per detail line, or an empty array).
+Success has no "error" field.
+
+JSON error codes:` + errorCodesHelp() + `
+
+JSON mode never prompts, so it cannot return "cancelled" today.
+
+Press Ctrl-C to stop the command. SIGTERM and, on Windows, Ctrl-Break
+also stop it. In JSON mode the error code is "interrupted".
+
+` + forcedExitHelp + `
+
+Exit codes:
+    0  the command succeeded
+    1  the command failed
+    2  the command line was not understood, and nothing ran
+  130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
+  143  interrupted by SIGTERM`
+}
+
 func newRootCommand() *cobra.Command {
 	return newRootCommandWithPrerequisites(prerequisiteRegistry{backends: knownBackends(), shared: sharedPrerequisites()}, prepareSetupPrompt)
 }
@@ -29,28 +52,7 @@ Every command accepts --dry-run and --output json. With --dry-run, a command
 shows what it would do and changes nothing; a command that only reads, such
 as version, prints the same with and without it. Help is always plain text.
 By default, output is plain text. In this mode, errors and any failure
-report go to stderr.
-
-With --output json, stdout contains one JSON object and stderr stays empty.
-A failure adds "error" beside any report fields. It contains a stable "code",
-a "message" and "details" (one string per detail line, or an empty array).
-Success has no "error" field.
-
-JSON error codes:` + errorCodesHelp() + `
-
-JSON mode never prompts, so it cannot return "cancelled" today.
-
-Press Ctrl-C to stop the command. SIGTERM and, on Windows, Ctrl-Break
-also stop it. In JSON mode the error code is "interrupted".
-
-` + forcedExitHelp + `
-
-Exit codes:
-    0  the command succeeded
-    1  the command failed
-    2  the command line was not understood, and nothing ran
-  130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
-  143  interrupted by SIGTERM`,
+report go to stderr.`,
 		Example: `  # Show the version of this build
   prompt-jail version
 
@@ -89,7 +91,7 @@ Exit codes:
 	}))
 	refuseShellCompletion(root)
 	root.SetFlagErrorFunc(optionError)
-	root.SetUsageTemplate(usageTemplate)
+	setHelpReference(root, rootReference())
 
 	// Persistent flags are inherited by every command; the others belong to
 	// the root command alone. A name in backquotes is the word the help shows

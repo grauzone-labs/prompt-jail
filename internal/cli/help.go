@@ -1,6 +1,10 @@
 package cli
 
-import "github.com/spf13/cobra"
+import (
+	"strings"
+
+	"github.com/spf13/cobra"
+)
 
 const usageAndSignalExits = `    2  the command line was not understood
   130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
@@ -12,14 +16,15 @@ modes. In text mode, a forced exit prints one final line on stderr.`
 
 func helpCommand(command string) string { return command + " --help" }
 
-// Keep backend descriptions and URLs as data, never template source.
-// Doctor and setup show installation links after the command options.
-func setPrerequisiteHelp(cmd *cobra.Command, installation, reference string) {
+// setHelpReference keeps command-specific reference text, including
+// backend descriptions and URLs, out of the template source. A child
+// inherits the layout from its parent but uses its own annotations.
+func setHelpReference(cmd *cobra.Command, reference string) {
 	if cmd.Annotations == nil {
 		cmd.Annotations = make(map[string]string)
 	}
-	cmd.Annotations["installationHelp"] = installation
-	cmd.SetUsageTemplate(usageTemplate + `{{- .Annotations.installationHelp }}` + "\n" + reference)
+	cmd.Annotations["helpReference"] = strings.TrimSpace(reference)
+	cmd.SetUsageTemplate(usageTemplate)
 }
 
 // usageTemplate lays out the part of a command's help below its description,
@@ -48,7 +53,9 @@ Options:
 Options for every command:
 {{$shared.FlagUsages | trimTrailingWhitespaces}}{{end}}{{if .HasAvailableSubCommands}}
 
-Run "{{.CommandPath}} [command] --help" for the help of one command.{{end}}
+Run "{{.CommandPath}} [command] --help" for the help of one command.{{end}}{{with .Annotations.helpReference}}
+
+{{.}}{{end}}
 `
 
 // newHelpCommand replaces cobra's help command, which answers an unknown

@@ -16,8 +16,10 @@ Exit codes:
     0  all checks pass, only a restart remains, or a dry run finds
        missing or outdated prerequisites without a check failure
     1  a check or fix failed, a prerequisite is still unmet, no checks
-       are available, the plan was declined or setup could not obtain
-       a valid answer
+       are available, the plan was declined or the answer was unusable.
+       Setup also exits 1 if it cannot ask for confirmation, including
+       in JSON mode without --yes or --dry-run, with redirected input
+       or stderr, or if it cannot discard pending input.
 ` + usageAndSignalExits + `
 
 JSON fields for scripts:
@@ -88,7 +90,7 @@ to see what remains.` + setupDefaultsHelp(registry.backends) + explanation + bac
 			return setup.run(cmd, selected)
 		},
 	})
-	setPrerequisiteHelp(cmd, installation, setupReference)
+	setHelpReference(cmd, installation+"\n"+setupReference)
 	cmd.Flags().StringVar(&name, "backend", "", "Use this `backend` (see defaults above)")
 	cmd.Flags().BoolVar(&setup.yes, "yes", false, "Apply fixes without asking for confirmation")
 	return cmd
@@ -117,11 +119,11 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 	return backendRegistration{}, false
 }
 
-func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) error {
-	ctx := cmd.Context()
+// checkRequest rejects an unapproved JSON request before any inspection.
+func (setup setupCommand) checkRequest(command string, selected backendRegistration) error {
 	needsConfirmation := setup.options.output == formatJSON && !setup.yes && !setup.options.dryRun
 	if !setup.registry.hasChecks(selected) {
-		missing := &noChecksError{command: cmd.Name(), backend: selected.Name}
+		missing := &noChecksError{command: command, backend: selected.Name}
 		if needsConfirmation {
 			return missing.confirmationFailure()
 		}
@@ -129,6 +131,28 @@ func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) 
 	}
 	if needsConfirmation {
 		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
+	}
+	return nil
+}
+
+// approve shows the plan before asking. JSON requests already passed
+// checkRequest, so applying in that mode always requires --yes.
+func (setup setupCommand) approve(cmd *cobra.Command, plan setupPlan) error {
+	if setup.options.output == formatText {
+		if err := printReport(cmd.ErrOrStderr(), plan); err != nil {
+			return fmt.Errorf("show setup plan: %w", err)
+		}
+	}
+	if setup.yes {
+		return nil
+	}
+	return confirmSetup(cmd.Context(), cmd.InOrStdin(), cmd.ErrOrStderr(), setup.preparePrompt)
+}
+
+func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) error {
+	ctx := cmd.Context()
+	if err := setup.checkRequest(cmd.Name(), selected); err != nil {
+		return err
 	}
 	state := interruptStateFrom(ctx)
 	changes := newSetupRun(selected.Name)
@@ -141,26 +165,18 @@ func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) 
 	if err != nil {
 		return err
 	}
-	initial := observed.report().findings()
 	changes.preparePlan(observed)
 	if setup.options.dryRun {
 		preview := setupPreview{changes.plan}
-		if err := initial.inspectionFailure(); err != nil {
+		if err := observed.report().findings().inspectionFailure(); err != nil {
 			return &failedReport{error: err, report: preview}
 		}
 		return setup.options.print(cmd.OutOrStdout(), preview)
 	}
 
 	if changes.plan.hasAutomaticSteps() {
-		if setup.options.output == formatText {
-			if err := printReport(cmd.ErrOrStderr(), changes.plan); err != nil {
-				return fmt.Errorf("show setup plan: %w", err)
-			}
-		}
-		if !setup.yes {
-			if err := confirmSetup(ctx, cmd.InOrStdin(), cmd.ErrOrStderr(), setup.preparePrompt); err != nil {
-				return err
-			}
+		if err := setup.approve(cmd, changes.plan); err != nil {
+			return err
 		}
 		advice := "A fix may be incomplete. Wait for any installer to finish before retrying. " + remainingFixes(selected.Name)
 		state.setForcedExitAdvice(advice)

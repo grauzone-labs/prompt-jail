@@ -360,7 +360,7 @@ func TestInterruptedSetupOmitsPreviewAdviceForDryRunsAndMissingChecks(t *testing
 		root.SetContext(withTypedWords(ctx, args))
 		root.SetArgs(args)
 		stop(&interruption{130})
-		err := executeCommand(root, args, state)
+		err := executeCommand(root, nil, state)
 		if code, status := classifyFailure(err); code != codeInterrupted || status != 130 || strings.Contains(err.Error(), "--dry-run") {
 			t.Errorf("%s: want an interrupt without a preview suggestion, got %v (exit %d)", tc.option, err, status)
 		}
@@ -448,5 +448,20 @@ func TestInterruptedSetupDoesNotInheritInspectionGuidance(t *testing.T) {
 	var report result = interruptedSetupReport{}
 	if _, ok := report.(reportWithGuidance); ok {
 		t.Error("an interrupt has no final inspection to refer to")
+	}
+}
+
+func TestRootHelpPutsCommandsBeforeTheReference(t *testing.T) {
+	help := execute([]string{"--help"})
+	_, after, found := strings.Cut(help.stdout, "Commands:\n")
+	for _, section := range []string{"JSON error codes:", "A second signal", "Exit codes:"} {
+		if !found || !strings.Contains(after, section) {
+			t.Errorf("want %q after the command list", section)
+		}
+	}
+	for _, name := range []string{"doctor", "setup", "version", "backend"} {
+		if strings.Contains(execute([]string{name, "--help"}).stdout, "JSON error codes:") {
+			t.Errorf("%s inherited the root reference", name)
+		}
 	}
 }

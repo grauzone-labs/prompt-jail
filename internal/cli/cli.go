@@ -159,8 +159,8 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 			code = commandline.ExitFailure
 		}
 	}()
-	words := beforeSeparator(root, args)
-	state.recordOutput(initialOutput(words))
+	format, refusal := scanEarlyOptions(root, args)
+	state.recordOutput(format)
 	ctx, stop := state.listen(stderr)
 	defer stop()
 	// Commit one result only after the command has returned. An interrupt
@@ -170,16 +170,16 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 	root.SetArgs(args)
 	root.SetOut(&out)
 	root.SetErr(stderr)
-	err := executeCommand(root, words, &state)
+	err := executeCommand(root, refusal, &state)
 	return publishResult(stdout, stderr, &out, state.jsonOutput.Load(), err)
 }
 
 // executeCommand runs the selected command and resolves cancellation before publication.
-func executeCommand(root *cobra.Command, words []string, state *interruptState) (err error) {
+func executeCommand(root *cobra.Command, refusal error, state *interruptState) (err error) {
 	defer state.resolveInterrupt(root.Context(), &err)
 
-	if err := rejectTestOptions(root, words); err != nil {
-		return err
+	if refusal != nil {
+		return refusal
 	}
 	cmd, runErr := root.ExecuteC()
 	err = rootOptionError(root, runErr)

@@ -2,7 +2,7 @@
 status: accepted
 ---
 
-# With --output json, every run prints one JSON document on stdout
+# JSON output uses one document on stdout for success or failure
 
 Scripts that pass `--output json` must tell a missing prerequisite from a failed repair or a misread command line without parsing prose. We print exactly one JSON document on stdout per run, for success and failure alike, and leave stderr empty; the exit code keeps its meaning. Help remains plain text. A second interrupt forces an immediate exit and can prevent or truncate output (see [ADR 0025](0025-an-interrupt-cancels-the-running-repair.md)). In text mode, error messages stay plain text on stderr.
 
