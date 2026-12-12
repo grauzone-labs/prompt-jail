@@ -1,5 +1,18 @@
 {
-  "schema": 1,
-  "version": 1,
-  "definitions": []
+  "catalogue": "ewogICJzY2hlbWEiOiAxLAogICJ2ZXJzaW9uIjogMSwKICAiZGVmaW5pdGlvbnMiOiBbXQp9Cg==",
+  "bundle": {
+    "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+    "verificationMaterial": {
+      "publicKey": {
+        "hint": "/s/+BGZX4Gyy2MDTxRO/Ce/QAJjYe8pMEQHynQcqbX0="
+      }
+    },
+    "messageSignature": {
+      "messageDigest": {
+        "algorithm": "SHA2_256",
+        "digest": "7CDX5XvCp/VKm4lwc7Afo+gjntZQzkDxPAQdJIEfoKg="
+      },
+      "signature": "MEQCID5CUTV8tE/7qyCiq2gpDXsjLVGa8QoJalKfyR9h0SiRAiACDtMAsx50uqNQXCRC89+C8HIz+j2Rtln+bxuxR94dWw=="
+    }
+  }
 }

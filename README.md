@@ -97,7 +97,7 @@ prompt-jail agent list --available
 prompt-jail module list
 ```
 
-Both commands show the catalogue version and where it came from. A build configured with the publisher uses a verified catalogue when it can reach the publisher and the embedded baseline when it is offline. Regular source builds use the embedded baseline, which is empty until component definitions are published. See the [catalogue format](docs/catalogue.md) for publisher setup and JSON output.
+Both commands show the catalogue version and where it came from. The regular source build reads the signed copy in the program, called the embedded baseline. The initial baseline is empty. Builds configured with a catalogue server fetch and verify the catalogue on each call and use the baseline offline. See the [catalogue guide](docs/catalogue.md) for JSON output and build instructions.
 
 Every command follows the same rules:
 
