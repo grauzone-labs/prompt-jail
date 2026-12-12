@@ -38,7 +38,7 @@ The helper queues output without waiting for a reader. If the queue fills, the h
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The helper was told to end, stopped its services and ended. Or it showed the help or the version. |
-| `1` | The helper could not start, for example because a file is missing or the address is in use. No service was started. |
+| `1` | The helper failed. For example, if the services file is missing or the management address is already in use, no service starts. An internal error can also end the helper after it has started services. |
 | `2` | The command line was not understood. Nothing ran. |
 
 ## The services file
@@ -186,7 +186,7 @@ If more start requests arrive for the same service during this wait or the [acco
 
 - If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
 - If shutdown begins while a start waits for the previous process or its group, the start returns exit status `4`.
-- If shutdown begins during the account and program checks, requests that joined the start get exit status `4` immediately. The request running the checks can return `4` only after the checks finish. The helper can exit before it sends that reply. In that case OpenSSH returns `255`.
+- If shutdown begins during the account and program checks, requests that joined the start get exit status `4` immediately. The first request runs the checks and can return `4` only after they finish. The helper can exit before it sends that reply. In that case OpenSSH returns `255`.
 
 An interrupted start launches nothing and leaves the state shown by `service list` unchanged.
 
@@ -231,7 +231,7 @@ The exit status tells a program what happened, without reading the message:
 | `3` | No service has the name in the request. |
 | `4` | Shutdown interrupted a start while it waited for the previous run or ran the account and program checks. The helper also refuses new starts during shutdown, even if the service already runs. See [When a start waits](#when-a-start-waits). |
 
-OpenSSH returns the exit status from the helper when it receives one. The client itself returns `255` for SSH errors, including a failed login or the refused shell request when you give it no request to send.
+OpenSSH returns the exit status from the helper when it receives one. It returns `255` for SSH errors, for example if login fails, the helper refuses a shell request, or the helper [exits before replying](#when-a-start-waits) during shutdown.
 
 ## Investigate a restart timeout
 

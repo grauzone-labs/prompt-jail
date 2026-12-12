@@ -54,7 +54,7 @@ func TestReusedGroupNumberDoesNotDelayAStart(t *testing.T) {
 	})
 }
 
-func TestShutdownInterruptsAJoinedStartStillCheckingItsProgram(t *testing.T) {
+func TestShutdownInterruptsAJoinedStartBeforeTheResultIsReady(t *testing.T) {
 	attempt := startAttempt{done: make(chan struct{})}
 	closing := make(chan struct{})
 	close(closing)
