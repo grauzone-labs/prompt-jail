@@ -16,10 +16,10 @@ import (
 )
 
 // proxy routes web requests to one configured agent container service.
-func (s *Server) proxy(port uint16) http.Handler {
-	target := &url.URL{Scheme: "http", Host: netip.AddrPortFrom(s.endpoints.AgentContainer, port).String()}
+func (p *compiledPolicy) proxy(agentContainer netip.Addr, port uint16) http.Handler {
+	target := &url.URL{Scheme: "http", Host: netip.AddrPortFrom(agentContainer, port).String()}
 	proxy := &httputil.ReverseProxy{
-		Transport: s.transport,
+		Transport: p.transport,
 		ErrorLog:  quietHTTPLog,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			var timeout net.Error

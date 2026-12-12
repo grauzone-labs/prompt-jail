@@ -326,8 +326,8 @@ func TestAccessBoundsIdleConnections(t *testing.T) {
 	if server.http.IdleTimeout != time.Minute {
 		t.Errorf("downstream idle timeout = %v, want 1 minute", server.http.IdleTimeout)
 	}
-	if server.transport.IdleConnTimeout != time.Minute || server.transport.MaxIdleConns != 32 {
-		t.Errorf("upstream idle timeout and pool size = %v and %d, want 1 minute and 32", server.transport.IdleConnTimeout, server.transport.MaxIdleConns)
+	if server.policy.transport.IdleConnTimeout != time.Minute || server.policy.transport.MaxIdleConns != 32 {
+		t.Errorf("upstream idle timeout and pool size = %v and %d, want 1 minute and 32", server.policy.transport.IdleConnTimeout, server.policy.transport.MaxIdleConns)
 	}
 }
 
@@ -482,6 +482,53 @@ func TestAccessRejectedRotationHidesBothTokens(t *testing.T) {
 			t.Errorf("rejected rotation to port %d should hide both tokens in the route diagnostic", port)
 		}
 	}
+}
+
+func TestAccessReplacementRouteCannotReusePredecessorConnection(t *testing.T) {
+	first := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "first")
+	}))
+	address := first.Listener.Addr().(*net.TCPAddr)
+	server := proxyAccessTo(t, first)
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	check := func(host, want string) {
+		t.Helper()
+		req := newToolRequest(t, server, "/")
+		req.Host = host
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != 200 || string(body) != want {
+			t.Fatalf("%s returned %d %q, %v, want 200 from %s", host, resp.StatusCode, body, err, want)
+		}
+	}
+	check(requestHostName, "first")
+
+	// Stop accepting new connections but keep the first tool's accepted
+	// connections alive. Only a new dial can reach the replacement.
+	if err := first.Listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.ListenTCP("tcp4", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := &httptest.Server{Listener: listener, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "second")
+	})}}
+	second.Start()
+	t.Cleanup(second.Close)
+	const fresh = "replacement.localhost"
+	next := testConfig()
+	next.Routes = map[string]uint16{fresh: address.AddrPort().Port()}
+	if err := server.Update(next); err != nil {
+		t.Fatal(err)
+	}
+	check(fresh, "second")
 }
 
 func TestAccessRefusesToRetargetToolNames(t *testing.T) {

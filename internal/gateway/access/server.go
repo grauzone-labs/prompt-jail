@@ -55,7 +55,6 @@ type Server struct {
 	agentDialer net.Dialer
 	listener    net.Listener
 	http        *http.Server
-	transport   *http.Transport
 	done        chan struct{}
 	err         error // published by closing done
 
@@ -74,6 +73,9 @@ func (c EndpointConfig) normalized() EndpointConfig {
 }
 
 type compiledPolicy struct {
+	// Each policy owns its connection pool. A late response from an old
+	// route cannot put its connection into the replacement policy's pool.
+	transport     *http.Transport
 	token         [sha256.Size]byte
 	routes        map[string]route
 	userFacingSSH route
@@ -186,13 +188,6 @@ func newServer(config Config, history *RouteHistory) (*Server, error) {
 		active:      make(map[*http.Request]activeRequest),
 		done:        make(chan struct{}),
 	}
-	s.transport = &http.Transport{
-		DialContext:            s.dialHTTP,
-		MaxIdleConns:           32,
-		IdleConnTimeout:        time.Minute,
-		ResponseHeaderTimeout:  headerTimeout,
-		MaxResponseHeaderBytes: 64 << 10,
-	}
 	policy, err := s.compilePolicy(config.Policy)
 	if err != nil {
 		return nil, err
@@ -243,7 +238,7 @@ func (s *Server) Close() {
 	s.mu.Unlock()
 	s.http.Close()
 	<-s.done
-	s.transport.CloseIdleConnections()
+	s.policy.transport.CloseIdleConnections()
 }
 
 var (
@@ -295,6 +290,8 @@ func (s *Server) Update(config Config) error {
 			request.conn.Close()
 		}
 	}
+	// In-flight requests for retained routes may finish on the old pool.
+	s.policy.transport.CloseIdleConnections()
 	s.policy = next
 	return nil
 }
@@ -320,6 +317,13 @@ func (s *Server) compilePolicy(settings Policy) (compiledPolicy, error) {
 		return compiledPolicy{}, errors.New("the token field must have 32 to 256 URL-safe letters, digits, hyphens or underscores")
 	}
 	next := compiledPolicy{
+		transport: &http.Transport{
+			DialContext:            s.dialHTTP,
+			MaxIdleConns:           32,
+			IdleConnTimeout:        time.Minute,
+			ResponseHeaderTimeout:  headerTimeout,
+			MaxResponseHeaderBytes: 64 << 10,
+		},
 		token:  sha256.Sum256([]byte(settings.Token)),
 		routes: make(map[string]route, len(settings.Routes)),
 	}
@@ -341,7 +345,7 @@ func (s *Server) compilePolicy(settings Policy) (compiledPolicy, error) {
 			return compiledPolicy{}, fmt.Errorf("access routes %q and %q name the same host after ignoring case and a trailing dot", previous, routeName)
 		}
 		routeNames[name] = routeName
-		next.routes[name] = route{port, s.proxy(port)}
+		next.routes[name] = route{port, next.proxy(s.endpoints.AgentContainer, port)}
 	}
 	if settings.UserFacingSSH {
 		if s.endpoints.UserFacingSSHPort == 0 {
