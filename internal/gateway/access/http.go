@@ -135,7 +135,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	target := s.policy.routeFor(host)
 	if target.port == 0 {
 		s.mu.Unlock()
-		message := "No access route is configured for this request."
+		message := "No tool route is configured for " + host + ". Check the routes field of the access configuration."
 		if host == userFacingSSHAuthority {
 			message = "User-facing SSH is off for this sandbox. Check user_facing_ssh and user_facing_ssh_port in the access configuration."
 		}

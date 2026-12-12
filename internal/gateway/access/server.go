@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -225,7 +227,9 @@ func (s *Server) applyPolicy(settings Policy) error {
 		token:  sha256.Sum256([]byte(settings.Token)),
 		routes: make(map[string]route, len(settings.Routes)),
 	}
-	for host, port := range settings.Routes {
+	routeNames := make(map[string]string, len(settings.Routes))
+	for _, host := range slices.Sorted(maps.Keys(settings.Routes)) {
+		port := settings.Routes[host]
 		// Quote the key as written to help find it in the file. Omit the
 		// current configuration's token if it was pasted into a route key.
 		routeName := strings.ReplaceAll(host, settings.Token, "<access token>")
@@ -241,9 +245,10 @@ func (s *Server) applyPolicy(settings Policy) error {
 		if port == 0 {
 			return fmt.Errorf("access route %q needs a nonzero port", routeName)
 		}
-		if _, present := next.routes[name]; present {
-			return fmt.Errorf("access route %q names a host already configured", routeName)
+		if previous, present := routeNames[name]; present {
+			return fmt.Errorf("access routes %q and %q name the same host after ignoring case and a trailing dot", previous, routeName)
 		}
+		routeNames[name] = routeName
 		next.routes[name] = route{port, s.proxy(port)}
 	}
 	if settings.UserFacingSSH {

@@ -189,8 +189,9 @@ func TestGatewayAccessRoutesChangeWhileRunning(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if status, _ := requestGatewayAccess(t, client, g, "first.sandbox.localhost", testAccessToken); status != http.StatusNotFound {
-		t.Errorf("removed route status = %d, want 404", status)
+	if status, body := requestGatewayAccess(t, client, g, "first.sandbox.localhost", testAccessToken); status != http.StatusNotFound ||
+		!strings.Contains(body, "No tool route is configured for first.sandbox.localhost. Check the routes field") {
+		t.Errorf("removed route response = (%d, %q), want a 404 with the host name and the configuration field", status, body)
 	}
 }
 
