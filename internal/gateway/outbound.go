@@ -40,6 +40,7 @@ const (
 	noAddress                  unreached = "no address was found for its name"
 	noAddressOutside           unreached = "its name leads to no address outside the sandbox"
 	noPermittedDestination     unreached = "no permitted public address was found for its name. For HTTP or TLS access to a non-public address, add an allow-list entry. If this host has a TCP forward, connect to its dedicated port"
+	tailnetAddressReserved     unreached = "its name resolves to an address reserved for the tailnet"
 	workstationAddressReserved unreached = "its name resolves to a reserved workstation address: use the workstation service's internal name and configured port"
 	noConnection               unreached = "every connection attempt failed"
 	connectionTimeUp           unreached = "the time for connecting ran out"
@@ -78,13 +79,14 @@ func (outbound outboundAccess) destinations(found, own []netip.Addr, access host
 		return nil, noAddress
 	}
 	var outside []netip.Addr
-	refusedWorkstation := false
+	refusal := noAddressOutside
 	for _, address := range found {
 		if outbound.isTailnetAddress(address) {
+			refusal = tailnetAddressReserved
 			continue
 		}
 		if outbound.isWorkstationAddress(address) {
-			refusedWorkstation = true
+			refusal = workstationAddressReserved
 			continue
 		}
 		to := outsideAddress(address, own)
@@ -97,12 +99,10 @@ func (outbound outboundAccess) destinations(found, own []netip.Addr, access host
 		outside = append(outside, to)
 	}
 	if len(outside) == 0 {
-		switch {
-		case access == hostPublicOnly:
+		if access == hostPublicOnly {
 			return nil, noPermittedDestination
-		case refusedWorkstation:
-			return nil, workstationAddressReserved
 		}
+		return nil, refusal
 	}
 	return outside, nil
 }
@@ -110,8 +110,8 @@ func (outbound outboundAccess) destinations(found, own []netip.Addr, access host
 // reservationKey uses the embedded IPv4 address for IPv4-mapped,
 // IPv4-translated, IPv4-compatible, well-known NAT64 (64:ff9b::/96) and
 // 6to4 addresses. Workstation, egress and tailnet reservations share this key.
-// It dials the workstation service's pinned address. The backend network
-// handles other schemes such as Teredo and network-specific NAT64 prefixes.
+// The backend network handles other schemes such as Teredo and
+// network-specific NAT64 prefixes.
 func reservationKey(address netip.Addr) netip.Addr {
 	address = address.Unmap().WithZone("")
 	if !address.Is6() {

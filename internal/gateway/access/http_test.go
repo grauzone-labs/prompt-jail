@@ -1017,3 +1017,23 @@ func TestAccessRefusesTheAgentContainerAsAnInboundClient(t *testing.T) {
 		t.Errorf("agent container connection read = %v, want the gateway to close it before HTTP", err)
 	}
 }
+
+func TestWorkstationListenerForwardsPeerAddress(t *testing.T) {
+	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, r.Header.Get("X-Forwarded-For"))
+	}))
+	server := proxyAccessTo(t, upstream)
+	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}}).DialContext}}
+	defer client.CloseIdleConnections()
+	req := newToolRequest(t, server, "/")
+	req.Header.Set("X-Forwarded-For", "192.0.2.1")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	peer, err := io.ReadAll(resp.Body)
+	if err != nil || string(peer) != "127.0.0.1" {
+		t.Errorf("forwarded peer = %q, %v", peer, err)
+	}
+}

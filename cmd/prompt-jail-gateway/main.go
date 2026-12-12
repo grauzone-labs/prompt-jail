@@ -52,8 +52,7 @@ What the gateway does:
     port 80 of the host in its Host header, when the network mode permits it.
   - It uses a dedicated port for each configured TCP forward and workstation
     service. Each port forwards to one destination.
-  - It never decrypts outbound TLS. It passes the
-    encrypted bytes on unchanged.
+  - It forwards encrypted TLS traffic unchanged, without decrypting it.
   - In allowlist and full modes, --access-config serves tool web interfaces
     and can relay user-facing SSH on one HTTP port.
     Inbound access is unavailable on Windows.
@@ -378,11 +377,7 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join ta
 			return
 		}
 		if inbound.server == nil {
-			recovery := retryInbound
-			if inbound.tailnet != nil {
-				recovery += " Tailscale enrollment waits for inbound access. If the key expires, restart with a fresh auth key."
-			}
-			reportInboundClosed(stderr, problem, recovery)
+			reportInboundClosed(stderr, problem, retryInbound+inbound.tailnet.recovery())
 		} else {
 			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s. The previous access policy remains in effect.\n", terminal.Line(problem.Error()))
 		}

@@ -477,7 +477,10 @@ func TestTailnetAddressesStayOutsideExplicitGrants(t *testing.T) {
 			world.resolvesTo("allowed.example", addr)
 			cfg := Config{Tailscale: true, AllowList: allowList(t, "allowed.example")}
 			g := startConfiguredGateway(t, world, cfg)
-			status, _ := request(t, g, "GET / HTTP/1.1\r\nHost: allowed.example\r\n\r\n")
+			status, body := request(t, g, "GET / HTTP/1.1\r\nHost: allowed.example\r\n\r\n")
+			if !strings.Contains(body, "reserved for the tailnet") {
+				t.Error("missing reason for refusal")
+			}
 			if status != 502 {
 				t.Errorf("status = %d, want 502", status)
 			}
@@ -516,4 +519,14 @@ func TestTailnetCannotBeATCPForward(t *testing.T) {
 	conn := connect(t, g, ServiceTCPForward)
 	untilClosed(t, conn, promptly)
 	world.expectReached(t, "lookup db.example.")
+}
+
+func TestTailnetCannotBeAnEgressListener(t *testing.T) {
+	g, err := Start(Config{Tailscale: true, Addresses: []netip.Addr{netip.MustParseAddr("100.64.1.1")}})
+	if g != nil {
+		g.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "tailnet") {
+		t.Fatalf("expected a tailnet reservation before bind, got %v", err)
+	}
 }

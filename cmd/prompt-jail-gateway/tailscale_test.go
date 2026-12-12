@@ -34,7 +34,7 @@ func tailnetArgs(path string) []string {
 	return []string{"--listen", "127.0.0.1", "--access-config", path, "--tailscale", "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}
 }
 
-func unexpectedJoin(context.Context, string, uint16) (tailnetEndpoint, error) {
+func unexpectedJoin(context.Context, enrollmentKey, uint16) (tailnetEndpoint, error) {
 	panic("unexpected join")
 }
 
@@ -80,7 +80,7 @@ func TestTailnetAccess(t *testing.T) {
 		t.Skip("Linux gateway")
 	}
 	if path := os.Getenv("PJ_TEST_TAILNET_CONFIG"); path != "" {
-		join := func(ctx context.Context, key string, port uint16) (tailnetEndpoint, error) {
+		join := func(ctx context.Context, key enrollmentKey, port uint16) (tailnetEndpoint, error) {
 			if key == "" || port == 0 {
 				return tailnetEndpoint{}, errors.New("missing settings")
 			}
@@ -269,13 +269,13 @@ func TestTailnetEnrollmentFailureIsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := rand.Text()
-	join := func(ctx context.Context, input string, port uint16) (tailnetEndpoint, error) {
-		if key != input {
+	join := func(ctx context.Context, input enrollmentKey, port uint16) (tailnetEndpoint, error) {
+		if key != string(input) {
 			t.Error("wrong enrollment input")
 		}
-		return tailnetEndpoint{}, errors.New(input)
+		return tailnetEndpoint{}, errors.New(string(input))
 	}
-	inbound := inboundAccess{tailnet: &tailnetAccess{join: join, key: key}}
+	inbound := inboundAccess{tailnet: &tailnetAccess{join: join, key: enrollmentKey(key)}}
 	defer inbound.close()
 	var stderr bytes.Buffer
 	if err := inbound.load(path, allowAccess{}, io.Discard, &stderr); err != nil {
@@ -291,12 +291,12 @@ func TestTailnetEnrollmentFailureIsPrivate(t *testing.T) {
 	}
 	conn, err := net.DialTimeout("tcp", inbound.server.Address().String(), time.Second)
 	if err != nil {
-		t.Fatal("enrollment failure halted local access")
+		t.Fatal("enrollment failure halted workstation access")
 	}
 	conn.Close()
 }
 
-func TestLocalListenerLossReportsTailnetRestart(t *testing.T) {
+func TestWorkstationListenerLossReportsTailnetRestart(t *testing.T) {
 	local := &stoppedListener{done: make(chan struct{})}
 	close(local.done)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -308,5 +308,13 @@ func TestLocalListenerLossReportsTailnetRestart(t *testing.T) {
 	inbound.retireStopped(&stderr, retryInbound)
 	if ctx.Err() == nil || !strings.Contains(stderr.String(), "Restart with a fresh auth key") {
 		t.Error("listener failure must stop Tailscale and explain how to restore access")
+	}
+}
+
+func TestEnrollmentInputResistsAccidentalFormatting(t *testing.T) {
+	input := rand.Text()
+	key := readAuthKey(strings.NewReader(input))
+	if key == "" || strings.Contains(fmt.Sprintf("%v %q %#v", key, key, key), input) {
+		t.Error("formatted enrollment input must be redacted")
 	}
 }

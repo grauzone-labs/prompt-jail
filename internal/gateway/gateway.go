@@ -250,11 +250,15 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	if len(cfg.Addresses) == 0 {
 		return nil, errors.New("the gateway needs an address to listen on")
 	}
+	outbound := outboundAccess{mode: cfg.Mode, tailscale: cfg.Tailscale, allowList: cfg.AllowList}
 	addresses := make([]netip.Addr, 0, len(cfg.Addresses))
 	for _, input := range cfg.Addresses {
 		address, err := NormalizeListenAddress(input)
 		if err != nil {
 			return nil, fmt.Errorf("the gateway cannot listen on %q: %w", input.String(), err)
+		}
+		if outbound.isTailnetAddress(address) {
+			return nil, fmt.Errorf("cannot listen on %v: Tailscale reserves this address for the tailnet", address)
 		}
 		if slices.Contains(addresses, address) {
 			return nil, fmt.Errorf("the gateway is given the address %v twice", address)
@@ -267,7 +271,7 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	g := &Gateway{
-		outbound:           outboundAccess{mode: cfg.Mode, tailscale: cfg.Tailscale, allowList: cfg.AllowList},
+		outbound:           outbound,
 		egressAudit:        cfg.EgressAudit,
 		addresses:          addresses,
 		interfaceAddresses: interfaceAddresses,

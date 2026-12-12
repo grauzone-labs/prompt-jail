@@ -2,7 +2,7 @@
 // container. Its connections use an address configured by the backend and
 // are separate from the gateway's DNS-steered egress.
 //
-// The local and optional tailnet listeners share one access policy. Both
+// The workstation and tailnet listeners share one access policy. Both
 // serve token-gated requests to configured host names and
 // carry user-facing SSH through authenticated CONNECT requests. CONNECT
 // relays the SSH bytes without interpreting them. Disabling user-facing

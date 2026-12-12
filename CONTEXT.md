@@ -164,12 +164,15 @@ _Avoid_: Admin key, SSH key (unqualified)
 
 **Tailnet**:
 A private Tailscale network. When enabled for a sandbox, the gateway joins it as a temporary device. The agent container never joins.
+_Avoid_: Sandbox network, agent network
 
 **Tailscale access**:
 The optional path from a device on the tailnet to the gateway's existing tool routes and user-facing SSH relay.
+_Avoid_: Tailscale SSH, public access
 
 **Access token**:
 The per-sandbox credential a user presents to the gateway for tool web interfaces and user-facing SSH. The Tailscale auth key has a different purpose. It enrolls the gateway in the tailnet.
+_Avoid_: Auth key, management key
 
 **User-facing SSH**:
 The SSH access a user switches on with `ssh enable` to connect an editor or a terminal, relayed by the gateway. Off by default and separate from the management channel.

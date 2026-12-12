@@ -56,7 +56,7 @@ func (p *compiledPolicy) proxy(agentContainer netip.Addr, port uint16) http.Hand
 			r.Out.Trailer = nil
 			r.SetXForwarded()
 			// A tool does not need the tailnet peer's address.
-			if r.In.Context().Value(tailnetRequestKey{}) == true {
+			if r.In.Context().Value(forwardPeerAddressKey{}) != true {
 				r.Out.Header.Del("X-Forwarded-For")
 			}
 		},

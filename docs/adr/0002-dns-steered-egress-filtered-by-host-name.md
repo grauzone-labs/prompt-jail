@@ -38,6 +38,6 @@ The public-address rule below narrows the Consequences statement that `full` all
 
 ## Tailnet address reservations (issue #13)
 
-When the gateway enables Tailscale, the tailnet takes precedence over explicit grants. The gateway rejects destinations in the shared IPv4 block `100.64.0.0/10` and the Tailscale IPv6 block `fd7a:115c:a1e0::/48` even for allow-listed names, TCP forwards and workstation services. It checks the IPv4 aliases listed above as well. A network using shared IPv4 addresses for unrelated services must move those services outside this block or leave Tailscale disabled. These reservations also apply to the workstation-facing listener and agent container addresses.
+When the gateway enables Tailscale, the tailnet takes precedence over explicit grants. The gateway rejects destinations in the shared IPv4 block `100.64.0.0/10` and the Tailscale IPv6 block `fd7a:115c:a1e0::/48` even for allow-listed names, TCP forwards and workstation services. It checks the IPv4 aliases listed above as well. A network using shared IPv4 addresses for unrelated services must move those services outside this block or leave Tailscale disabled. These reservations also apply to the gateway's egress and workstation listeners and the agent container address.
 
 The embedded node has no route in the gateway's system network stack. The address check also protects the agent container when the system has its own route to those ranges. The backend remains responsible for isolating other translation prefixes and preventing separate routes into the tailnet.

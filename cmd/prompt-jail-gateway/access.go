@@ -39,17 +39,18 @@ func (a *inboundAccess) done() <-chan struct{} {
 }
 
 func (a *inboundAccess) close() {
-	if a.server != nil {
-		if a.tailnet != nil {
-			a.tailnet.cancel()
-		}
-		a.server.Close()
-		if a.tailnet != nil {
+	if a.server == nil {
+		return
+	}
+	if a.tailnet != nil {
+		a.tailnet.cancel()
+		defer func() {
 			<-a.tailnet.done
 			a.tailnet = nil
-		}
-		a.server = nil
+		}()
 	}
+	a.server.Close()
+	a.server = nil
 }
 
 const retryInbound = "Egress is running. Resolve the error and send SIGHUP to retry inbound access."
@@ -65,9 +66,7 @@ func (a *inboundAccess) retireStopped(stderr io.Writer, recovery string) {
 	select {
 	case <-a.done():
 		cause := a.server.Err()
-		if a.tailnet != nil {
-			recovery += " Tailscale access is closed. Restart with a fresh auth key to restore it."
-		}
+		recovery += a.tailnet.recovery()
 		a.close()
 		reportInboundClosed(stderr, cause, recovery)
 	default:
@@ -98,9 +97,7 @@ func (a *inboundAccess) load(path string, egress access.Reservations, stdout, st
 	if _, err := fmt.Fprintf(stdout, "Listening for access on %v\n", server.Address()); err != nil {
 		fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce inbound access: %s\n", terminal.Line(err.Error()))
 	}
-	if a.tailnet != nil {
-		a.tailnet.start(server, stdout, stderr)
-	}
+	a.tailnet.start(server, stdout, stderr)
 	return nil
 }
 

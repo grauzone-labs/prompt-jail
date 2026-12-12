@@ -101,7 +101,7 @@ type activeRequest struct {
 }
 
 type accessConnKey struct{}
-type tailnetRequestKey struct{}
+type forwardPeerAddressKey struct{}
 
 // Reservations supplies the gateway's fixed network mode decision and
 // the addresses and ports already claimed by egress.
@@ -210,7 +210,7 @@ func newServer(config Config, history *RouteHistory) (*Server, error) {
 		ErrorLog:                     quietHTTPLog,
 		BaseContext: func(listener net.Listener) context.Context {
 			// Only the workstation listener forwards the peer address.
-			return context.WithValue(context.Background(), tailnetRequestKey{}, listener != s.listener)
+			return context.WithValue(context.Background(), forwardPeerAddressKey{}, listener == s.listener)
 		},
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			return context.WithValue(ctx, accessConnKey{}, conn)
@@ -370,8 +370,8 @@ func (s *Server) compilePolicy(settings Policy) (compiledPolicy, error) {
 }
 
 // ServeTailnet serves a private listener under the same policy and active
-// request registry as local access. Close stops both listeners. A failure
-// of the additional listener leaves the local one running.
+// request registry as the workstation listener. Close stops both listeners. A failure
+// of the additional listener leaves the workstation listener running.
 func (s *Server) ServeTailnet(listener net.Listener) {
 	s.http.Serve(limitConnections(listener, s.endpoints.AgentContainer))
 }

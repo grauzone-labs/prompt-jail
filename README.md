@@ -393,9 +393,9 @@ Use the Linux release build below. The two build tags exclude Tailscale's file-b
 CGO_ENABLED=0 go build -tags ts_omit_logtail,ts_omit_portmapper -o bin/ ./cmd/...
 ```
 
-Use the private access file described above. Keep the existing workstation listener private. The backend must still isolate its address from the agent container and publish only to loopback. With `--tailscale`, the gateway reserves `100.64.0.0/10` and `fd7a:115c:a1e0::/48` for the tailnet. Choose other addresses for inbound access and workstation services. Even explicit allow-list entries and TCP forwards cannot dial these ranges.
+Use the private access file described above. Keep the existing workstation listener private. The backend must still isolate its address from the agent container and publish only to loopback. With `--tailscale`, the gateway reserves `100.64.0.0/10` and `fd7a:115c:a1e0::/48` for the tailnet. Choose other addresses for `--listen`, inbound access and workstation services. Even explicit allow-list entries and TCP forwards cannot dial these ranges.
 
-Use a short-lived, single-use Tailscale auth key for an ephemeral device. Limit access to the gateway port in your tailnet policy. The auth key enrolls the gateway. The embedded library can hold it in memory for the lifetime of the process. The separate access token in the private file signs you in to the gateway.
+Use a short-lived, single-use Tailscale auth key for a temporary device (select **Ephemeral**). Limit access to the gateway port in your tailnet policy. The auth key enrolls the gateway. The embedded library can hold it in memory for the lifetime of the process. The separate access token in the private file signs you in to the gateway.
 
 To try this without containers, follow [Try inbound access directly on Linux](#try-inbound-access-directly-on-linux) through creation of the access file. In the second terminal, replace the gateway startup and `gateway_pid` lines with the command below. Leave the sample service running and skip the route change. This example uses systemd's password prompt to avoid echoing the key. Have the key ready before you start. Keep the key out of command arguments, environment variables, files and logs.
 
@@ -419,7 +419,17 @@ A browser normally resolves `.localhost` to its own device. For a browser, use a
 
 To finish the demo, stop the gateway with Ctrl+C in the second terminal and remove its file with `rm -r -- "$demo_access"`. Stop the sample service with Ctrl+C in the first terminal and run `rm -r -- "$demo_site"`.
 
-Both listeners use the same authentication and live policy. Each allows up to 512 connections. The gateway drops the Tailscale peer address from the proxy's `X-Forwarded-For` header. Keep the gateway running to stay connected. Enrollment starts once the workstation listener opens and has a one-minute deadline. An invalid access file delays enrollment until a successful reload. The auth key can expire while you correct the file. If enrollment fails, workstation access and egress continue. Check the tmpfs mount, connectivity and device approval. Restart with a fresh key to retry enrollment or recover a stopped tailnet listener. If the workstation listener stops, the tailnet listener closes too. A reload can reopen only the workstation listener. Restart without `--tailscale` to disable Tailscale access.
+**Connection limits and privacy**
+
+Both listeners use the same authentication and live policy. Each allows up to 512 connections. The gateway drops the Tailscale peer address from the proxy's `X-Forwarded-For` header.
+
+**Enrollment and recovery**
+
+Enrollment starts once the workstation listener opens and has a one-minute deadline. An invalid access file delays enrollment until a successful reload. The auth key can expire while you correct the file.
+
+If enrollment fails, workstation access and egress continue. Check the tmpfs mount, connectivity and device approval. Restart with a fresh key to retry enrollment or recover a stopped tailnet listener.
+
+If the workstation listener stops, the tailnet listener closes too. A reload can reopen only the workstation listener. Restart without `--tailscale` to disable Tailscale access.
 
 #### User-facing SSH
 
