@@ -15,6 +15,8 @@
 //   - It reports success by handing a result to globalOptions.print, which
 //     writes it as text or as JSON. A command writes nothing else to stdout;
 //     the one exception is help, which cobra lays out.
+//   - A command that succeeds with a warning uses printWarning on stderr.
+//     Its result still goes to stdout in the requested format.
 //   - When it shows a plan for changes it will apply, the plan goes to
 //     stderr. If it asks for confirmation, the prompt goes to stderr too.
 //   - If a failed inspection or repair produced a report, the command uses

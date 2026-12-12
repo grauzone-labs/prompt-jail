@@ -10,13 +10,14 @@ the program, called the **embedded baseline**. The initial baseline is empty.
 For example, `pjail module list --output json` prints this in a source build.
 
 ```json
-{"source":"embedded","catalogue_version":1,"modules":[]}
+{"source":"embedded","catalogue_version":1,"fallback":false,"modules":[]}
 ```
 
 | JSON field | Meaning |
 | --- | --- |
 | `source` | `remote` for a verified download or `embedded` for the baseline. |
 | `catalogue_version` | The number that identifies the signed catalogue revision, independent of the prompt-jail version. |
+| `fallback` | `true` only when the CLI attempted a download and automatically used the baseline. |
 | `agents` or `modules` | A list sorted by name. Each entry has `name`, `version` and `description`. |
 
 ## Choosing the catalogue source
@@ -27,16 +28,18 @@ the catalogue server, run `pjail module list --offline` or
 after a failed download. Check the version before relying on an older list.
 
 By default, a build configured with a catalogue server requests the entire
-signed catalogue over HTTPS each time you list components. The request
-has a five-second deadline, including the time to read the response body.
+signed catalogue over HTTPS each time you list components. The CLI
+waits up to five seconds for the response headers. The whole request,
+including the time to download the body, has a one-minute deadline.
 
 | What happens | Result |
 | --- | --- |
 | The download passes all checks. | The command shows the verified download from the catalogue server. |
-| The server or proxy is unreachable, or the deadline passes before the response headers arrive. | The command shows the embedded baseline. |
-| The proxy returns HTTP 502, 503 or 504 while opening the HTTPS connection. | The command shows the embedded baseline. |
-| The certificate is invalid, the proxy denies access, or the catalogue server returns a redirect or an HTTP error. | The command fails with exit code 1. |
-| The body is incomplete, the deadline passes while reading it, or verification fails. | The command fails with exit code 1. |
+| The server or proxy is unreachable, or the headers take more than five seconds to arrive. | The command shows the embedded baseline. |
+| The catalogue server returns HTTP 5xx, or the proxy returns HTTP 502, 503 or 504 while opening the HTTPS connection. | The command shows the embedded baseline. |
+| The connection opens but closes unexpectedly before the response headers arrive, for example during the TLS handshake. | The command fails with exit code 1. |
+| The certificate is invalid, the proxy denies access, or the catalogue server returns a redirect or an HTTP 4xx error. | The command fails with exit code 1. |
+| The body is incomplete, the one-minute deadline passes while reading it, or verification fails. | The command fails with exit code 1. |
 
 If a download attempt falls back to the baseline, the command also warns
 on standard error that the list may be out of date. The result on standard
@@ -115,6 +118,11 @@ from the local key pair independently of the server and stamps the URL
 and base64-encoded DER public key into the CLI. The same key must verify
 the baseline and every downloaded catalogue.
 
+A release needs all three inputs together. Stamping a new key without
+replacing the source baseline makes both list commands fail, even with
+`--offline`. The last step checks the baseline signature and version
+without contacting the catalogue server.
+
 ```sh
 (
   set -eo pipefail
@@ -128,6 +136,9 @@ the baseline and every downloaded catalogue.
   go build -overlay "$catalogue_dir/overlay.json" -o bin/ \
     -ldflags "-X $pkg.releaseURL=$catalogue_url -X $pkg.releasePublicKey=$catalogue_public_key" \
     ./cmd/prompt-jail
+  bin/prompt-jail module list --offline --output json |
+    jq -e --slurpfile doc "$catalogue_dir/document.json" \
+      '.source == "embedded" and .catalogue_version == $doc[0].version'
 )
 ```
 

@@ -55,7 +55,8 @@ func (c client) load(ctx context.Context) (Revision, error) {
 	if err != nil {
 		return Revision{}, fmt.Errorf("invalid embedded baseline: %w", err)
 	}
-	if c.offline || c.address == "" {
+	embedded.NoServer = c.address == ""
+	if c.offline || embedded.NoServer {
 		return embedded, nil
 	}
 	remote, err := c.fetch(ctx, key)
@@ -67,7 +68,7 @@ func (c client) load(ctx context.Context) (Revision, error) {
 		return embedded, nil
 	}
 	if err == nil {
-		err = remote.checkVersion(embedded)
+		err = checkVersion(remote, embedded)
 	}
 	if err != nil {
 		return Revision{}, fmt.Errorf("%w: %w", ErrRemote, err)
@@ -75,7 +76,7 @@ func (c client) load(ctx context.Context) (Revision, error) {
 	return remote, nil
 }
 
-func (remote Revision) checkVersion(embedded Revision) error {
+func checkVersion(remote, embedded Revision) error {
 	if remote.Version < embedded.Version {
 		return fmt.Errorf("downloaded catalogue version %d is older than embedded version %d", remote.Version, embedded.Version)
 	}

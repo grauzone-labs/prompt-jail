@@ -60,11 +60,16 @@ func newCatalogueListCommand(options *globalOptions, kind definition.Kind, usage
 
 The result shows the catalogue version and source, then the name, version
 and description of each %s. If the catalogue server is unreachable or
-this build has no server configured, the command uses the signed copy in
-the program (the embedded baseline). If a download was attempted but the
-server was unreachable, a warning goes to stderr. Use --offline to skip
-the download.
-With --output json, the result has "source", "catalogue_version" and "%ss".`, kind, kind, kind),
+returns an HTTP 5xx error, the command warns on stderr and uses the
+signed copy in the program (the embedded baseline). Builds without a
+server use the baseline directly.
+
+Certificate errors, redirects, HTTP 4xx responses and failed verification
+stop the command with exit code 1. Use --offline to skip the download
+and list the verified embedded baseline.
+
+With --output json, the result has "source", "catalogue_version",
+"fallback" and "%ss". Only an automatic fallback sets "fallback" to true.`, kind, kind, kind),
 		Example: example + "\n" + example + " --output json\n" + example + " --offline",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			revision, err := catalogue.Load(cmd.Context(), loadOptions)
@@ -72,7 +77,7 @@ With --output json, the result has "source", "catalogue_version" and "%ss".`, ki
 				return catalogueError(err)
 			}
 			if revision.Fallback {
-				fmt.Fprintln(cmd.ErrOrStderr(), "prompt-jail: could not reach the catalogue server. Using the embedded baseline, which may be out of date.")
+				printWarning(cmd.ErrOrStderr(), "the catalogue server is unavailable. Using the embedded baseline, which may be out of date.")
 			}
 			return options.print(cmd.OutOrStdout(), newCatalogueListResult(kind, revision))
 		},
@@ -88,6 +93,9 @@ func catalogueError(err error) error {
 		summary := fmt.Sprintf("%s (%s reported):", err, counted(len(invalid.Problems), "problem"))
 		report = definitionProblems(summary, invalid.Problems)
 	}
+	if errors.Is(err, catalogue.ErrConnection) {
+		report.details = append(report.details, "Check your network and proxy settings")
+	}
 	if errors.Is(err, catalogue.ErrRemote) {
 		report.details = append(report.details, "Retry with --offline to use the verified embedded baseline")
 	}
@@ -102,13 +110,18 @@ type listedComponent struct {
 
 type catalogueListResult struct {
 	source     catalogue.Source
+	fallback   bool
+	noServer   bool
 	version    uint64
 	kind       definition.Kind
 	components []listedComponent
 }
 
 func newCatalogueListResult(kind definition.Kind, revision catalogue.Revision) catalogueListResult {
-	r := catalogueListResult{source: revision.Source, version: revision.Version, kind: kind}
+	r := catalogueListResult{
+		source: revision.Source, version: revision.Version,
+		fallback: revision.Fallback, noServer: revision.NoServer, kind: kind,
+	}
 	for _, item := range revision.List(kind) {
 		r.components = append(r.components, listedComponent(item))
 	}
@@ -121,10 +134,12 @@ func (r catalogueListResult) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Source           catalogue.Source             `json:"source"`
 		CatalogueVersion uint64                       `json:"catalogue_version"`
+		Fallback         bool                         `json:"fallback"`
 		List             map[string][]listedComponent `json:",embed"`
 	}{
 		Source:           r.source,
 		CatalogueVersion: r.version,
+		Fallback:         r.fallback,
 		List:             map[string][]listedComponent{string(r.kind) + "s": r.components},
 	})
 }
@@ -138,6 +153,9 @@ func (r catalogueListResult) text() string {
 	fmt.Fprintf(&b, "Catalogue version %d (%s)\n\n", r.version, source)
 	if len(r.components) == 0 {
 		fmt.Fprintf(&b, "No %ss in this catalogue.", r.kind)
+		if r.noServer {
+			b.WriteString("\nThis build has no catalogue server configured and lists only the embedded baseline.")
+		}
 		return b.String()
 	}
 	table := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)

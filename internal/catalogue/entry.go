@@ -31,14 +31,9 @@ func (e Entry) Definition() *definition.Definition { return e.parsed.Clone() }
 // YAML returns the exact text that passed definition.Parse.
 func (e Entry) YAML() string { return e.content.YAML }
 
-// YAMLDigest identifies the YAML alone. Use Digest for the whole entry.
-func (e Entry) YAMLDigest() [sha256.Size]byte {
-	return sha256.Sum256([]byte(e.content.YAML))
-}
-
 // Digest binds the exact definition and all its files to one SHA-256 digest.
-// Hash the YAML followed by each (path, file) pair sorted by path. Prefix
-// every string or byte sequence with its eight-byte big-endian byte length
+// Hash the format label, the YAML and each (path, file) pair sorted by path.
+// Prefix each field with its eight-byte big-endian byte length
 // so that moving a boundary between fields cannot give the same input.
 func (e Entry) Digest() [sha256.Size]byte {
 	h := sha256.New()
@@ -48,6 +43,7 @@ func (e Entry) Digest() [sha256.Size]byte {
 		h.Write(size[:])
 		h.Write(data)
 	}
+	write([]byte("prompt-jail/catalogue-entry/v1"))
 	write([]byte(e.content.YAML))
 	for _, path := range slices.Sorted(maps.Keys(e.content.Files)) {
 		write([]byte(path))

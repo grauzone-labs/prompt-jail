@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,10 +31,19 @@ func TestCatalogueGuideJSON(t *testing.T) {
 	}
 }
 
+func TestCatalogueExplainsEmptySourceBuild(t *testing.T) {
+	for _, args := range [][]string{{"module", "list"}, {"agent", "list", "--available"}} {
+		out := promptJail(t, args...)
+		if out.exitCode != 0 || out.stderr != "" || !strings.Contains(out.stdout, "This build has no catalogue server configured") {
+			t.Errorf("prompt-jail %q = %v, want an explanation of the empty baseline", args, out)
+		}
+	}
+}
+
 func TestCatalogueListsEmbeddedBaseline(t *testing.T) {
 	for _, tc := range catalogueListCommands {
 		out := promptJail(t, tc.args...)
-		want := `{"source":"embedded","catalogue_version":1,"` + tc.key + `":[]}` + "\n"
+		want := `{"source":"embedded","catalogue_version":1,"fallback":false,"` + tc.key + `":[]}` + "\n"
 		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
 			t.Errorf("prompt-jail %q = %v, want %q", tc.args, out, want)
 		}
@@ -109,7 +119,7 @@ func (fixture *catalogueFixture) listVerified(t *testing.T) {
 	}
 	for i, tc := range catalogueListCommands {
 		out := run(t, fixture.buildDir, "prompt-jail", tc.args...)
-		want := `{"source":"remote","catalogue_version":3,"` + tc.key + `":` + wantItems[i] + "}\n"
+		want := `{"source":"remote","catalogue_version":3,"fallback":false,"` + tc.key + `":` + wantItems[i] + "}\n"
 		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
 			t.Errorf("prompt-jail %q = %v, want %q", tc.args, out, want)
 		}
@@ -229,17 +239,28 @@ func signedResponse(t *testing.T, document, signed []byte, key *ecdsa.PrivateKey
 	return body
 }
 
+// changeDocument changes exactly one part of the signed fixture. Fail at
+// setup if the document no longer contains the expected value exactly once.
+func (fixture *catalogueFixture) changeDocument(t *testing.T, old, replacement string) string {
+	t.Helper()
+	document := string(fixture.document)
+	if count := strings.Count(document, old); count != 1 {
+		t.Fatalf("found %q %d times in the catalogue fixture, want once", old, count)
+	}
+	return strings.Replace(document, old, replacement, 1)
+}
+
 func (fixture *catalogueFixture) rejectTampering(t *testing.T) {
 	cases := []struct {
 		name     string
 		document []byte
 		signer   *ecdsa.PrivateKey
 	}{
-		{"catalogue version changed", []byte(strings.Replace(string(fixture.document), `"version":3`, `"version":9`, 1)), fixture.key},
-		{"definition changed", []byte(strings.Replace(string(fixture.document), "test-module", "other-module", 1)), fixture.key},
-		{"npm lockfile changed", []byte(strings.Replace(string(fixture.document), `"e30K"`, `"W10K"`, 1)), fixture.key},
-		{"pip lockfile changed", []byte(strings.Replace(string(fixture.document), `"cnVmZj09MC42LjkK"`, `"W10K"`, 1)), fixture.key},
-		{"files source changed", []byte(strings.Replace(string(fixture.document), `"AAEC"`, `"AAED"`, 1)), fixture.key},
+		{"catalogue version changed", []byte(fixture.changeDocument(t, `"version":3`, `"version":9`)), fixture.key},
+		{"definition changed", []byte(fixture.changeDocument(t, "test-module", "other-module")), fixture.key},
+		{"npm lockfile changed", []byte(fixture.changeDocument(t, `"e30K"`, `"W10K"`)), fixture.key},
+		{"pip lockfile changed", []byte(fixture.changeDocument(t, `"cnVmZj09MC42LjkK"`, `"W10K"`)), fixture.key},
+		{"files source changed", []byte(fixture.changeDocument(t, `"AAEC"`, `"AAED"`)), fixture.key},
 		{"signed by a different key", fixture.document, fixtureSigningKey(t)},
 	}
 	for _, tc := range cases {
@@ -259,7 +280,7 @@ func (fixture *catalogueFixture) checkBaseline(t *testing.T, flags ...string) {
 	t.Helper()
 	var warning string
 	if len(flags) == 0 {
-		warning = "prompt-jail: could not reach the catalogue server. Using the embedded baseline, which may be out of date.\n"
+		warning = "prompt-jail: warning: the catalogue server is unavailable. Using the embedded baseline, which may be out of date.\n"
 	}
 	wantItems := []string{
 		`[{"name":"offline-agent","version":"1","description":"Offline agent"}]`,
@@ -267,7 +288,7 @@ func (fixture *catalogueFixture) checkBaseline(t *testing.T, flags ...string) {
 	}
 	for i, tc := range catalogueListCommands {
 		out := run(t, fixture.buildDir, "prompt-jail", append(tc.args, flags...)...)
-		want := `{"source":"embedded","catalogue_version":2,"` + tc.key + `":` + wantItems[i] + "}\n"
+		want := `{"source":"embedded","catalogue_version":2,"fallback":` + strconv.FormatBool(len(flags) == 0) + `,"` + tc.key + `":` + wantItems[i] + "}\n"
 		if out.exitCode != 0 || out.stderr != warning || out.stdout != want {
 			t.Errorf("offline prompt-jail %q = %v, want %q and stderr %q", tc.args, out, want, warning)
 		}
@@ -296,10 +317,10 @@ func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
 				"  line 1: a definition needs the field \"description\"\n" +
 				"  Retry with --offline"},
 		{"missing signed file",
-			signed(strings.Replace(string(fixture.document), `"requirements.txt":"cnVmZj09MC42LjkK",`, "", 1)),
+			signed(fixture.changeDocument(t, `"requirements.txt":"cnVmZj09MC42LjkK",`, "")),
 			`the file "requirements.txt" is missing`},
 		{"unreferenced signed file",
-			signed(strings.Replace(string(fixture.document), `"files":{`, `"files":{"extra":"AA==",`, 1)),
+			signed(fixture.changeDocument(t, `"files":{`, `"files":{"extra":"AA==",`)),
 			`no step references the file "extra"`},
 		{"conflicting signed revision",
 			signed(`{"schema":1,"version":2,"definitions":[]}`), "differs from the embedded baseline at version 2"},

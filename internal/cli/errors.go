@@ -103,6 +103,11 @@ func isCommandOf(parent *cobra.Command, name string) bool {
 	return false
 }
 
+// printWarning keeps warnings separate from the result, including JSON.
+func printWarning(stderr io.Writer, message string) {
+	fmt.Fprintf(stderr, "prompt-jail: warning: %s\n", terminal.Line(message))
+}
+
 // printError writes err, if any, to stderr: its message on one line, the
 // details of a detailedError on a line each, and for a command line that was
 // not understood the help that applies.
