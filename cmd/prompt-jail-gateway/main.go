@@ -87,8 +87,9 @@ and gateway.docker.internal. It refuses localhost and its subdomains.
 At startup the gateway describes its outbound access and where it listens.
 With --audit-events, it appends outbound audit events with host
 names and timestamps to a file up to 16 MiB. Without that option, full mode
-writes the events to stderr and allowlist writes no events. Stop it with
-Ctrl+C or SIGTERM.
+writes the events to stderr and allowlist writes no events. If an event
+write to stderr takes longer than one second, the gateway stops. Stop it
+manually with Ctrl+C or SIGTERM.
 
 Exit codes:
   0  the gateway was stopped
@@ -265,6 +266,9 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		defer audit.Close()
 		cfg.EgressAudit = audit
 	} else if cfg.Mode == gateway.ModeFull {
+		// Share the failure with diagnostics so shutdown cannot block
+		// trying to report a timeout on the same stderr pipe.
+		stderr = &boundedStderr{sink: stderr}
 		cfg.EgressAudit = stderr
 	}
 	// Ask for the signals before the ports open, so that none is missed.

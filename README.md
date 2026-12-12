@@ -213,7 +213,9 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
 curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.com/
 ```
 
-In `full` mode without `--audit-events`, the gateway writes outbound audit events to stderr. Each event contains a host name and a UTC timestamp. The gateway writes it before any lookup or dial. For a workstation service, it records the service's internal name. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. Without that option, `allowlist` produces no events. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway reports the error, closes its listeners and exits with code 1. Move a full file aside before restarting. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
+In `full` mode without `--audit-events`, the gateway writes outbound audit events to stderr. Each event contains a host name and a UTC timestamp. The gateway writes it before any lookup or dial. For a workstation service, it records the service's internal name. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. Without that option, `allowlist` produces no events. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway closes its listeners and exits with code 1. It reports the error when stderr is available. Move a full file aside before restarting.
+
+Keep reading stderr when it carries audit events. If an audit event write to stderr takes longer than one second, the gateway closes its listeners and exits with code 1. Pausing terminal output can cause this timeout. A blocked stderr cannot carry a shutdown message. Restart with a working stderr reader or choose an audit file. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
 #### TCP forward
 

@@ -79,19 +79,25 @@ type runningGateway struct {
 // allow-list starts it without the option. The test stops it.
 func startGateway(t *testing.T, allowed []string, options ...string) *runningGateway {
 	t.Helper()
-	return startGatewayAt(t, "127.0.0.1", allowed, options...)
+	return startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", allowed: allowed}, options...)
 }
 
-func startGatewayAt(t *testing.T, address string, allowed []string, options ...string) *runningGateway {
+type gatewayLaunch struct {
+	address string
+	allowed []string
+	stderr  *os.File
+}
+
+func startGatewayWith(t *testing.T, launch gatewayLaunch, options ...string) *runningGateway {
 	t.Helper()
 	if err := watchSources(); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--listen", address, "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}
+	args := []string{"--listen", launch.address, "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}
 	args = append(args, options...)
-	if allowed != nil {
+	if launch.allowed != nil {
 		file := filepath.Join(t.TempDir(), "allow-list")
-		if err := os.WriteFile(file, []byte(strings.Join(allowed, "\n")+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(file, []byte(strings.Join(launch.allowed, "\n")+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		args = append(args, "--allow-list", file)
@@ -102,13 +108,21 @@ func startGatewayAt(t *testing.T, address string, allowed []string, options ...s
 		t.Fatal(err)
 	}
 	var stderr strings.Builder
-	process.Stderr = &stderr
+	if launch.stderr != nil {
+		process.Stderr = launch.stderr
+	} else {
+		process.Stderr = &stderr
+	}
 	if err := process.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		process.Process.Kill()
 		process.Wait()
+		// Wait for the process to finish copying stderr before reading it.
+		if t.Failed() && stderr.Len() != 0 {
+			t.Logf("gateway stderr: %s", stderr.String())
+		}
 	})
 
 	g := &runningGateway{
@@ -137,10 +151,10 @@ func startGatewayAt(t *testing.T, address string, allowed []string, options ...s
 	select {
 	case err := <-started:
 		if err != nil {
-			t.Fatalf("the gateway did not start: %v\nstderr: %s", err, stderr.String())
+			t.Fatalf("the gateway did not start: %v", err)
 		}
 	case <-time.After(patience):
-		t.Fatalf("the gateway did not say where it listens\nstderr: %s", stderr.String())
+		t.Fatal("the gateway did not say where it listens")
 	}
 	return g
 }
@@ -157,7 +171,7 @@ func TestGatewayProgramAnnouncesDedicatedDestinations(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe.Close()
-	g := startGatewayAt(t, address, nil,
+	g := startGatewayWith(t, gatewayLaunch{address: address},
 		"--forward", "15432=db.example:5432",
 		"--workstation-service", "model=192.0.2.7:11434",
 	)
@@ -398,7 +412,8 @@ func TestGatewayProgramStartsFullModeWithTheDefaultAuditWriter(t *testing.T) {
 	}
 }
 
-func TestGatewayProgramAuditsFullModeAttemptsToStderrByDefault(t *testing.T) {
+func requireLoopbackNetwork(t *testing.T) {
+	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the audit test requires a loopback-only Linux network namespace")
 	}
@@ -411,7 +426,11 @@ func TestGatewayProgramAuditsFullModeAttemptsToStderrByDefault(t *testing.T) {
 			t.Skip("the audit test requires a loopback-only Linux network namespace")
 		}
 	}
-	g := startGatewayAt(t, "127.0.0.2", nil, "--network-mode", "full",
+}
+
+func TestGatewayProgramAuditsFullModeAttemptsToStderrByDefault(t *testing.T) {
+	requireLoopbackNetwork(t)
+	g := startGatewayWith(t, gatewayLaunch{address: "127.0.0.2"}, "--network-mode", "full",
 		"--workstation-service", "model=192.0.2.7:11434")
 	conn := g.connect(t, "workstation service")
 	// The gateway records the attempt before dialing the unreachable

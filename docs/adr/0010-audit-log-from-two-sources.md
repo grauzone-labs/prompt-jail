@@ -16,3 +16,7 @@ The concept promises a log of sandbox creation, every opening, credential use an
 - The audit volume is the one durable thing the otherwise stateless gateway has, and it is out of the agent's reach.
 - The workstation log lags until the next CLI contact, and events are lost if the volume is deleted before collection.
 - On Proxmox the server's administrator can read the audit volume.
+
+## Gateway audit decisions added in issue #10
+
+- The gateway stops forwarding if it cannot write an outbound audit event. In `full` mode without `--audit-events`, the gateway writes events to stderr and treats a write that takes longer than one second as a failure. This can stop a gateway when terminal output is paused, but keeps shutdown bounded and prevents forwarding without an audit event.
