@@ -63,7 +63,8 @@ What the gateway does:
     Send SIGHUP to retry or reload the access policy. A rejected update
     leaves the previous policy in effect. Keep reading stdout and stderr.
     With --access-config, writes to either stream have a one-second limit
-    while the gateway runs. See "Inbound access" in the README.
+    starting with the egress announcements. If those announcements fail,
+    the gateway exits with code 1. See "Inbound access" in the README.
 
 Write the allow-list in a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:
@@ -343,7 +344,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		}
 	}
 	loadInbound := func() {
-		if cfg.Mode == gateway.ModeNone {
+		if !g.PermitsInbound() {
 			fmt.Fprintln(stderr, "prompt-jail-gateway: network mode none keeps inbound access closed. Restart with --network-mode allowlist or --network-mode full to enable inbound access.")
 			return
 		}

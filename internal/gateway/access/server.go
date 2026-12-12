@@ -99,17 +99,22 @@ type activeRequest struct {
 
 type accessConnKey struct{}
 
-// Reservations identifies addresses and listener ports already claimed by
-// egress. These reservations stay fixed for the lifetime of the gateway.
+// Reservations supplies the gateway's fixed network mode decision and
+// the addresses and ports already claimed by egress.
 type Reservations interface {
+	PermitsInbound() bool
 	ReservesAddress(netip.Addr) bool
 	ReservesPort(uint16) bool
 }
 
 // Start opens a concrete address on the gateway's workstation-facing
 // interface. The backend must keep that interface unreachable from the agent
-// container. The listener cannot use a port reserved by egress.
+// container. Start requires the gateway's reservations and refuses to open
+// either service when the network mode disables inbound access.
 func Start(config Config, reserved Reservations) (*Server, error) {
+	if reserved == nil || !reserved.PermitsInbound() {
+		return nil, errors.New("inbound access requires gateway reservations in allowlist or full mode")
+	}
 	s, err := newServer(config)
 	if err != nil {
 		return nil, err

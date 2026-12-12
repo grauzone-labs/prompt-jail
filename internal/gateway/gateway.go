@@ -446,6 +446,12 @@ func (g *Gateway) release(c *trackedCloser) {
 	delete(g.open, c)
 }
 
+// PermitsInbound reports whether the gateway's fixed network mode allows
+// the access listener to open.
+func (g *Gateway) PermitsInbound() bool {
+	return g != nil && g.outbound.mode != ModeNone
+}
+
 // ReservesAddress reports whether an address belongs to an egress listener
 // or a configured workstation service. Inbound access must use neither.
 func (g *Gateway) ReservesAddress(address netip.Addr) bool {

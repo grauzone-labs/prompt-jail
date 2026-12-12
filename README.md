@@ -274,9 +274,9 @@ TCP forwards and workstation services send bytes to a destination fixed at start
 
 In `allowlist` or `full` mode, start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces and optionally relay user-facing SSH. In `none` mode the gateway skips the file at startup and on `SIGHUP`. Restart in `allowlist` or `full` mode to open inbound access.
 
-Inbound requests and user-facing SSH connections produce no `egress` events. [ADR 0010](docs/adr/0010-audit-log-from-two-sources.md#inbound-access) assigns user-facing SSH connections their own runtime events in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14). An egress audit failure stops the whole gateway, including inbound access.
+Inbound requests and user-facing SSH connections produce no `egress` events. The gateway does not log individual tool HTTP requests. [ADR 0010](docs/adr/0010-audit-log-from-two-sources.md#inbound-access) assigns user-facing SSH connections their own runtime events in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14). An egress audit failure stops the whole gateway, including inbound access.
 
-Keep reading stdout and stderr. With `--access-config`, the gateway waits at most one second for each write to either stream while running, so a blocked reader cannot stall shutdown during a reload. After a timeout, later writes to that stream fail immediately. A diagnostic or listener announcement can be lost. If stderr carries audit events, a failed event write stops the gateway.
+Keep reading stdout and stderr. With `--access-config`, the gateway waits at most one second per write to either stream, starting with the egress announcements. If it cannot print those startup lines, it exits with code 1. This limit also keeps a blocked reader from stalling shutdown during a reload. After a timeout, later writes to that stream fail immediately. A diagnostic or listener announcement can be lost. If stderr carries audit events, a failed event write stops the gateway.
 
 Inbound access requires Unix file permissions and uses `SIGHUP` for reloads. On Windows, omit `--access-config` to run egress.
 

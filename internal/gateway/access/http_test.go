@@ -34,10 +34,12 @@ func testConfig() Config {
 }
 
 type testReservations struct {
-	address netip.Addr
-	port    uint16
+	disabled bool
+	address  netip.Addr
+	port     uint16
 }
 
+func (r testReservations) PermitsInbound() bool                 { return !r.disabled }
 func (r testReservations) ReservesAddress(addr netip.Addr) bool { return addr == r.address }
 func (r testReservations) ReservesPort(port uint16) bool        { return port != 0 && port == r.port }
 
@@ -45,9 +47,11 @@ func TestAccessChecksReservationsBeforeServing(t *testing.T) {
 	config := testConfig()
 	config.Listen = netip.MustParseAddrPort("127.0.0.2:7000")
 	for _, tc := range []struct {
-		reserved testReservations
+		reserved Reservations
 		want     string
 	}{
+		{nil, "inbound access requires gateway reservations in allowlist or full mode"},
+		{testReservations{disabled: true}, "inbound access requires gateway reservations in allowlist or full mode"},
 		{testReservations{address: config.Listen.Addr()}, "listen cannot use"},
 		{testReservations{address: config.AgentContainer}, "agent_container cannot use"},
 		{testReservations{port: config.Listen.Port()}, "listen port is reserved"},

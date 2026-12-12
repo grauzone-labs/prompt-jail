@@ -30,4 +30,6 @@ Issue #10 adds a stderr fallback for the standalone gateway when it runs without
 
 An `egress` event records a permitted outbound attempt by the agent container under [ADR 0002](./0002-dns-steered-egress-filtered-by-host-name.md). A tool request or user-facing SSH connection originates on the workstation. The gateway dials the agent container to serve it, so neither the reverse proxy nor the relay emits an `egress` event, even in `full` mode. This keeps tool names and access credentials out of outbound records.
 
-[Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14) covers recording each user-facing SSH connection as a separate gateway runtime event and collecting it on the workstation. An outbound audit failure still stops the entire gateway and closes inbound connections.
+Individual tool HTTP requests produce no runtime audit event. A single page load can fetch many resources, and recording their URLs could expose private paths and query parameters. The auditable opening is the tool route. [Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14) covers the CLI recording when it opens or closes that route, the gateway recording each user-facing SSH connection as a separate runtime event, and collection on the workstation.
+
+An outbound audit failure still stops the entire gateway and closes inbound connections.
