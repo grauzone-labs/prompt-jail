@@ -34,13 +34,13 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 
 ## Troubleshooting downloads
 
-**Warning with a list (exit 0).** The CLI shows the possibly outdated baseline if a DNS lookup or connection attempt fails. It also uses the baseline if the connection closes or times out before a reply. For example, a failed connection prints this warning on standard error.
+**Warning with a list (exit 0).** The CLI shows the possibly outdated baseline if a hostname lookup or connection attempt fails. It also uses the baseline if the connection closes or times out before a reply. For example, a failed connection prints this warning on standard error.
 
 ```text
 prompt-jail: warning: could not connect to the catalogue server or proxy. Using the embedded baseline, which may be out of date.
 ```
 
-Check DNS, your connection and [proxy settings](#proxy-settings-and-time-limits) if you see one of these messages after `warning:`.
+Check your connection and [proxy settings](#proxy-settings-and-time-limits) if you see one of these messages after `warning:`.
 
 - `hostname lookup failed for the catalogue server or proxy`
 - `could not connect to the catalogue server or proxy`
@@ -90,7 +90,7 @@ The CLI reads the proxy URL from `HTTPS_PROXY`. For an HTTP proxy without sign-i
 
 **HTTP 407** means the proxy requires sign-in. For HTTP and HTTPS proxies, the CLI supports only Basic authentication. Use a secure connection to the proxy for credentials, for example `https://user:password@proxy.example:8443`.
 
-When building the URL, percent-encode special characters in the username and password. For example, use `%23` for `#`, `%2F` for `/`, `%40` for `@` and `%25` for `%`. An unescaped `#` or `/` can cause a hostname lookup warning even when DNS works.
+When building the URL, percent-encode special characters in the username and password. For example, use `%23` for `#`, `%2F` for `/`, `%40` for `@` and `%25` for `%`. An unescaped `#` or `/` can cause a hostname lookup warning even if the proxy is reachable.
 
 Ask network support how to set `HTTPS_PROXY` securely or connect through a proxy that requires another sign-in method. If you use a secret manager, have it set the variable for the CLI process. To keep the password out of shell history, never type the URL with credentials on the command line. Leave it out of support requests too.
 
