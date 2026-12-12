@@ -51,8 +51,12 @@ type Options struct {
 // Remote does not establish freshness. A server can replay an older
 // signed revision that still passes the embedded baseline checks.
 func Load(ctx context.Context, options Options) (Revision, error) {
+	return loadWithSettings(ctx, options, serverSettings)
+}
+
+func loadWithSettings(ctx context.Context, options Options, raw []byte) (Revision, error) {
 	var settings *server
-	if err := json.Unmarshal(serverSettings, &settings, json.RejectUnknownMembers(true)); err != nil {
+	if err := json.Unmarshal(raw, &settings, json.RejectUnknownMembers(true)); err != nil {
 		return Revision{}, errors.New("invalid embedded catalogue server settings")
 	}
 	c := client{server: settings, baseline: baseline, options: options}

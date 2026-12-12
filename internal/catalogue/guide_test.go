@@ -67,17 +67,13 @@ func TestCatalogueErrorGuide(t *testing.T) {
 		record(err)
 	}
 
-	// Exercise Load's build settings decoder without rebuilding the CLI.
-	original := serverSettings
-	t.Cleanup(func() { serverSettings = original })
 	for _, settings := range []string{
 		`{`,
 		`{"url":"http://catalogue.invalid"}`,
 		`{"url":"https://catalogue.invalid","public_key":"!"}`,
 		`{"url":"https://catalogue.invalid","public_key":"AA=="}`,
 	} {
-		serverSettings = []byte(settings)
-		_, err := Load(t.Context(), Options{Offline: true})
+		_, err := loadWithSettings(t.Context(), Options{Offline: true}, []byte(settings))
 		record(err)
 	}
 
