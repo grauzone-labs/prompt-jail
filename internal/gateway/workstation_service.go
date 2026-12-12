@@ -18,27 +18,37 @@ type WorkstationService struct {
 	Destination netip.AddrPort
 }
 
-// isWorkstationAddress recognizes the pinned address and IPv6 forms with
-// a known embedded IPv4 destination. Backend-defined translation is
-// isolated by the surrounding network.
-func (outbound outboundAccess) isWorkstationAddress(address netip.Addr) bool {
+// workstationAddressKey uses the embedded IPv4 address for IPv4-mapped,
+// IPv4-translated, IPv4-compatible, well-known NAT64 (64:ff9b::/96) and
+// 6to4 addresses. The gateway uses this key to store and check reservations.
+// It dials the workstation service's pinned address. The backend network
+// handles other schemes such as Teredo and network-specific NAT64 prefixes.
+func workstationAddressKey(address netip.Addr) netip.Addr {
 	address = address.Unmap().WithZone("")
-	if _, configured := outbound.workstationAddresses[address]; configured {
-		return true
+	if !address.Is6() {
+		return address
 	}
-	if len(outbound.workstationAddresses) == 0 || !address.Is6() {
-		return false
-	}
+	// The IPv4-compatible prefix also contains :: and ::1. Neither can
+	// be a workstation service destination or pass outsideAddress.
 	bits := address.As16()
 	switch {
 	case wellKnownNAT64.Contains(address), ipv4Translated.Contains(address), ipv4Compatible.Contains(address):
-		address = netip.AddrFrom4([4]byte(bits[12:16]))
+		return netip.AddrFrom4([4]byte(bits[12:16]))
 	case sixToFour.Contains(address):
-		address = netip.AddrFrom4([4]byte(bits[2:6]))
+		return netip.AddrFrom4([4]byte(bits[2:6]))
 	default:
-		return false
+		return address
 	}
-	_, configured := outbound.workstationAddresses[address]
+}
+
+// reserveWorkstationAddress records a workstation service destination at startup.
+func (outbound outboundAccess) reserveWorkstationAddress(address netip.Addr) {
+	outbound.workstationAddresses[workstationAddressKey(address)] = struct{}{}
+}
+
+// isWorkstationAddress reports whether a DNS result matches a reservation.
+func (outbound outboundAccess) isWorkstationAddress(address netip.Addr) bool {
+	_, configured := outbound.workstationAddresses[workstationAddressKey(address)]
 	return configured
 }
 

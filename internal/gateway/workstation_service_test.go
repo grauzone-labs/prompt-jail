@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,20 +15,23 @@ import (
 func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 	const alias = "model.workstation.internal"
 	for _, tc := range []struct {
-		mode    NetworkMode
-		address string
+		mode     NetworkMode
+		address  string
+		resolved string
 	}{
-		{ModeAllowList, "192.0.2.7"},
-		{ModeFull, "192.0.2.7"},
-		{ModeAllowList, "169.254.1.2"},
-		{ModeFull, "169.254.1.2"},
+		{ModeAllowList, "192.0.2.7", "192.0.2.7"},
+		{ModeFull, "192.0.2.7", "192.0.2.7"},
+		{ModeAllowList, "169.254.1.2", "169.254.1.2"},
+		{ModeFull, "169.254.1.2", "169.254.1.2"},
+		{ModeAllowList, "64:ff9b::5db8:d822", "93.184.216.34"},
+		{ModeFull, "64:ff9b::5db8:d822", "93.184.216.34"},
 	} {
 		t.Run(string(tc.mode)+"/"+tc.address, func(t *testing.T) {
 			world := &outside{}
 			host := startRawHost(t)
 			address := netip.MustParseAddr(tc.address)
-			world.resolvesTo("other.example", address.String())
-			world.serve(netip.AddrPortFrom(address, 80).String(), startHTTPHost(t))
+			world.resolvesTo("other.example", tc.resolved)
+			world.serve(netip.AddrPortFrom(netip.MustParseAddr(tc.resolved), 80).String(), startHTTPHost(t))
 			var destination netip.AddrPort
 			g := startDedicatedTestGateway(t, 2, func(ports []uint16) (*Gateway, error) {
 				destination = netip.AddrPortFrom(address, ports[0])
@@ -79,13 +83,20 @@ func TestWorkstationServiceUsesOnlyItsNamedPort(t *testing.T) {
 			if !strings.Contains(body, "reserved workstation address") {
 				t.Errorf("HTTP refusal for an alternate workstation name = %q, want the address reservation", body)
 			}
+			tlsConn := connect(t, g, ServiceTLS)
+			if _, err := tlsConn.Write(clientHello("other.example")); err != nil {
+				t.Fatal(err)
+			}
+			if got := untilClosed(t, tlsConn, promptly); len(got) != 0 {
+				t.Errorf("TLS to the workstation received %q, want a closed connection", got)
+			}
 			conn := connect(t, g, ServiceTCPForward)
 			if got := untilClosed(t, conn, promptly); len(got) != 0 {
 				t.Errorf("TCP forward to the workstation received %q, want a closed connection", got)
 			}
-			want := []string{"connect " + destination.String(), "lookup other.example.", "lookup other.example."}
+			want := []string{"connect " + destination.String(), "lookup other.example.", "lookup other.example.", "lookup other.example."}
 			if tc.mode == ModeFull {
-				world.resolvesTo("unlisted.example", address.String())
+				world.resolvesTo("unlisted.example", tc.resolved)
 				status, body := request(t, g, "GET / HTTP/1.1\r\nHost: unlisted.example\r\n\r\n")
 				if status != http.StatusBadGateway ||
 					!strings.Contains(body, "no permitted public address was found") ||
@@ -105,5 +116,41 @@ func TestKnownIPv6TranslationsPreserveTheWorkstationAddressReservation(t *testin
 		if !outbound.isWorkstationAddress(netip.MustParseAddr(address)) {
 			t.Errorf("%s represents the reserved workstation address", address)
 		}
+	}
+}
+
+func TestTranslatedWorkstationReservesNativeIPv4(t *testing.T) {
+	forms := []netip.Addr{
+		netip.MustParseAddr("93.184.216.34"),
+		netip.MustParseAddr("64:ff9b::5db8:d822"),
+		netip.MustParseAddr("2002:5db8:d822::1"),
+		netip.MustParseAddr("::ffff:93.184.216.34"),
+		netip.MustParseAddr("::ffff:0:5db8:d822"),
+		netip.MustParseAddr("::5db8:d822"),
+	}
+	for _, configured := range forms {
+		t.Run(configured.String(), func(t *testing.T) {
+			var g Gateway
+			err := g.configureDedicatedPorts(Config{WorkstationServices: []WorkstationService{
+				{Name: "model", Destination: netip.AddrPortFrom(configured, 11434)},
+			}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, candidate := range forms {
+				for _, tc := range []struct {
+					access hostAccess
+					want   error
+				}{
+					{hostExplicitlyAllowed, workstationAddressReserved},
+					{hostPublicOnly, noPermittedDestination},
+				} {
+					got, err := g.outbound.destinations([]netip.Addr{candidate}, nil, tc.access)
+					if !errors.Is(err, tc.want) || len(got) != 0 {
+						t.Errorf("destinations for %v with access %v = %v, %v, want none and %v", candidate, tc.access, got, err, tc.want)
+					}
+				}
+			}
+		})
 	}
 }

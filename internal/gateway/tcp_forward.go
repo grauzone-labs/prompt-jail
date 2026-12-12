@@ -75,7 +75,7 @@ func (g *Gateway) configureDedicatedPorts(cfg Config, own []netip.Addr) error {
 		if err := add(entry); err != nil {
 			return err
 		}
-		g.outbound.workstationAddresses[address] = struct{}{}
+		g.outbound.reserveWorkstationAddress(address)
 	}
 	return nil
 }
