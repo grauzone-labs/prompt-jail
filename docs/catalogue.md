@@ -28,7 +28,9 @@ the command fails. A certificate error, an HTTP error from the server or
 proxy, a redirect, an incomplete response body or a failed verification
 also ends the command with exit code 1.
 
-The client refuses revisions older than its baseline. It keeps no history
+The client refuses revisions older than its baseline. A download with the
+same version must contain the same document bytes, even if the signature
+has changed. The client keeps no history
 of previously fetched revisions. A server could therefore replay an older
 signed revision at or above the baseline, including one that predates a
 security fix. Each build trusts one key. Changing that key requires a new
@@ -66,7 +68,8 @@ manual example uses Bash on Linux, Go, Cosign 3.1.6, OpenSSL and jq.
 Run it from the repository root with `catalogue_dir` set to the absolute
 path of a private working directory outside the repository. Put the
 catalogue document in `document.json` there and supply an ECDSA P-256
-Cosign key pair as `cosign.key` and `cosign.pub`. For a local trial, generate
+Cosign key pair as `cosign.key` and `cosign.pub`. Reserve this key pair for
+signing catalogues only. For a local trial, generate
 a disposable pair with `cosign generate-key-pair` in that directory.
 
 Cosign's default signing configuration can contact public services,

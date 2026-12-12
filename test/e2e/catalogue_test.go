@@ -51,6 +51,14 @@ func TestConfiguredCatalogue(t *testing.T) {
 	// uses the source baseline and has no catalogue server.
 	fixture := newCatalogueFixture(t)
 	t.Run("verified definitions", fixture.listVerified)
+	t.Run("same version and document", func(t *testing.T) {
+		body := signedResponse(t, fixture.embedded, fixture.embedded, fixture.key)
+		fixture.response.Store(&body)
+		out := run(t, fixture.buildDir, "prompt-jail", "module", "list")
+		if out.exitCode != 0 || !strings.Contains(out.stdout, "Catalogue version 2 (verified remote catalogue)") {
+			t.Fatalf("new signature on the same document = %v, want remote version 2", out)
+		}
+	})
 	t.Run("reject tampering", fixture.rejectTampering)
 	t.Run("reject invalid responses", fixture.rejectInvalidResponses)
 	t.Run("reject untrusted TLS", func(t *testing.T) {
@@ -90,6 +98,7 @@ func (fixture *catalogueFixture) listVerified(t *testing.T) {
 type catalogueFixture struct {
 	key      *ecdsa.PrivateKey
 	document []byte
+	embedded []byte
 	response atomic.Pointer[[]byte]
 	buildDir string
 	server   *httptest.Server
@@ -139,12 +148,12 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 		" -X " + pkg + "releasePublicKey=" + base64.StdEncoding.EncodeToString(publicKey)
 	// Exercise the release build with a signed, non-empty baseline. Its
 	// definitions differ from the remote ones so a fallback is visible.
-	offline := []byte(`{"schema":1,"version":2,"definitions":[` +
+	fixture.embedded = []byte(`{"schema":1,"version":2,"definitions":[` +
 		`{"yaml":"schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\n"},` +
 		`{"yaml":"schema: 1\nkind: agent\nname: offline-agent\nversion: '1'\ndescription: Offline agent\n"}]}`)
 	dir := t.TempDir()
 	baseline := filepath.Join(dir, "baseline.json")
-	if err := os.WriteFile(baseline, signedResponse(t, offline, offline, fixture.key), 0o600); err != nil {
+	if err := os.WriteFile(baseline, signedResponse(t, fixture.embedded, fixture.embedded, fixture.key), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	overlay, err := json.Marshal(map[string]any{"Replace": map[string]string{
@@ -261,6 +270,8 @@ func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
 		{"unreferenced signed file",
 			signed(strings.Replace(string(fixture.document), `"files":{`, `"files":{"extra":"AA==",`, 1)),
 			`no step references the file "extra"`},
+		{"conflicting signed revision",
+			signed(`{"schema":1,"version":2,"definitions":[]}`), "differs from the embedded baseline at version 2"},
 		{"older signed revision",
 			signed(`{"schema":1,"version":1,"definitions":[]}`), "older than embedded version 2"},
 		{"invalid signed revision",

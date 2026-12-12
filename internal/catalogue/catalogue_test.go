@@ -101,9 +101,11 @@ func TestCatalogueRejectsAmbiguousDocuments(t *testing.T) {
 		document string
 		want     string
 	}{
-		{"duplicate key", `{"schema":1,"version":1,"version":2,"definitions":[]}`, "catalogue schema"},
-		{"unknown field", `{"schema":1,"version":1,"definitions":[],"extra":true}`, "catalogue schema"},
-		{"unknown definition field", `{"schema":1,"version":1,"definitions":[{"extra":true}]}`, "catalogue schema"},
+		{"duplicate key", `{"schema":1,"version":1,"version":2,"definitions":[]}`, "duplicate field at byte offset"},
+		{"unknown field", `{"schema":1,"version":1,"definitions":[],"extra":true}`, "unknown field at byte offset"},
+		{"unknown definition field", `{"schema":1,"version":1,"definitions":[{"extra":true}]}`, "unknown field at byte offset"},
+		{"wrong type", `{"schema":1,"version":"one","definitions":[]}`, "invalid value at byte offset 22"},
+		{"malformed JSON", `{"schema":1,]`, "invalid JSON at byte offset"},
 		{"duplicate component", `{"schema":1,"version":1,"definitions":[` + entry + "," + entry + "]}", "more than once"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
