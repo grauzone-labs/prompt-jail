@@ -460,6 +460,17 @@ func (g *Gateway) ReservesAddress(address netip.Addr) bool {
 	return false
 }
 
+// ReservesPort reports whether an egress listener uses this port on any
+// gateway address, including ports assigned by the system.
+func (g *Gateway) ReservesPort(port uint16) bool {
+	for _, endpoint := range g.endpoints {
+		if endpoint.Address.Port() == port {
+			return true
+		}
+	}
+	return false
+}
+
 // Endpoints returns where the gateway listens.
 func (g *Gateway) Endpoints() []Endpoint {
 	return slices.Clone(g.endpoints)

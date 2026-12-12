@@ -99,15 +99,28 @@ type activeRequest struct {
 
 type accessConnKey struct{}
 
+// Reservations identifies addresses and listener ports already claimed by
+// egress. These reservations stay fixed for the lifetime of the gateway.
+type Reservations interface {
+	ReservesAddress(netip.Addr) bool
+	ReservesPort(uint16) bool
+}
+
 // Start opens a concrete address on the gateway's workstation-facing
 // interface. The backend must keep that interface unreachable from the agent
 // container. The listener cannot use a port reserved by egress.
-func Start(config Config, reservedPorts ...uint16) (*Server, error) {
+func Start(config Config, reserved Reservations) (*Server, error) {
 	s, err := newServer(config)
 	if err != nil {
 		return nil, err
 	}
-	listener, err := listenForAccess(s.endpoints.Listen, reservedPorts)
+	if reserved.ReservesAddress(s.endpoints.Listen.Addr()) {
+		return nil, errors.New("listen cannot use a gateway egress address or a workstation service address")
+	}
+	if reserved.ReservesAddress(s.endpoints.AgentContainer) {
+		return nil, errors.New("agent_container cannot use a gateway egress address or a workstation service address")
+	}
+	listener, err := listenForAccess(s.endpoints.Listen, reserved)
 	if err != nil {
 		return nil, fmt.Errorf("cannot listen for inbound access: %w", err)
 	}
@@ -121,8 +134,8 @@ func Start(config Config, reservedPorts ...uint16) (*Server, error) {
 	return s, nil
 }
 
-func listenForAccess(address netip.AddrPort, reserved []uint16) (*net.TCPListener, error) {
-	if slices.Contains(reserved, address.Port()) {
+func listenForAccess(address netip.AddrPort, reserved Reservations) (*net.TCPListener, error) {
+	if reserved.ReservesPort(address.Port()) {
 		return nil, errors.New("the listen port is reserved for egress. Choose a separate port for inbound access")
 	}
 	for {
@@ -130,7 +143,7 @@ func listenForAccess(address netip.AddrPort, reserved []uint16) (*net.TCPListene
 		if err != nil {
 			return nil, err
 		}
-		if !slices.Contains(reserved, listener.Addr().(*net.TCPAddr).AddrPort().Port()) {
+		if !reserved.ReservesPort(listener.Addr().(*net.TCPAddr).AddrPort().Port()) {
 			return listener, nil
 		}
 		// With port zero the system can pick an egress port on this

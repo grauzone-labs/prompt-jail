@@ -276,6 +276,8 @@ In `allowlist` or `full` mode, start `prompt-jail-gateway` with `--access-config
 
 Inbound requests and user-facing SSH connections produce no `egress` events. [ADR 0010](docs/adr/0010-audit-log-from-two-sources.md#inbound-access) assigns user-facing SSH connections their own runtime events in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14). An egress audit failure stops the whole gateway, including inbound access.
 
+Keep reading stdout and stderr. With `--access-config`, the gateway waits at most one second for each write to either stream while running, so a blocked reader cannot stall shutdown during a reload. After a timeout, later writes to that stream fail immediately. A diagnostic or listener announcement can be lost. If stderr carries audit events, a failed event write stops the gateway.
+
 Inbound access requires Unix file permissions and uses `SIGHUP` for reloads. On Windows, omit `--access-config` to run egress.
 
 The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. The backend must keep the access listener unreachable from the agent container and publish it on the workstation's loopback address (`127.0.0.1` or `::1`). The gateway also rejects connections directly from the configured agent container IP.

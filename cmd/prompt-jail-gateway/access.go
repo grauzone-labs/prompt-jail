@@ -27,17 +27,7 @@ func startOrReloadAccess(path string, egress *gateway.Gateway, inbound *access.S
 		// Update rejects any change to the already checked endpoints.
 		return inbound, inbound.Update(config)
 	}
-	if egress.ReservesAddress(config.Listen.Addr()) {
-		return nil, errors.New("listen cannot use a gateway egress address or a workstation service address")
-	}
-	if egress.ReservesAddress(config.AgentContainer) {
-		return nil, errors.New("agent_container cannot use a gateway egress address or a workstation service address")
-	}
-	var ports []uint16
-	for _, endpoint := range egress.Endpoints() {
-		ports = append(ports, endpoint.Address.Port())
-	}
-	return access.Start(config, ports...)
+	return access.Start(config, egress)
 }
 
 // readAccessFile reads the private JSON file without echoing its values.

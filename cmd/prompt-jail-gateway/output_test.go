@@ -16,7 +16,7 @@ func TestBlockedStderrTimesOutAndRejectsFurtherWrites(t *testing.T) {
 		reader, writer := io.Pipe()
 		defer reader.Close()
 		defer writer.Close()
-		stderr := &boundedStderr{sink: writer}
+		stderr := &boundedOutput{sink: writer}
 		start := time.Now()
 		event := []byte("{}\n")
 		if n, err := stderr.Write(event); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
@@ -56,7 +56,7 @@ func (s *slowDiagnosticSink) Write(p []byte) (int, error) {
 func TestStderrDeadlineRestartsForEachWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sink := &slowDiagnosticSink{delay: 750 * time.Millisecond}
-		stderr := &boundedStderr{sink: sink}
+		stderr := &boundedOutput{sink: sink}
 		for range 2 {
 			if n, err := stderr.Write([]byte("ok")); n != 2 || err != nil {
 				t.Fatalf("write within deadline = %d, %v, want success", n, err)

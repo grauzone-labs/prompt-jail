@@ -61,7 +61,9 @@ What the gateway does:
     Use a private JSON file with mode 0600. If the file is missing or
     invalid at startup, egress keeps running with inbound access closed.
     Send SIGHUP to retry or reload the access policy. A rejected update
-    leaves the previous policy in effect. See "Inbound access" in the README.
+    leaves the previous policy in effect. Keep reading stdout and stderr.
+    With --access-config, writes to either stream have a one-second limit
+    while the gateway runs. See "Inbound access" in the README.
 
 Write the allow-list in a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:
@@ -301,14 +303,10 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		}
 		defer audit.Close()
 		cfg.EgressAudit = audit
-		// Inbound diagnostics must not block shutdown on an audit failure.
-		if o.accessConfig != "" {
-			stderr = withStderrDeadline(stderr)
-		}
 	} else if cfg.Mode == gateway.ModeFull {
 		// Share the failure with diagnostics so shutdown cannot block
 		// trying to report a timeout on the same stderr pipe.
-		stderr = withStderrDeadline(stderr)
+		stderr = withOutputDeadline(stderr)
 		cfg.EgressAudit = stderr
 	}
 	// Ask for the signals before the ports open, so that none is missed.
@@ -317,6 +315,10 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	defer signal.Stop(stop)
 	var reload <-chan os.Signal
 	if o.accessConfig != "" {
+		// A reload can print to either stream. Keep shutdown bounded
+		// even if the reader stops draining a pipe.
+		stdout = withOutputDeadline(stdout)
+		stderr = withOutputDeadline(stderr)
 		reloadSignal := make(chan os.Signal, 1)
 		signal.Notify(reloadSignal, syscall.SIGHUP)
 		defer signal.Stop(reloadSignal)
@@ -342,7 +344,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	}
 	loadInbound := func() {
 		if cfg.Mode == gateway.ModeNone {
-			fmt.Fprintln(stderr, "prompt-jail-gateway: network mode none keeps inbound access closed. Restart with --network-mode allowlist to enable inbound access.")
+			fmt.Fprintln(stderr, "prompt-jail-gateway: network mode none keeps inbound access closed. Restart with --network-mode allowlist or --network-mode full to enable inbound access.")
 			return
 		}
 		var problem error
@@ -409,7 +411,7 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 
 func reportGatewayFailure(stderr io.Writer, err error) int {
 	if _, ok := errors.AsType[*gateway.EgressAuditError](err); ok {
-		stderr = withStderrDeadline(stderr)
+		stderr = withOutputDeadline(stderr)
 		fmt.Fprintf(stderr, "prompt-jail-gateway: %s\n%s\n", terminal.Line(err.Error()), stoppedMessage)
 		return commandline.ExitFailure
 	}

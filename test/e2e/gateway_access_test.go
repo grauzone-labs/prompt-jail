@@ -64,7 +64,7 @@ func TestGatewayNoneKeepsToolAndUserFacingSSHAccessClosed(t *testing.T) {
 		if attempt == 2 {
 			reloadGatewayAccess(t, g, path, cfg)
 		}
-		g.waitDiagnostic(t, "network mode none keeps inbound access closed", attempt)
+		g.waitDiagnostic(t, "network mode none keeps inbound access closed. Restart with --network-mode allowlist or --network-mode full", attempt)
 		// The shared port must still be free, even with both grants present.
 		listener, err := net.Listen("tcp4", cfg.Listen)
 		if err != nil {

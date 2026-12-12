@@ -33,9 +33,38 @@ func testConfig() Config {
 	}
 }
 
+type testReservations struct {
+	address netip.Addr
+	port    uint16
+}
+
+func (r testReservations) ReservesAddress(addr netip.Addr) bool { return addr == r.address }
+func (r testReservations) ReservesPort(port uint16) bool        { return port != 0 && port == r.port }
+
+func TestAccessChecksReservationsBeforeServing(t *testing.T) {
+	config := testConfig()
+	config.Listen = netip.MustParseAddrPort("127.0.0.2:7000")
+	for _, tc := range []struct {
+		reserved testReservations
+		want     string
+	}{
+		{testReservations{address: config.Listen.Addr()}, "listen cannot use"},
+		{testReservations{address: config.AgentContainer}, "agent_container cannot use"},
+		{testReservations{port: config.Listen.Port()}, "listen port is reserved"},
+	} {
+		server, err := Start(config, tc.reserved)
+		if server != nil {
+			server.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Start with %+v returned %v, want %q", tc.reserved, err, tc.want)
+		}
+	}
+}
+
 func listenAccess(t *testing.T, config Config) *Server {
 	t.Helper()
-	server, err := Start(config)
+	server, err := Start(config, testReservations{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +80,7 @@ func TestAccessTokenLengthBoundaries(t *testing.T) {
 		t.Run(fmt.Sprint(tc.length), func(t *testing.T) {
 			config := testConfig()
 			config.Token = strings.Repeat("a", tc.length)
-			server, err := Start(config)
+			server, err := Start(config, testReservations{})
 			if server != nil {
 				t.Cleanup(server.Close)
 			}

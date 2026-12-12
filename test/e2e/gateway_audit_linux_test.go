@@ -1,6 +1,8 @@
 package e2e
 
 import (
+	"bufio"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -8,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +25,12 @@ func blockedStderrPipe(t *testing.T) *os.File {
 	}
 	t.Cleanup(func() { reader.Close() })
 	t.Cleanup(func() { writer.Close() })
-	// Leave the reader open but fill the pipe before the first event.
+	fillPipe(t, writer)
+	return writer
+}
+
+func fillPipe(t *testing.T, writer *os.File) {
+	t.Helper()
 	size, err := unix.FcntlInt(writer.Fd(), unix.F_GETPIPE_SZ, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +38,95 @@ func blockedStderrPipe(t *testing.T) *os.File {
 	if _, err := writer.Write(make([]byte, size)); err != nil {
 		t.Fatal(err)
 	}
-	return writer
+}
+
+func TestGatewayBoundsTheAccessAnnouncementOnReload(t *testing.T) {
+	if err := watchSources(); err != nil {
+		t.Fatal(err)
+	}
+	out, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	defer writer.Close()
+	path := filepath.Join(t.TempDir(), "access.json")
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, filepath.Join(releaseBuild, "prompt-jail-gateway"),
+		"--listen", "127.0.0.1", "--dns-port", "0", "--tls-port", "0", "--http-port", "0", "--access-config", path)
+	cmd.Stdout = writer
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+	}()
+	diagnostics := bufio.NewScanner(stderr)
+	if !diagnostics.Scan() || !strings.Contains(diagnostics.Text(), "inbound access is closed") {
+		t.Fatalf("missing file diagnostic = %q", diagnostics.Text())
+	}
+	// Egress has printed its startup lines. Drain those bytes and fill
+	// stdout completely before the listener opens on SIGHUP.
+	if err := out.SetReadDeadline(time.Now().Add(patience)); err != nil {
+		t.Fatal(err)
+	}
+	lines := bufio.NewScanner(out)
+	for range 4 {
+		if !lines.Scan() {
+			t.Fatalf("reading egress startup lines: %v", lines.Err())
+		}
+	}
+	fillPipe(t, writer)
+	writeGatewayAccess(t, path, gatewayAccessFile{
+		Listen: "127.0.0.2:0", AgentContainer: "127.0.0.3", Token: testAccessToken,
+	})
+	if err := cmd.Process.Signal(unix.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	if !diagnostics.Scan() || !strings.Contains(diagnostics.Text(), "cannot announce inbound access") {
+		t.Fatalf("missing stdout timeout diagnostic, got %q", diagnostics.Text())
+	}
+	if err := cmd.Process.Signal(unix.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("shutdown with blocked stdout: %v", err)
+	}
+}
+
+func TestGatewayStopsWithBlockedInboundDiagnostic(t *testing.T) {
+	// The initial file is valid. Only the rejected reload writes to the
+	// full pipe. With no audit file, allowlist mode still needs a deadline.
+	path := filepath.Join(t.TempDir(), "access.json")
+	writeGatewayAccess(t, path, gatewayAccessFile{
+		Listen: "127.0.0.2:0", AgentContainer: "127.0.0.3", Token: testAccessToken,
+	})
+	g := startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", stderr: blockedStderrPipe(t), waitAccess: true},
+		"--access-config", path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.process.Process.Signal(unix.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	// Give the signal handler time to start the diagnostic.
+	time.Sleep(100 * time.Millisecond)
+	timer := time.AfterFunc(5*time.Second, func() { g.process.Process.Kill() })
+	defer timer.Stop()
+	if err := g.process.Process.Signal(unix.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.process.Wait(); err != nil {
+		t.Fatalf("gateway with blocked access diagnostic failed to stop cleanly: %v", err)
+	}
 }
 
 func TestGatewayProgramStopsWithBlockedAuditStderr(t *testing.T) {
