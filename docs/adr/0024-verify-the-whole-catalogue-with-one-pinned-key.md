@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Verify the whole catalogue with one pinned key
