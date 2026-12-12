@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -109,7 +108,7 @@ func TestConfiguredCatalogueListsOnlyVerifiedDefinitions(t *testing.T) {
 	t.Run("reject tampering", fixture.rejectTampering)
 	t.Run("reject invalid responses", fixture.rejectInvalidResponses)
 	t.Run("reject untrusted TLS", func(t *testing.T) {
-		t.Setenv("SSL_CERT_FILE", filepath.Join(t.TempDir(), "absent.pem"))
+		t.Setenv("PROMPT_JAIL_TEST_CA", "")
 		out := run(t, fixture.buildDir, "prompt-jail", "module", "list")
 		if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "certificate") ||
 			!strings.Contains(out.stderr, "sign in") ||
@@ -161,9 +160,6 @@ type catalogueFixture struct {
 
 func newCatalogueFixture(t *testing.T) *catalogueFixture {
 	t.Helper()
-	if runtime.GOOS != "linux" {
-		t.Skip("the configured CLI fixture uses SSL_CERT_FILE to trust its loopback HTTPS certificate")
-	}
 	fixture := &catalogueFixture{
 		key: fixtureSigningKey(t),
 		document: []byte(`{"schema":1,"version":3,"definitions":[` +
@@ -196,8 +192,10 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 	if err := os.WriteFile(certPath, cert, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("SSL_CERT_FILE", certPath)
-	t.Setenv("SSL_CERT_DIR", t.TempDir())
+	// Windows uses its own certificate store and ignores SSL_CERT_FILE.
+	// Force the temporary CLI to use only the test roots on every platform.
+	t.Setenv("GODEBUG", os.Getenv("GODEBUG")+",x509usefallbackroots=1")
+	t.Setenv("PROMPT_JAIL_TEST_CA", certPath)
 	t.Setenv("GOPROXY", "off")
 
 	publicKey, err := x509.MarshalPKIXPublicKey(&fixture.key.PublicKey)
@@ -225,9 +223,14 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 	if err := os.WriteFile(baseline, signedResponse(t, fixture.embedded, fixture.embedded, fixture.key), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	roots, err := filepath.Abs(filepath.Join("testdata", "catalogue_roots.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	overlay, err := json.Marshal(map[string]any{"Replace": map[string]string{
-		"internal/catalogue/baseline.json": baseline,
-		"internal/catalogue/server.json":   server,
+		"cmd/prompt-jail/catalogue_roots.go": roots,
+		"internal/catalogue/baseline.json":   baseline,
+		"internal/catalogue/server.json":     server,
 	}})
 	if err != nil {
 		t.Fatal(err)

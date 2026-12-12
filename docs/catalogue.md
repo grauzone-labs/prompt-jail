@@ -38,13 +38,7 @@ choose the baseline yourself, run `prompt-jail module list --offline`
 or `prompt-jail agent list --available --offline`. The CLI verifies the
 baseline before using it.
 
-### Troubleshooting downloads
-
-If the connection drops, look at the message on standard error. A
-warning that the CLI could not get a reply means it used the embedded
-baseline. If you see “could not complete the exchange”, the command
-stopped without listing anything. Check your network and proxy settings
-or use `--offline` to list the baseline.
+### Proxy settings and time limits
 
 By default, a build configured with a catalogue server requests the entire
 signed catalogue over HTTPS each time you list components. The CLI uses
@@ -53,6 +47,14 @@ Connecting, negotiating TLS and waiting for response headers each have
 a separate five-second limit. The whole request, including opening a
 proxy tunnel and downloading the body, has a one-minute deadline. Once
 the headers arrive, the CLI has the rest of that minute to read the body.
+
+### Troubleshooting downloads
+
+If the connection drops, look at the message on standard error. A
+warning that the CLI could not get a reply means it used the embedded
+baseline. If you see “could not complete the exchange”, the command
+stopped without listing anything. Check your network and proxy settings
+or use `--offline` to list the baseline.
 
 | What happens | Result |
 | --- | --- |
@@ -72,6 +74,12 @@ If a download attempt falls back to the baseline, the command also warns
 on standard error that the list may be out of date. The result on standard
 output still has the same format. Explicit `--offline` use and builds
 without a catalogue server skip the request and produce no warning.
+
+## Limits of verification
+
+A valid signature confirms that the revision was signed with the expected
+key. It cannot tell you whether a newer revision exists. Blocking the
+connection can force the list commands to show an outdated baseline.
 
 The CLI refuses revisions older than its baseline. A download with the
 same version must contain the same document bytes, even if the signature
@@ -187,9 +195,25 @@ configuration and version in the built CLI.
 )
 ```
 
-Once the checks pass, serve only `catalogue.json` at that URL with HTTP 200.
-Run `bin/prompt-jail module list --output json` and check that `source` is
-`remote` with the server running and `embedded` with it unreachable.
+Once the offline checks pass, serve only `catalogue.json` at that URL
+with HTTP 200. Before distributing the CLI, run this check from the
+repository root. It fails if the built CLI cannot download and verify
+the published revision, including when a mistyped host causes fallback.
+
+```sh
+(
+  set -eo pipefail
+  bin/prompt-jail module list --output json |
+    jq -e --slurpfile doc "$catalogue_dir/document.json" \
+      '.source == "remote" and .fallback == false and .catalogue_version == $doc[0].version'
+)
+```
+
+For a local trial, stop the test server and run
+`bin/prompt-jail module list --output json` again. Expect a warning on
+standard error and `"source":"embedded"` with `"fallback":true` in JSON.
+With `--offline`, the same source appears without a warning and
+`fallback` is `false`.
 
 The overlay leaves the regular source build unchanged. Its `server.json`
 contains `null`, so it never contacts a catalogue server. To replace the
