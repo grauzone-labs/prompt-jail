@@ -28,7 +28,7 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 | --- | --- |
 | `source` | `remote` for a verified download or `embedded` for the baseline. |
 | `catalogue_version` | Revision number, independent of the CLI version. |
-| `server_configured` | Whether the CLI has a server, even with `--offline`. |
+| `server_configured` | Whether this build has a catalogue server configured, even with `--offline`. |
 | `fallback` | `true` only after automatic fallback to the baseline. |
 | `agents` or `modules` | Entries sorted by `name`, with `version` and `description`. |
 
@@ -42,14 +42,14 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 
 **Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors).
 
-Find the message after `catalogue download failed:` in the table. Retry later for HTTP 5xx from the server or proxy.
+Find the message after `catalogue download failed:` in the table. Retry later for HTTP 429 (too many requests) or 5xx from the server or proxy.
 
 | Message | What to do |
 | --- | --- |
 | `could not verify the TLS certificate for the catalogue connection` | Sign in to your network if required. If the error persists, ask network support (whoever manages your network) to check the certificate. |
 | `proxy returned HTTP` | For 407, check [proxy sign-in](#proxy-settings-and-time-limits). For 403, ask network support whether the proxy allows HTTPS to the server. |
 | `catalogue server returned HTTP` | For redirects, 401, 403 or 404, ask the [publisher](#rejected-catalogues) to check the URL and allow direct, anonymous downloads. |
-| `could not complete the exchange with the catalogue server or proxy` | Check with network support, then the [publisher](#rejected-catalogues). |
+| `could not finish the request to the catalogue server or proxy` | Check with network support, then the [publisher](#rejected-catalogues). |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 
 ### Rejected catalogues
@@ -80,13 +80,13 @@ If you see `invalid embedded baseline` or an error about the catalogue server se
 
 ### Proxy settings and time limits
 
-If you need a proxy, the CLI reads its URL from the `HTTPS_PROXY` environment variable. Use `NO_PROXY` for exceptions. Lowercase forms also work. Windows system proxy settings are ignored.
+The CLI reads the proxy URL from `HTTPS_PROXY`. For an HTTP proxy without sign-in, a typical value is `http://proxy.example:8080`. Use `NO_PROXY` for exceptions. Lowercase forms also work. Windows system proxy settings are ignored.
 
-**HTTP 407** means the proxy requires sign-in. For HTTP and HTTPS proxies, the CLI supports only Basic authentication. The URL format is `https://user:password@proxy.example:8443`.
+**HTTP 407** means the proxy requires sign-in. For HTTP and HTTPS proxies, the CLI supports only Basic authentication. Use a secure connection to the proxy for credentials, for example `https://user:password@proxy.example:8443`.
 
 When building the URL, percent-encode special characters in the username and password. For example, use `%23` for `#`, `%2F` for `/`, `%40` for `@` and `%25` for `%`. An unescaped `#` or `/` can cause a hostname lookup warning even when DNS works.
 
-Have your secret manager set `HTTPS_PROXY` for the CLI process. If you don't have one or your proxy requires another sign-in method, ask network support for help. To keep the password out of shell history, never type the URL with credentials on the command line. Leave it out of support requests too.
+Ask network support how to set `HTTPS_PROXY` securely or connect through a proxy that requires another sign-in method. If you use a secret manager, have it set the variable for the CLI process. To keep the password out of shell history, never type the URL with credentials on the command line. Leave it out of support requests too.
 
 Connection, TLS and headers each have a five-second limit. The full request, including the proxy tunnel and response body, has one minute.
 
