@@ -74,6 +74,37 @@ type Definition struct {
 	listedRuntimeHosts []string
 }
 
+// RequiredFiles lists the relative paths that typed steps read from the
+// definition folder, sorted by name and with each path listed once.
+func (d *Definition) RequiredFiles() []string {
+	var paths []string
+	for _, step := range d.Steps {
+		paths = append(paths, step.RequiredFiles()...)
+	}
+	return sortedOnce(paths)
+}
+
+// Clone makes an independent copy of a definition returned by Parse.
+func (d *Definition) Clone() *Definition {
+	if d == nil {
+		return nil
+	}
+	clone := *d
+	clone.listedBuildHosts = slices.Clone(d.listedBuildHosts)
+	clone.listedRuntimeHosts = slices.Clone(d.listedRuntimeHosts)
+	if d.Steps != nil {
+		clone.Steps = make([]Step, len(d.Steps))
+		for i, step := range d.Steps {
+			clone.Steps[i] = step.Clone()
+		}
+	}
+	clone.Services = slices.Clone(d.Services)
+	for i, service := range clone.Services {
+		clone.Services[i].Command = slices.Clone(service.Command)
+	}
+	return &clone
+}
+
 // Parse reads the definition in data, the content of a YAML file. For a file
 // that is not a valid definition it returns an *InvalidError.
 func Parse(data []byte) (*Definition, error) {

@@ -4,7 +4,7 @@ AI coding agents, such as Claude Code or Codex CLI, run commands, install packag
 
 prompt-jail runs agents in sandboxes. A sandbox isolates an agent: the agent sees only the files, network addresses and secrets you opened for it. Everything else is closed by default. prompt-jail creates and manages sandboxes with the same commands on Linux, on Windows and on Proxmox VE, a server system that runs containers and virtual machines. You need no container knowledge to use it. The [glossary](CONTEXT.md) defines "sandbox" and the other words the project uses.
 
-> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. The repository contains the interface for backend adapters.
+> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The `agent list --available` and `module list` commands list entries from the [catalogue](docs/catalogue.md). The default source build has an empty catalogue, so both lists are empty. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. The repository contains the interface for backend adapters.
 >
 > The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach and provides [inbound access](#inbound-access) to tool web interfaces and user-facing SSH. Both programs can be started by hand. Sandbox creation and automatic startup are planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
 
@@ -22,6 +22,8 @@ The first line writes `prompt-jail`, the command-line interface, and `prompt-jai
 For the Linux release build with [Tailscale access](#tailscale-access), use the tagged build command in that section in place of the first line.
 
 The second line creates `pjail`, an alias for `prompt-jail`: a symbolic link in the same folder that points to the program. The link holds the bare name `prompt-jail`, because a link looks for its target from its own folder. Create the link once; it stays valid when you build again.
+
+This source build uses an empty signed catalogue and makes no catalogue requests. You can [try a verified download locally with Go](docs/catalogue-build.md#try-a-download-with-go) or [build a configured CLI](docs/catalogue-build.md#sign-a-catalogue-and-build-the-cli) with your own catalogue.
 
 `prompt-jail` and `pjail` start the same program, so every command works with either. Under both names the program calls itself `prompt-jail` in help, version and error messages.
 
@@ -92,6 +94,15 @@ A definition is a YAML file that describes a module, an agent or a tool you can 
 prompt-jail definition preview team-tools.yaml
 ```
 
+The catalogue holds the definitions of available components. List its agents or modules with:
+
+```sh
+prompt-jail agent list --available
+prompt-jail module list
+```
+
+Both commands show the catalogue version and source. Add `--offline` to read the embedded baseline, the signed copy in the binary. The [catalogue guide](docs/catalogue.md) explains how to identify your build, read the JSON output and [troubleshoot downloads](docs/catalogue.md#troubleshooting-downloads).
+
 Every command follows the same rules:
 
 | Rule | What it means |
@@ -99,6 +110,7 @@ Every command follows the same rules:
 | `--dry-run` | The command shows what it would do and changes nothing. A command that only reads, such as `version`, prints the same with and without it. |
 | `--output json` | The command prints its result as one JSON object on one line, for scripts. Without the option, or with `--output text`, the result is plain text. |
 | Help with examples | `prompt-jail help [command]` and `prompt-jail [command] --help` show what a command does, examples and its options. Help is always plain text. |
+| Warnings | A successful command can warn on stderr while printing its result on stdout. |
 | Errors | An error goes to stderr as plain text, explains what went wrong, and names a command that can fix it when one is available. Stdout stays empty. An invalid command line points to the relevant help. A failed inspection or repair can show a report on stderr. |
 | Exit codes | `0`: the command succeeded. `1`: the command failed. `2`: the command line was not understood, and nothing ran. |
 
@@ -493,7 +505,9 @@ go test ./...
 
 The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go and loopback networking on machines without a container runtime or an internet connection.
 
-The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, and connection refusals. They also cover inbound authentication, live route updates and the user-facing SSH tunnel.
+The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list`, catalogue and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, and connection refusals. They also cover inbound authentication, live route updates and the user-facing SSH tunnel.
+
+The catalogue tests in `test/e2e` also build a CLI with a signed baseline and a catalogue server on loopback. They check both list commands, rejection of changed content, refusal to send proxy credentials over plaintext and use of the baseline when the server is unreachable. See [Testing catalogue publication](#testing-catalogue-publication). The tests in `internal/catalogue` check the signed baseline, the bytes and digest of each entry, and how catalogue downloads handle proxy failures.
 
 The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands. They exercise `doctor` and `setup` with example prerequisite checks, including checks that use temporary folders. Some preview tests construct definitions that the parser would reject and check that the preview escapes their values.
 
@@ -515,6 +529,16 @@ Go reuses the result of an earlier run when nothing has changed, and marks it `(
 
 Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux runner hosted by GitHub; see [.github/workflows/ci.yml](.github/workflows/ci.yml). `-count=1` makes Go run every test, whatever it has cached.
 
+### Testing catalogue publication
+
+The Linux end-to-end test runs the [publication check](docs/catalogue-build.md#check-the-download) against a local HTTPS server. It needs Bash, `sha256sum` and jq. A missing tool fails the test on GitHub Actions, when `CI=true` or when `PROMPT_JAIL_TEST_REQUIRE_PUBLICATION` is nonempty. Otherwise the test skips if a tool is missing.
+
+To require the test locally on Linux and see each result, run
+
+```sh
+PROMPT_JAIL_TEST_REQUIRE_PUBLICATION=1 go test -count=1 -v -run '^TestCataloguePublicationRequiresExactDownload$' ./test/e2e
+```
+
 ## Layout
 
 | Path | Content |
@@ -525,6 +549,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `internal/backend` | The backend interface: what prompt-jail asks of a technology that runs sandboxes, and the capabilities a backend declares. Its package comment in `backend.go` describes the interface and lists the steps to add an adapter, the code that drives one backend. |
 | `internal/backend/backendtest` | The contract suite: the rules of the backend interface as tests that every adapter must pass. |
 | `internal/backend/fake` | A backend that lives in memory, for tests. It is not part of the program. |
+| `internal/catalogue` | Fetches and verifies the catalogue and supplies the definitions and the files they name. |
 | `internal/cli` | The command-line interface: commands, options, help, output and errors. Its package comment in `cli.go` lists the rules and the steps to add a command. |
 | `internal/commandline` | Exit codes and command-line diagnostics shared by `prompt-jail` and `prompt-jail-gateway`. |
 | `internal/definition` | Definitions: reads one from YAML, checks it against the schema and derives the hosts it needs. |
@@ -538,6 +563,8 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `test/e2e` | End-to-end tests of the built programs and of the alias. |
 | `CONTEXT.md` | The glossary: the words the project uses for its parts. |
 | `docs/adr` | Architecture decision records. |
+| `docs/catalogue.md` | List components and troubleshoot downloads. |
+| `docs/catalogue-build.md` | Sign a catalogue, replace the embedded baseline for source builds and build a configured CLI. |
 | `docs/concept` | The concept document. |
 | `docs/definitions.md` | The format of a definition and its preview. |
 | `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |

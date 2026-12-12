@@ -899,10 +899,9 @@ func TestRunStepThatIsNotCommandsAsTextIsRejected(t *testing.T) {
 	}
 }
 
-// Only the run step is free-form: every other step says in its fields what
-// it installs. And every step names its type the way a definition writes it.
-func TestOnlyTheRunStepIsFreeForm(t *testing.T) {
-	steps := stepsOf(t, `  - packages:
+func allSteps(t *testing.T) []Step {
+	t.Helper()
+	return stepsOf(t, `  - packages:
       - name: python3
         version: 3.12.3-0ubuntu2
   - download:
@@ -922,6 +921,12 @@ func TestOnlyTheRunStepIsFreeForm(t *testing.T) {
         to: /etc/pip.conf
   - run: make install
 `)
+}
+
+// Only the run step is free-form: every other step says in its fields what
+// it installs. And every step names its type the way a definition writes it.
+func TestOnlyTheRunStepIsFreeForm(t *testing.T) {
+	steps := allSteps(t)
 
 	var types, freeForm []string
 	for _, step := range steps {
@@ -935,5 +940,76 @@ func TestOnlyTheRunStepIsFreeForm(t *testing.T) {
 	}
 	if want := []string{"run"}; !reflect.DeepEqual(freeForm, want) {
 		t.Errorf("free-form steps = %q, want %q", freeForm, want)
+	}
+}
+
+func TestRequiredFilesListsEachPathOnce(t *testing.T) {
+	d := Definition{Steps: []Step{
+		NpmStep{Lockfile: "npm.lock"},
+		PipStep{Lockfile: "pip.lock"},
+		FilesStep{Files: []File{{From: "etc/config"}, {From: "pip.lock"}}},
+		DownloadStep{To: "/etc/tool"},
+	}}
+	want := []string{"etc/config", "npm.lock", "pip.lock"}
+	if got := d.RequiredFiles(); !reflect.DeepEqual(got, want) {
+		t.Errorf("RequiredFiles() = %v, want %v", got, want)
+	}
+}
+
+func TestDefinitionClonePreservesEmptySteps(t *testing.T) {
+	for _, steps := range [][]Step{nil, {}} {
+		d := &Definition{Steps: steps}
+		if got := d.Clone().Steps; !reflect.DeepEqual(got, steps) {
+			t.Errorf("cloned steps = %#v, want %#v", got, steps)
+		}
+	}
+}
+
+func TestDefinitionCloneOwnsEverySlice(t *testing.T) {
+	original := &Definition{
+		Steps:              allSteps(t),
+		Services:           []Service{{Command: []string{"/bin/example"}}},
+		listedBuildHosts:   []string{"build.example.com"},
+		listedRuntimeHosts: []string{"runtime.example.com"},
+	}
+	var types []string
+	for _, step := range original.Steps {
+		types = append(types, step.Type())
+	}
+	if !reflect.DeepEqual(types, stepTypeNames()) {
+		t.Fatalf("exercise every step in the clone test: got %v, want %v", types, stepTypeNames())
+	}
+	clone := original.Clone()
+	if !reflect.DeepEqual(original, clone) {
+		t.Fatal("Clone changed the definition")
+	}
+	checkClonedSlices(t, reflect.ValueOf(*original), reflect.ValueOf(*clone), "Definition")
+}
+
+// Require a nonempty example for each slice so a new field cannot silently
+// pass this check with a nil slice shared by both definitions.
+func checkClonedSlices(t *testing.T, original, clone reflect.Value, path string) {
+	t.Helper()
+	switch original.Kind() {
+	case reflect.Struct:
+		for i := 0; i < original.NumField(); i++ {
+			checkClonedSlices(t, original.Field(i), clone.Field(i), path+"."+original.Type().Field(i).Name)
+		}
+	case reflect.Interface:
+		checkClonedSlices(t, original.Elem(), clone.Elem(), original.Elem().Type().Name())
+	case reflect.Slice:
+		if original.Len() == 0 {
+			t.Fatalf("add a nonempty %s to the clone test", path)
+		}
+		if original.Pointer() == clone.Pointer() {
+			t.Errorf("Clone shares %s with the original", path)
+		}
+		for i := 0; i < original.Len(); i++ {
+			checkClonedSlices(t, original.Index(i), clone.Index(i), path+"[]")
+		}
+	case reflect.Int, reflect.String:
+		// Value fields have no mutable data to share.
+	default:
+		t.Fatalf("extend the clone test to check %s (%s)", path, original.Type())
 	}
 }

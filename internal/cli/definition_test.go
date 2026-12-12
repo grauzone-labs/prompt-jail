@@ -11,8 +11,10 @@ import (
 // type of step is until newPreviewStep learns about it.
 type laterStep struct{}
 
-func (laterStep) Type() string   { return "snap" }
-func (laterStep) FreeForm() bool { return false }
+func (laterStep) Type() string             { return "snap" }
+func (laterStep) FreeForm() bool           { return false }
+func (s laterStep) Clone() definition.Step { return s }
+func (laterStep) RequiredFiles() []string  { return nil }
 
 // A step that the preview shows without saying what it does would look
 // harmless. The definitions of the program hold no such step, so the

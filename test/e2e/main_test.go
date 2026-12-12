@@ -31,7 +31,8 @@ const (
 	hostileVersion = "v9\x1b[31m\u202e\u0085\x7f"
 )
 
-// The tests run three builds of the programs, each with a pjail alias.
+// TestMain prepares three shared builds, each with a pjail alias.
+// Tests that need a specific catalogue server build their own CLI.
 var (
 	// releaseBuild is stamped with releaseVersion, the way a release is built.
 	releaseBuild string
@@ -42,7 +43,7 @@ var (
 	hostileBuild string
 )
 
-// builds lists every build: its name, where its folder is kept, and its
+// builds lists each shared build: its name, where its folder is kept, and its
 // build flags.
 var builds = []struct {
 	name   string
@@ -85,9 +86,9 @@ func buildAndRun(m *testing.M) int {
 // program.
 //
 // Go records what a test looks at only while tests run, not during the
-// builds in TestMain. Every test that runs the program does so through
-// runWithStdout, which therefore calls this; a test that looks at the
-// repository or at the build without running the program calls it itself.
+// builds in TestMain. runWithStdout calls watchSources for tests that use
+// it. Tests that inspect the repository or invoke the program another way,
+// such as through the publication check in Bash, call it themselves.
 var watchSources = sync.OnceValue(func() error { return watch(repositoryRoot) })
 
 // watch looks at every file below root, without Git's own files.
