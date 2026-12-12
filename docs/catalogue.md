@@ -11,7 +11,7 @@ Both commands show the catalogue version and source. Neither command lists tools
 
 The **embedded baseline** is the signed catalogue included in the CLI.
 
-- A **source build** always reads the baseline. Its heading says `no catalogue server configured`. The repository ships an empty baseline, so both lists are empty. [Try a nonempty catalogue locally](#try-a-download-with-go).
+- A **source build** always reads the baseline. Its heading says `no catalogue server configured`. The repository ships an empty baseline, so both lists are empty.
 - A **configured build** includes a server URL, a trusted public key and a signed baseline. By default, each list command downloads the full catalogue.
 
 The optional `--offline` flag skips the download and reads the baseline. Use `prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
@@ -86,7 +86,7 @@ Connection, TLS and headers each have a five-second limit. The full request, inc
 
 ## Limits of verification
 
-A signed download must have a higher version than the baseline or match its document byte for byte at the same version. The CLI keeps no history. With baseline version 1, a server can send signed version 2 even after you saw version 3. Blocking the connection can force fallback to version 1. Either can hide a security fix.
+The CLI rejects downloads older than the embedded baseline. At the same version, the signed document must match the baseline document byte for byte. The CLI keeps no history. With baseline version 1, a server can send signed version 2 even after you saw version 3. Blocking the connection can force fallback to version 1. Either can hide a security fix.
 
 Changing the trusted key requires a new CLI with a matching baseline.
 
@@ -94,6 +94,7 @@ Changing the trusted key requires a new CLI with a matching baseline.
 
 ## For maintainers
 
+- To try a nonempty catalogue in a repository checkout, [run the local Go test](#try-a-download-with-go).
 - To diagnose a configured build, [verify the baseline offline](#check-the-signed-catalogue-offline), then [check the download](#check-the-download).
 - To publish a revision or configure a new CLI, [start with the signing instructions](#sign-a-catalogue-and-build-the-cli).
 - To update the repository copy, [replace the source baseline](../README.md#replace-the-source-baseline).
@@ -143,7 +144,7 @@ One signature covers the document, including each [definition](definitions.md) a
 
 Set `catalogue_dir` to an absolute path outside the repository. Use a private directory. Save the example as `document.json` there and set `catalogue_url` to the direct HTTPS URL for `catalogue.json` (HTTP 200, no redirects).
 
-Use a dedicated ECDSA P-256 key. Anyone who can sign arbitrary documents with it can sign a catalogue. For a new key, run `cosign generate-key-pair` in a separate empty private directory outside the repository. Keep `cosign.key` there, password-protected. For existing keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
+Use a dedicated ECDSA P-256 key. The `purpose` field identifies the document as a catalogue, but anyone with access to the signing key can set that field. For a new key, run `cosign generate-key-pair` in a separate empty private directory outside the repository. Keep `cosign.key` there, password-protected. For existing keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
 
 #### Sign a new revision
 

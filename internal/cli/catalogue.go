@@ -70,8 +70,9 @@ catalogue unless you use --offline.
 
 If no reply arrives from the server or proxy, the CLI warns and shows
 the baseline, which may be out of date ("fallback": true in JSON).
-Certificate failures, HTTP errors, redirects and invalid or incomplete
-downloads stop the command.
+The command stops if it cannot complete the exchange for another reason,
+if the certificate check fails or if it receives an HTTP error, a redirect
+or an invalid or incomplete download.
 
 Troubleshooting
 %s`, kind, catalogueGuide),

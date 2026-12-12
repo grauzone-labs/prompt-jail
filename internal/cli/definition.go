@@ -151,13 +151,13 @@ func unreadableDefinition(path string, err error) error {
 	return fmt.Errorf("cannot read the definition %q: %w", path, err)
 }
 
-// invalidDefinition reports the problems of the file at path, the first
-// problemsShown of them line by line.
+// invalidDefinition identifies the file that failed validation.
 func invalidDefinition(path string, problems []definition.Problem) error {
 	summary := fmt.Sprintf("%q is not a valid definition (%s reported):", path, counted(len(problems), "problem"))
 	return definitionProblems(summary, problems)
 }
 
+// definitionProblems lists up to problemsShown problems and counts the rest.
 func definitionProblems(summary string, problems []definition.Problem) *detailedError {
 	var details []string
 	for i, problem := range problems {
