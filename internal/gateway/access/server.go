@@ -140,10 +140,16 @@ func Start(config Config, reserved Reservations, history *RouteHistory) (*Server
 	}
 	s.listener = limitConnections(listener, s.endpoints.AgentContainer)
 	go func() {
-		defer close(s.done)
-		if err := s.http.Serve(s.listener); !errors.Is(err, http.ErrServerClosed) {
+		err := s.http.Serve(s.listener)
+		// Serialize termination with Update. Once Done is observable, even
+		// a caller that has not run Close cannot bind any more names.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.closed = true
+		if !errors.Is(err, http.ErrServerClosed) {
 			s.err = err
 		}
+		close(s.done)
 	}()
 	return s, nil
 }

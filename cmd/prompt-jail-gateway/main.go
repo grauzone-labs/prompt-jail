@@ -346,6 +346,10 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce inbound access: %s\n", terminal.Line(err.Error()))
 		}
 	}
+	retireInbound := func() {
+		inbound.Close()
+		inbound, inboundDone = nil, nil
+	}
 	loadInbound := func() {
 		if !g.PermitsInbound() {
 			fmt.Fprintln(stderr, "prompt-jail-gateway: network mode none keeps inbound access closed. Restart with --network-mode allowlist or --network-mode full to enable inbound access.")
@@ -398,11 +402,17 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		case <-stop:
 			return commandline.ExitOK
 		case <-reload:
+			// A listener failure and SIGHUP may be ready together. Use
+			// this signal to reopen instead of updating a stopped server.
+			select {
+			case <-inboundDone:
+				retireInbound()
+			default:
+			}
 			loadInbound()
 		case <-inboundDone:
 			reportInboundClosed(inbound.Err())
-			inbound.Close()
-			inbound, inboundDone = nil, nil
+			retireInbound()
 		case <-g.Failed():
 			if inbound != nil {
 				inbound.Close()

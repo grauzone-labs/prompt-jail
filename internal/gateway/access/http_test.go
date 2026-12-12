@@ -379,6 +379,39 @@ func TestAccessRejectsMissingRouteHistory(t *testing.T) {
 	}
 }
 
+func TestAccessStoppedListenerCannotClaimToolNames(t *testing.T) {
+	var history RouteHistory
+	cfg := testConfig()
+	server, err := Start(cfg, testReservations{}, &history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	cfg.Listen = server.Address()
+	// Simulate a listener failure before the command handles Done.
+	if err := server.listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-server.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("listener did not stop")
+	}
+
+	next := testConfig()
+	next.Routes = map[string]uint16{requestHostName: 8080}
+	if err := server.Update(next); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("update after listener failure = %v, want net.ErrClosed", err)
+	}
+	server.Close()
+	cfg.Routes = map[string]uint16{requestHostName: 9090}
+	recovered, err := Start(cfg, testReservations{}, &history)
+	if err != nil {
+		t.Fatalf("recovery rejected a name that was never served: %v", err)
+	}
+	recovered.Close()
+}
+
 func TestAccessKeepsToolNamesAcrossListenerRestarts(t *testing.T) {
 	var history RouteHistory
 	cfg := testConfig()
