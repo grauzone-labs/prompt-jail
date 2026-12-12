@@ -1,6 +1,7 @@
 package catalogue
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -137,7 +138,7 @@ func (f catalogueRoundTrip) RoundTrip(req *http.Request) (*http.Response, error)
 }
 
 func testClient(serverURL string, transport http.RoundTripper) client {
-	return client{server: &server{URL: serverURL, PublicKey: sourcePublicKey}, baseline: baseline, transport: transport}
+	return client{server: &server{URL: serverURL, PublicKey: sourcePublicKey}, baseline: baseline, transport: transport, options: Options{AllowFallback: true}}
 }
 
 func TestCatalogueRejectsInvalidBuildSettingsEvenOffline(t *testing.T) {
@@ -152,7 +153,7 @@ func TestCatalogueRejectsInvalidBuildSettingsEvenOffline(t *testing.T) {
 		{"https://user@catalogue.invalid/", sourcePublicKey, "catalogue server URL"},
 		{"https://catalogue.invalid/#fragment", sourcePublicKey, "catalogue server URL"},
 	} {
-		c := client{server: &server{URL: tc.serverURL, PublicKey: tc.key}, baseline: baseline, offline: true}
+		c := client{server: &server{URL: tc.serverURL, PublicKey: tc.key}, baseline: baseline, options: Options{Offline: true}}
 		if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("load with URL %q returned %v, want an error about %s", tc.serverURL, err, tc.want)
 		}
@@ -168,6 +169,20 @@ func TestCatalogueCancellationDoesNotSuggestRetry(t *testing.T) {
 	}))
 	if _, err := c.load(ctx); err != context.Canceled {
 		t.Fatalf("got %v, want plain cancellation", err)
+	}
+}
+
+func TestCatalogueRequiresOptInForAutomaticFallback(t *testing.T) {
+	c := client{
+		server:   &server{URL: "https://catalogue.invalid/", PublicKey: sourcePublicKey},
+		baseline: baseline,
+		transport: catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+		}),
+	}
+	r, err := c.load(t.Context())
+	if !errors.Is(err, ErrRemote) || r.Source() == Fallback {
+		t.Fatalf("got %q, %v, want a download error without automatic fallback", r.Source(), err)
 	}
 }
 
@@ -197,7 +212,7 @@ func TestCatalogueHeaderDeadlineDoesNotHideRejections(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
-					<-req.Context().Done()
+					time.Sleep(phaseTimeout)
 					if tc.err != nil {
 						return nil, tc.err
 					}
@@ -265,9 +280,11 @@ func (b *slowBody) Read(buf []byte) (int, error) {
 	return b.reader.Read(buf)
 }
 
-func TestCatalogueSlowBody(t *testing.T) {
+func TestCatalogueCanReadABodyWhenHeadersArriveAtTheDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+			time.Sleep(phaseTimeout)
+			synctest.Wait()
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(&slowBody{ctx: req.Context()})}, nil
 		}))
 		revision, err := c.load(t.Context())
@@ -277,37 +294,51 @@ func TestCatalogueSlowBody(t *testing.T) {
 	})
 }
 
-func TestCatalogueRequestDeadline(t *testing.T) {
-	for _, phase := range []string{"before headers", "during body"} {
-		t.Run(phase, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
-					if phase == "before headers" {
-						<-req.Context().Done()
-						return nil, req.Context().Err()
-					}
-					body := io.MultiReader(strings.NewReader("{"), stalledBody{req.Context()})
-					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
-				}))
-				start := time.Now()
-				revision, err := c.load(t.Context())
-				want := time.Minute
-				if phase == "before headers" {
-					want = 5 * time.Second
+func TestCatalogueFallsBackAfterWaitingForHeaders(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Exercise the real transport timeout with a simulated clock.
+		// The peer reads the request but never writes response headers.
+		transport := newTransport(nil)
+		transport.Proxy = nil
+		transport.DialTLSContext = func(context.Context, string, string) (net.Conn, error) {
+			conn, peer := net.Pipe()
+			go func() {
+				defer peer.Close()
+				if _, err := http.ReadRequest(bufio.NewReader(peer)); err != nil {
+					t.Errorf("reading request: %v", err)
+					return
 				}
-				if elapsed := time.Since(start); elapsed != want {
-					t.Fatalf("deadline after %v, want %v", elapsed, want)
-				}
-				if phase == "before headers" {
-					if err != nil || revision.Source() != Fallback {
-						t.Fatalf("got source %q, error %v, want the baseline", revision.Source(), err)
-					}
-				} else if err == nil || !strings.Contains(err.Error(), "complete catalogue response") {
-					t.Fatalf("got %v, want an incomplete response error", err)
-				}
-			})
-		})
-	}
+				_, _ = io.Copy(io.Discard, peer)
+			}()
+			return conn, nil
+		}
+		c := testClient("https://catalogue.invalid/", transport)
+		start := time.Now()
+		revision, err := c.load(t.Context())
+		if elapsed := time.Since(start); elapsed != 5*time.Second {
+			t.Fatalf("header deadline after %v, want five seconds", elapsed)
+		}
+		if err != nil || revision.Source() != Fallback {
+			t.Fatalf("got source %q, error %v, want the baseline", revision.Source(), err)
+		}
+	})
+}
+
+func TestCatalogueFailsOnAStalledResponseBody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+			body := io.MultiReader(strings.NewReader("{"), stalledBody{req.Context()})
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+		}))
+		start := time.Now()
+		_, err := c.load(t.Context())
+		if elapsed := time.Since(start); elapsed != time.Minute {
+			t.Fatalf("request deadline after %v, want one minute", elapsed)
+		}
+		if err == nil || !strings.Contains(err.Error(), "complete catalogue response") {
+			t.Fatalf("got %v, want an incomplete response error", err)
+		}
+	})
 }
 
 func TestCatalogueLimitsTheDecompressedResponse(t *testing.T) {

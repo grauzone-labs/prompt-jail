@@ -1,7 +1,6 @@
 package cli
 
 import (
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -20,7 +19,8 @@ func newAgentCommand(options *globalOptions) *cobra.Command {
 		Short: "Commands about AI coding agents",
 		Long: `An agent is an AI coding program that runs in a sandbox.
 
-Use agent list --available to see the catalogue. This command does not list installed agents.`,
+Use agent list --available to see the catalogue. This command does not
+list installed agents.`,
 		Example: "  prompt-jail agent list --available",
 	})
 	list := newCatalogueListCommand(options, definition.KindAgent, "list --available")
@@ -52,11 +52,11 @@ func newModuleCommand(options *globalOptions) *cobra.Command {
 	return cmd
 }
 
-func newCatalogueListCommand(options *globalOptions, kind definition.Kind, syntax string) *cobra.Command {
-	example := fmt.Sprintf("  prompt-jail %s %s", kind, syntax)
-	var loadOptions catalogue.Options
+func newCatalogueListCommand(options *globalOptions, kind definition.Kind, usePrefix string) *cobra.Command {
+	example := fmt.Sprintf("  prompt-jail %s %s", kind, usePrefix)
+	loadOptions := catalogue.Options{AllowFallback: true}
 	list := readOnly(&cobra.Command{
-		Use:   syntax + " [options]",
+		Use:   usePrefix + " [options]",
 		Short: fmt.Sprintf("List %ss available in the catalogue", kind),
 		Long: fmt.Sprintf(`List %ss from the verified catalogue of component definitions.
 
@@ -66,15 +66,16 @@ program (the embedded baseline). Builds without a catalogue server always
 use this copy.
 
 The command warns on stderr and uses the baseline if the server or proxy
-is unreachable, the connection closes or resets before a reply, or the
-response headers take over five seconds. The same applies to HTTP 5xx
-from the server or 502, 503 or 504 from a proxy opening the connection.
+is unreachable or the connection closes, resets or times out before a
+reply. Connecting, negotiating TLS and waiting for headers each have a
+five-second limit. HTTP 5xx from the server or 502, 503 or 504 from a
+proxy opening the connection also trigger fallback.
 
 A certificate error, proxy denial, redirect, HTTP 4xx or incomplete
-response body stops the command with exit code 1. The entire
-request has a one-minute limit. Verification failures also stop the command,
+response body stops the command with exit code 1. The request has a
+one-minute limit. Verification failures also stop the command,
 including a version older than the baseline or different content at the
-same version. See docs/catalogue.md for details.
+same version.
 
 With --output json, the result has "source", "catalogue_version",
 "server_configured", "fallback" and "%ss". Only an automatic fallback
@@ -85,10 +86,19 @@ sets "fallback" to true.`, kind, kind, kind),
 			if err != nil {
 				return catalogueError(err)
 			}
-			if revision.Source() == catalogue.Fallback {
+			info := catalogueInfoFor(revision)
+			if info.Fallback {
 				printWarning(cmd.ErrOrStderr(), "the catalogue server is unavailable. Using the embedded baseline, which may be out of date.")
 			}
-			return options.print(cmd.OutOrStdout(), newCatalogueListResult(kind, revision))
+			items := listComponents(revision, kind)
+			switch kind {
+			case definition.KindAgent:
+				return options.print(cmd.OutOrStdout(), agentListResult{info, items})
+			case definition.KindModule:
+				return options.print(cmd.OutOrStdout(), moduleListResult{info, items})
+			default:
+				return fmt.Errorf("cannot list catalogue components of kind %q", kind)
+			}
 		},
 	})
 	list.Flags().BoolVar(&loadOptions.Offline, "offline", false, "Use the embedded baseline without contacting the catalogue server")
@@ -117,62 +127,67 @@ type listedComponent struct {
 	Description string `json:"description"`
 }
 
-type catalogueListResult struct {
-	source     catalogue.Source
-	version    uint64
-	kind       definition.Kind
-	components []listedComponent
+type catalogueInfo struct {
+	Source           string `json:"source"`
+	CatalogueVersion uint64 `json:"catalogue_version"`
+	ServerConfigured bool   `json:"server_configured"`
+	Fallback         bool   `json:"fallback"`
 }
 
-func newCatalogueListResult(kind definition.Kind, revision catalogue.Revision) catalogueListResult {
-	r := catalogueListResult{
-		source: revision.Source(), version: revision.Version(), kind: kind,
+func catalogueInfoFor(revision catalogue.Revision) catalogueInfo {
+	source := revision.Source()
+	info := catalogueInfo{
+		Source:           "embedded",
+		CatalogueVersion: revision.Version(),
+		ServerConfigured: source != catalogue.Unconfigured,
+		Fallback:         source == catalogue.Fallback,
 	}
-	for _, item := range revision.List(kind) {
-		r.components = append(r.components, listedComponent(item))
+	if source == catalogue.Remote {
+		info.Source = "remote"
 	}
-	return r
+	return info
 }
 
-// MarshalJSON names the list after its kind ("agents" or "modules").
-// JSON v2 writes an empty slice as [], including for an empty baseline.
-func (r catalogueListResult) MarshalJSON() ([]byte, error) {
-	source := "embedded"
-	if r.source == catalogue.Remote {
-		source = "remote"
+func listComponents(revision catalogue.Revision, kind definition.Kind) []listedComponent {
+	items := revision.List(kind)
+	list := make([]listedComponent, len(items))
+	for i, item := range items {
+		list[i] = listedComponent(item)
 	}
-	return json.Marshal(struct {
-		Source           string                       `json:"source"`
-		CatalogueVersion uint64                       `json:"catalogue_version"`
-		ServerConfigured bool                         `json:"server_configured"`
-		Fallback         bool                         `json:"fallback"`
-		List             map[string][]listedComponent `json:",embed"`
-	}{
-		Source:           source,
-		CatalogueVersion: r.version,
-		ServerConfigured: r.source != catalogue.Unconfigured,
-		Fallback:         r.source == catalogue.Fallback,
-		List:             map[string][]listedComponent{string(r.kind) + "s": r.components},
-	})
+	return list
 }
 
-func (r catalogueListResult) text() string {
+type agentListResult struct {
+	catalogueInfo
+	Agents []listedComponent `json:"agents"`
+}
+
+func (r agentListResult) text() string { return r.listText("agents", r.Agents) }
+
+type moduleListResult struct {
+	catalogueInfo
+	Modules []listedComponent `json:"modules"`
+}
+
+func (r moduleListResult) text() string { return r.listText("modules", r.Modules) }
+
+func (r catalogueInfo) listText(kind string, components []listedComponent) string {
 	var b strings.Builder
 	source := "verified download from the catalogue server"
-	if r.source != catalogue.Remote {
+	if r.Source == "embedded" {
 		source = "embedded baseline"
 	}
-	fmt.Fprintf(&b, "Catalogue version %d (%s)\n\n", r.version, source)
-	if len(r.components) == 0 {
-		fmt.Fprintf(&b, "No %ss in this catalogue.", r.kind)
-		if r.source == catalogue.Unconfigured {
+	fmt.Fprintf(&b, "Catalogue version %d (%s)\n\n", r.CatalogueVersion, source)
+	if len(components) == 0 {
+		fmt.Fprintf(&b, "No %s in this catalogue.", kind)
+		if !r.ServerConfigured {
 			b.WriteString("\nThis build has no catalogue server configured and lists only the embedded baseline.")
 		}
 		return b.String()
 	}
 	table := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(table, "NAME\tVERSION\tDESCRIPTION")
-	for _, c := range r.components {
+	for _, c := range components {
 		fmt.Fprintf(table, "%s\t%s\t%s\n", terminal.Line(c.Name), terminal.Line(c.Version), terminal.Line(c.Description))
 	}
 	table.Flush()

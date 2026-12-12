@@ -74,6 +74,16 @@ type Definition struct {
 	listedRuntimeHosts []string
 }
 
+// RequiredFiles lists the relative paths that typed steps read from the
+// definition folder, sorted by name and with each path listed once.
+func (d *Definition) RequiredFiles() []string {
+	var paths []string
+	for _, step := range d.Steps {
+		paths = append(paths, step.RequiredFiles()...)
+	}
+	return sortedOnce(paths)
+}
+
 // Clone makes an independent copy of a definition returned by Parse.
 func (d *Definition) Clone() *Definition {
 	if d == nil {

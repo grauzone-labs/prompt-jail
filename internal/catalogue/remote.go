@@ -16,7 +16,7 @@ import (
 
 const (
 	maxDownload    = 16 << 20 // 16 MiB for the signed catalogue and its bundle
-	headerTimeout  = 5 * time.Second
+	phaseTimeout   = 5 * time.Second
 	requestTimeout = time.Minute
 )
 
@@ -26,9 +26,7 @@ var ErrConnection = errors.New("the catalogue connection failed before the serve
 var errUnavailable = errors.New("catalogue server is unavailable")
 
 func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, error) {
-	requestCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, c.server.URL, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.server.URL, nil)
 	if err != nil {
 		return Revision{}, errors.New("catalogue server URL is invalid")
 	}
@@ -45,15 +43,9 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 		},
 	}
 	defer httpClient.CloseIdleConnections()
-	// Bound the wait for a connection and headers separately so an offline
-	// workstation need not wait for the full download deadline.
-	waitForHeaders := time.AfterFunc(headerTimeout, cancel)
 	response, err := httpClient.Do(request)
-	// A rejection can arrive just as the timer fires. Only classify the
-	// timer's cancellation as an outage. Always handle an actual response.
-	timedOut := !waitForHeaders.Stop()
 	if err != nil {
-		return Revision{}, connectionError(err, timedOut)
+		return Revision{}, connectionError(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 500 && response.StatusCode < 600 {
@@ -69,14 +61,15 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 	return verifyAndParse(body, key)
 }
 
-// Only used before receiving headers. Never include a server URL or
-// proxy credentials from a network error in the diagnostic.
-func connectionError(err error, timedOut bool) error {
+// connectionError reports a failure before headers arrive without exposing
+// the server URL or proxy credentials.
+func connectionError(err error) error {
 	var certificate *tls.CertificateVerificationError
 	if errors.As(err, &certificate) {
 		return errors.New("could not verify the TLS certificate for the catalogue connection")
 	}
-	if errors.Is(err, errUnavailable) || (timedOut && errors.Is(err, context.Canceled)) ||
+	var network net.Error
+	if errors.Is(err, errUnavailable) || (errors.As(err, &network) && network.Timeout()) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
 		return errUnavailable
 	}
@@ -85,7 +78,7 @@ func connectionError(err error, timedOut bool) error {
 
 func newTransport(resolver *net.Resolver) *http.Transport {
 	// net/http may let a pending dial outlive the request.
-	dialer := net.Dialer{Timeout: headerTimeout, Resolver: resolver}
+	dialer := net.Dialer{Timeout: phaseTimeout, Resolver: resolver}
 	return &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		// Mark failed DNS lookups and TCP connections to either the server
@@ -97,13 +90,17 @@ func newTransport(resolver *net.Resolver) *http.Transport {
 			}
 			return conn, nil
 		},
+		// Let the transport end the header deadline as soon as it gets
+		// the headers. Cancelling the request would also stop the body.
+		ResponseHeaderTimeout:  phaseTimeout,
+		TLSHandshakeTimeout:    phaseTimeout,
 		ForceAttemptHTTP2:      true,
 		OnProxyConnectResponse: checkProxyConnection,
 	}
 }
 
-// This hook sees only the proxy's reply to CONNECT. Treat upstream
-// outages as unavailable and leave access denials as errors.
+// checkProxyConnection handles only the proxy's reply to CONNECT.
+// Upstream outages allow fallback. Access denials remain errors.
 func checkProxyConnection(_ context.Context, _ *url.URL, _ *http.Request, response *http.Response) error {
 	switch response.StatusCode {
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
