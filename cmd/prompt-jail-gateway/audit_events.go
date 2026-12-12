@@ -36,7 +36,13 @@ func openAuditEvents(path string) (*auditEventFile, error) {
 		}
 		return nil, problem
 	}
-	if err := checkAuditFile(file, original); err != nil {
+	// Lock before taking the size used for the tail check. A previous
+	// writer may have appended a fragment just before releasing its lock.
+	err = lockAuditFile(file)
+	if err == nil {
+		err = checkAuditFile(file, original)
+	}
+	if err != nil {
 		file.Close()
 		return nil, err
 	}

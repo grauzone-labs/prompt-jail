@@ -87,7 +87,10 @@ and gateway.docker.internal. It refuses localhost and its subdomains.
 At startup the gateway describes its outbound access and where it listens.
 With --audit-events, it appends outbound audit events (host names and
 timestamps) to a readable, writable file up to 16 MiB. A nonempty file
-must end with a newline.
+must end with a newline. Give each gateway its own file. On Unix except
+AIX, the gateway requires an exclusive advisory lock. Startup fails if
+the file is locked or the filesystem lacks flock support. On AIX and
+non-Unix systems, the gateway skips locking.
 
 Without that option, full mode writes outbound audit events to stderr and
 allowlist writes no events. Keep reading stderr when it carries events.

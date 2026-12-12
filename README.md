@@ -215,7 +215,11 @@ curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.c
 
 In `full` mode without `--audit-events`, the gateway writes outbound audit events to stderr. Each event contains a host name and a UTC timestamp. The gateway writes it before any lookup or dial. For a workstation service, it records the service's internal name. Without `--audit-events`, `allowlist` produces no events. The `none` mode produces no outbound events.
 
-In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. The gateway needs read access to check the final byte and write access to append. Creating a new file also requires write access to its directory. At startup the gateway refuses a nonempty file that lacks a final newline, so a new event cannot join an incomplete record. If a file write fails or would take the file above 16 MiB, the gateway closes its listeners, reports the error on stderr and exits with code 1. Move a full or incomplete file aside before restarting.
+In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. The gateway needs read access to check the final byte and write access to append. Creating a new file also requires write access to its directory. Give each gateway its own file.
+
+On Unix except AIX, the gateway holds an exclusive advisory lock until it closes the file. If another gateway holds the lock, startup fails immediately. Use a filesystem that supports `flock`. On AIX and non-Unix systems, including Windows, the gateway skips locking. On every platform, keep other programs from writing to the file while the gateway runs.
+
+At startup the gateway refuses a nonempty file that lacks a final newline, so a new event cannot join an incomplete record. If a file write fails or would take the file above 16 MiB, the gateway closes its listeners, reports the error on stderr and exits with code 1. Move a full or incomplete file aside before restarting.
 
 In `full` mode without `--audit-events`, keep reading stderr. Only in this configuration does the gateway limit each write to stderr, including diagnostics, to one second.
 
