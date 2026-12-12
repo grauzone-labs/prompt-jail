@@ -430,6 +430,25 @@ func TestAccessBoundsToolNameHistoryWithoutEviction(t *testing.T) {
 	}
 }
 
+func TestAccessReportsFirstConflictingToolNameConsistently(t *testing.T) {
+	config := testConfig()
+	config.Routes = map[string]uint16{
+		"alpha.localhost": 8000, "beta.localhost": 8001, "zulu.localhost": 8002,
+	}
+	server := listenAccess(t, config)
+	config.Routes = map[string]uint16{
+		"alpha.localhost": 8000, "beta.localhost.": 9001, "ZULU.localhost": 9002,
+	}
+	// The first name is unchanged. Of the two conflicts, beta sorts
+	// first after normalization, regardless of Go's map iteration order.
+	for attempt := range 32 {
+		err := server.Update(config)
+		if err == nil || !strings.Contains(err.Error(), `access route "beta.localhost"`) {
+			t.Fatalf("attempt %d: got %v, want the conflict for beta.localhost", attempt+1, err)
+		}
+	}
+}
+
 func TestAccessRetargetDiagnosticNamesTheHostButHidesTheToken(t *testing.T) {
 	config := testConfig()
 	config.Token = "MixedCaseSecretForTheToolWithAtLeast32Chars"
