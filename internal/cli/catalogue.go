@@ -60,7 +60,8 @@ func newCatalogueListCommand(options *globalOptions, kind definition.Kind, listU
 		Args:  noArguments,
 		Short: fmt.Sprintf("List %ss available in the catalogue", kind),
 		Long: fmt.Sprintf(`List available %ss from the verified catalogue.
-A source build always reads the signed copy in the CLI (embedded baseline).
+A source build shows "no catalogue server configured" in the list heading.
+It always reads the signed copy in the CLI (embedded baseline).
 A configured build downloads the whole catalogue unless you use --offline.
 If the server or proxy is unreachable, the CLI warns and shows the baseline,
 which may be out of date ("fallback": true in JSON).

@@ -1,14 +1,17 @@
 # Catalogue
 
-Run `prompt-jail agent list --available` or `prompt-jail module list` without a sandbox. Both show the catalogue version and source. Maintainers can [sign a catalogue and build the CLI](#sign-a-catalogue-and-build-the-cli).
+The catalogue is a signed collection of [definitions](definitions.md) that describe software for a sandbox. You can browse it without creating a sandbox or installing anything.
 
-Neither command lists tools. If you have a tool's local YAML file, [preview its definition](definitions.md#preview-a-definition).
+- `prompt-jail agent list --available` lists AI coding agents.
+- `prompt-jail module list` lists modules, ready-made sets of software for a task.
+
+Both commands show the catalogue version and source. Neither command lists tools. If you have a tool's local YAML file, [preview its definition](definitions.md#preview-a-definition).
 
 ## Where the catalogue comes from
 
 The **embedded baseline** is the signed catalogue in the binary. Use `prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
 
-- A **source build** always reads the baseline. Its heading says `no catalogue server configured`. The repository ships an empty baseline. [Try a nonempty catalogue locally](#try-a-download-with-go).
+- A **source build** always reads the baseline. Its heading says `no catalogue server configured`. The repository ships an empty baseline, so both lists are empty. [Try a nonempty catalogue locally](#try-a-download-with-go).
 - A **configured build** includes a server URL, a trusted public key and a signed baseline. Each list downloads the full catalogue unless you use `--offline`.
 
 ## Reading JSON output
@@ -37,7 +40,7 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 
 **Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors). Ask whoever supplied your CLI for the catalogue publisher's contact details.
 
-Search for the text after `catalogue download failed`, omitting any HTTP code. Retry later for HTTP 5xx from the server or proxy.
+For network errors, match the text after `catalogue download failed` to the table. Omit the HTTP code. Retry later for HTTP 5xx from the server or proxy.
 
 | Message | What to do |
 | --- | --- |
@@ -49,11 +52,13 @@ Search for the text after `catalogue download failed`, omitting any HTTP code. R
 
 ### Rejected catalogues
 
-For `invalid embedded baseline`, see [build errors](#build-errors). For a rejected download, use `--offline` and send the error and `prompt-jail version` output to the publisher.
+For `invalid embedded baseline`, see [build errors](#build-errors). For a rejected download, use `--offline` and send the error and `prompt-jail version` output to the publisher. Version numbers below are examples.
 
 - `catalogue must use schema 1` means the publisher needs to correct the schema.
 - For `unsupported catalogue schema`, request a compatible CLI or ask the publisher to keep serving schema 1.
-- Other rejections include `catalogue signature rejected`, `signed catalogue is missing or malformed`, missing or extra files, conflicting versions and `signed catalogue exceeds the 16 MiB limit` after decompression.
+- `downloaded catalogue version 1 is older than embedded version 2` or `downloaded catalogue differs from the embedded baseline at version 2` means the download failed the [version check](#limits-of-verification).
+- `catalogue purpose must be prompt-jail/catalogue` or a `catalogue document` error with a `byte offset` points to a problem in the signed JSON.
+- Other rejections include `catalogue signature rejected`, `signed catalogue is missing or malformed`, missing or extra files and `signed catalogue exceeds the 16 MiB limit`.
 
 ### Build errors
 
@@ -69,7 +74,13 @@ A signed download must have a higher version than the baseline or match its docu
 
 Changing the trusted key requires [a new build with a matching baseline](#sign-a-catalogue-and-build-the-cli).
 
-## Try a download with Go
+---
+
+## For maintainers
+
+The steps below test downloads locally or [build a CLI with a catalogue server](#sign-a-catalogue-and-build-the-cli). You can skip them if you only want to browse the catalogue.
+
+### Try a download with Go
 
 With [Go and project dependencies](../README.md#build), run this local HTTPS test from the repository root.
 
@@ -83,11 +94,11 @@ go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$'
 | `explicit_offline` | Version 2 lists `offline-agent` and `offline-module` without a request. |
 | `fallback` | After the server stops, version 2 appears with a warning and `"fallback":true`. |
 
-## Sign a catalogue and build the CLI
+### Sign a catalogue and build the CLI
 
 Maintainers need Bash on Linux with Go, jq 1.7 (decimal support), OpenSSL 3 and Cosign 3.1.6. Run commands from the repository root and stop on failure.
 
-### Catalogue document
+#### Catalogue document
 
 Use UTF-8 JSON with the purpose and schema shown below, a positive integer version and a definitions array. The CLI rejects unknown fields, duplicate keys and repeated kind/name pairs.
 
@@ -114,7 +125,7 @@ Set `catalogue_dir` to an absolute path outside the repository. Use a private di
 
 Use a dedicated ECDSA P-256 key. Anyone who can sign arbitrary documents with it can sign a catalogue. For a new key, run `cosign generate-key-pair` in a separate empty private directory outside the repository. Keep `cosign.key` there, password-protected. For existing keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
 
-### Sign a new revision
+#### Sign a new revision
 
 Skip if you already have the signed `catalogue.json`. Set `signing_dir` to the absolute directory path for `cosign.key` and `previous_version` to the highest version published or shipped (0 initially). The new version must be higher.
 
@@ -136,9 +147,9 @@ Cosign writes the signature and digest to `bundle.json` (Sigstore bundle format 
 )
 ```
 
-Applying `@base64` to the whole document encodes file contents twice. The 16 MiB limit after decompression leaves less than 9 MiB for raw files.
+Applying `@base64` to the whole document encodes file contents twice. The 16 MiB limit on the decompressed HTTP response leaves less than 9 MiB for raw files.
 
-### Check the signed catalogue offline
+#### Check the signed catalogue offline
 
 Check size and signature. The Go overlay (`overlay.json`) substitutes your baseline and settings without editing repository files. `-require-catalogue-server` rejects `null` in `server.json`.
 
@@ -166,7 +177,7 @@ If the check fails, inspect `server.json` for a direct HTTPS URL without credent
 
 Build the CLI once and whenever the embedded URL, key or baseline changes. For routine publication, skip to [Check the download](#check-the-download).
 
-### Build a new CLI
+#### Build a new CLI
 
 Choose one build command. See [Build](../README.md#build) for the `pjail` alias.
 
@@ -195,7 +206,7 @@ A version stamp alone leaves the server unconfigured. After either build, requir
 )
 ```
 
-### Check the download
+#### Check the download
 
 Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build directory off the server. Verify the downloaded version after every publication. Use your CLI's path for `bin/prompt-jail`. The check fails on fallback.
 
@@ -208,7 +219,7 @@ Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build
 )
 ```
 
-### Replace the source baseline
+#### Replace the source baseline
 
 For a source build, leave `internal/catalogue/server.json` set to `null`. Copy the signed `catalogue.json` to `internal/catalogue/baseline.json`. To change keys, print the independently trusted public key as base64-encoded DER.
 

@@ -48,6 +48,9 @@ func TestCatalogueHelpShowsOfflineExamples(t *testing.T) {
 		if got.exitCode != 0 || got.stderr != "" || !strings.Contains(got.stdout, example) {
 			t.Errorf("help for %q = %v, want example %q", command, got, example)
 		}
+		if !strings.Contains(got.stdout, "no catalogue server configured") {
+			t.Errorf("help for %q does not explain how to recognise a source build", command)
+		}
 	}
 }
 
