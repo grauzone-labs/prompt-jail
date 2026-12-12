@@ -38,7 +38,7 @@ The helper queues output without waiting for a reader. If the queue fills, the h
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The helper was told to end, stopped its services and ended. Or it showed the help or the version. |
-| `1` | The helper failed to start, for example because the services file was missing or the management address was in use. An internal error can also end the helper after services have started. |
+| `1` | The helper failed to start, for example because the services file was missing or the management address was in use. An internal error can end the helper even after services have started. The helper also returns `1` if it cannot write the help or version. |
 | `2` | The command line was not understood. Nothing ran. |
 
 ## The services file
@@ -199,7 +199,9 @@ To make sure you stop the new run, wait for `service start` to succeed and then 
 | --- | --- |
 | While the previous service process is still stopping | The stop waits for that process to end and reports its result. The pending start can still go ahead. |
 | During the restart wait | The stop reports the same state as `service list` and does not cancel the start. The state is `stopped` or `exited` with the previous exit code or signal, or `failed` with the error from the previous failed start. |
-| During the account and program checks | The stop waits for the start to finish and stops the new run if it started. A slow check does not delay `service list` or stops for other services. |
+| During the account and program checks | The stop waits for the start to finish and stops the new run if it started. |
+
+If a check hangs, a stop for that service waits without a deadline until the check returns or [shutdown begins](#during-shutdown). You can still use `service list` and stop other services.
 
 #### During shutdown
 

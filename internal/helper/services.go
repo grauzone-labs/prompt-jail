@@ -343,8 +343,9 @@ func (s *services) startLocked(service *service, prepared preparedProcess) (stat
 }
 
 // stop stops a running service and returns its final state. A stop during
-// the account and program checks waits for that start. During the restart
-// wait, a stop reports the previous state without cancelling the start.
+// the account and program checks waits without a deadline for that start
+// to finish or for shutdown to begin. During the restart wait, a stop
+// reports the previous state without cancelling the start.
 func (s *services) stop(name string) (status, error) {
 	s.mu.Lock()
 	service, err := s.find(name)

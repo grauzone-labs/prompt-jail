@@ -78,6 +78,7 @@ func TestHelpNamesEveryOptionAndShowsExamples(t *testing.T) {
 			"      --version ",
 			"Signals:\n",
 			"Exit codes:\n",
+			"  1  the helper failed to start or ended because of an internal error",
 		} {
 			if !strings.Contains(got.stdout, want) {
 				t.Errorf("%q: the help lacks %q:\n%s", args, want, got.stdout)

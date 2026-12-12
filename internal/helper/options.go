@@ -102,7 +102,8 @@ Signals:
 
 Exit codes:
   0  the helper stopped its services and ended, or showed help or version
-  1  the helper could not start, for example because a file is missing
+  1  the helper failed to start or ended because of an internal error,
+     or it could not write the help or version
   2  the command line was not understood, and nothing ran
 
 docs/helper.md in the repository of prompt-jail describes the services file,

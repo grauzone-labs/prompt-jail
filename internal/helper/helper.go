@@ -55,7 +55,7 @@ import (
 // mean.
 const (
 	exitOK      = 0
-	exitFailure = 1 // the helper could not start
+	exitFailure = 1 // startup failed, an internal error occurred or writing help or version failed
 	exitUsage   = 2 // the command line was not understood; nothing ran
 )
 
