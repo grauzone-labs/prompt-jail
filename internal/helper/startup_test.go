@@ -172,6 +172,8 @@ func TestServicesFileThatIsNotUnderstoodIsRefused(t *testing.T) {
 		{"empty", "", "the file is empty"},
 		{"not JSON", "services: []",
 			"not valid JSON in line 1: invalid character 's' looking for beginning of value"},
+		{"a literal newline inside a string", "{\"serv\nices\":[]}",
+			"not valid JSON in line 1: invalid character '\\n' in string"},
 		{"a comma too many, on the third line", "{\n\"services\": [\n{\"name\": \"database\",}\n]}",
 			"not valid JSON in line 3: invalid character '}' looking for beginning of object key string"},
 		{"cut off", `{"services":[`, "not valid JSON: the file ends in the middle"},
