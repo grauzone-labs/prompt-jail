@@ -27,7 +27,7 @@ prompt-jail-helper [options]
 | `--services <file>` | Read the services to supervise from the [services file](#the-services-file). Without the option, the helper supervises no service. |
 | `--management-listen <address>` | Serve the [management endpoint](#the-management-endpoint) on this address, such as `10.89.0.2:2222` or `[::1]:2222`. `0.0.0.0` and `[::]` are wildcard addresses. Use a specific IP to limit where the endpoint listens. Needs `--management-key`. |
 | `--management-key <file>` | Read the [management key](#the-management-key) from this file. Needs `--management-listen`. |
-| `--stop-timeout <time>` | How long a service may take to end after it was asked to. After that the helper kills it. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
+| `--stop-timeout <time>` | How long a service may take to end after it was asked to. After that the helper sends SIGKILL. The same limit applies separately when a new start waits for the previous process group to empty. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
 | `-h`, `--help` | Show the help. |
 | `--version` | Show the version. It is the version of `prompt-jail` from the same build. |
 
@@ -102,9 +102,11 @@ Before it starts a service, the helper checks that the user exists and that the 
 
 ### How a service ends
 
-To stop a service, the helper sends its process the signal SIGTERM, which asks a program to end. If the process still runs when the stop timeout is over, the helper sends SIGKILL, which ends a program at once, to the service's process group.
+To stop a service, the helper sends its process the signal SIGTERM, which asks a program to end. If the process still runs when the stop timeout is over, the helper sends SIGKILL to the service's process group. A program cannot ignore SIGKILL, but a process waiting for a disk operation can take time to disappear.
 
-When the process of a service has ended, whether on request or by itself, the service has ended. The helper then sends SIGKILL to whatever is left of the service's process group.
+When the process of a service has ended, whether on request or by itself, the service has ended. The helper then sends SIGKILL to whatever is left of the service's process group. At this point `service stop` answers and `service list` shows `stopped` or `exited` with the original exit code or signal. Shutdown also waits only for the service's own process.
+
+A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only when that group is empty. If it is already empty, there is no extra wait. Otherwise the [start request](#requests) waits up to `--stop-timeout`.
 
 A descendant that has left the service's process group, for example by starting a session of its own, can keep running after the service ends, including after a successful `service stop`. When the helper runs as the first process of the container, Linux ends any such processes that are still running when the helper exits.
 
@@ -117,7 +119,7 @@ The helper acts on these signals:
 | `SIGTERM`, `SIGINT`, `SIGPWR` | The helper begins shutdown, stops every running service and ends with exit code 0. Podman sends SIGTERM to stop a container. LXC, the container technology of Proxmox VE, sends SIGPWR to shut one down and SIGINT to restart it. |
 | `SIGHUP`, `SIGQUIT`, `SIGUSR1`, `SIGUSR2` | It passes the signal on to the process of every running service, unchanged. |
 
-During startup, the helper checks its signal queue before deciding to start each service or begin serving the management endpoint. A stop signal already in that queue prevents the next step. If a stop signal is queued after the check, that step can still go ahead. Shutdown stops any service started at that step that is still running.
+During startup the helper continues to pass signals on to running services. It keeps stop signals in a separate queue so a burst of other signals cannot crowd them out. Even if a user or program check is stuck, a stop signal begins shutdown. The helper stops the services already running and skips the rest. A check that finishes later cannot start a service. If the helper has yet to begin serving the management endpoint, it skips that step too.
 
 Only the services get time to end. When the first process of a container ends, Linux kills every process left in the container, including the agent and any processes a service left behind.
 
@@ -168,6 +170,8 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 | `service list` | Reports every declared service, in the order of the services file. | `{"services":[<service>,...]}` |
 | `service start <name>` | Starts the service, unless it runs already. | `<service>`, as it is after the start |
 | `service stop <name>` | Stops the service, if it runs, and answers when its process has ended. For a service that does not run, it changes nothing. | `<service>`, as the stop left it |
+
+If a stop is in progress, `service start` first waits for the service's own process to end. It then allows up to `--stop-timeout` for the [remaining processes in the group](#how-a-service-ends) to disappear. If any remain, the request returns exit status `1`. The service becomes `failed`, and its `error` field and the helper's log explain that processes of the previous run are still running. Try `service start` again once they have ended. If shutdown begins during the wait, the request returns exit status `4`.
 
 A result is one JSON object on one line. `<service>` is an object with these fields:
 
@@ -241,12 +245,12 @@ Thu Dec 10 20:54:41 UTC 2026
 
 If the helper ends with `address already in use`, another program has the port 2222; use another number in this command and in the next one.
 
-In a second terminal, send requests with `ssh`. The options make `ssh` use only the key from `bin/try`, and keep the helper's host key out of your own `known_hosts` file.
+In a second terminal, send requests with `ssh`. The example ignores your usual SSH configuration (`-F /dev/null`) and asks you to check an unfamiliar host key (`StrictHostKeyChecking=ask`). It uses the management key and a separate list of known hosts in `bin/try`.
 
-The first connection asks whether you trust the host key. Compare the fingerprint with the line the helper printed, then answer `yes`; `ssh` then prints a warning that it added the key, which is expected. The helper makes a new host key at every start. When you start it again, `ssh` refuses to connect and says that the host key has changed; delete `bin/try/known_hosts` then.
+On the first connection compare the fingerprint with the one the helper printed. Answer `yes` only if they match. The warning that `ssh` added the key is expected. Each time you restart the helper it makes a new host key. If you restarted it and `ssh` reports that the key changed, remove `bin/try/known_hosts` and compare the new fingerprint on the next connection. If the change was unexpected, stop and investigate.
 
 ```console
-$ alias helper='ssh -p 2222 -i bin/try/management-key -o IdentitiesOnly=yes -o UserKnownHostsFile=bin/try/known_hosts prompt-jail@127.0.0.1'
+$ alias helper='ssh -F /dev/null -o StrictHostKeyChecking=ask -o GlobalKnownHostsFile=/dev/null -p 2222 -i bin/try/management-key -o IdentitiesOnly=yes -o UserKnownHostsFile=bin/try/known_hosts prompt-jail@127.0.0.1'
 
 $ helper service list
 The authenticity of host '[127.0.0.1]:2222 ([127.0.0.1]:2222)' can't be established.
@@ -305,7 +309,7 @@ Run the helper tests on Linux `amd64` or `arm64` as your ordinary user.
 go test ./internal/helper
 ```
 
-The tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
+Most tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
 
 The main reaping and signal tests run twice, once with the helper as an ordinary process and once as process 1 of its own process namespace, as it would run in an agent container. A process namespace gives its processes their own view of process IDs, starting at 1. Linux can allow ordinary users to create one. On a system that forbids it, `go test -v ./internal/helper` shows that the process-1 runs were skipped. Set this variable to make the suite fail if those runs cannot start.
 
