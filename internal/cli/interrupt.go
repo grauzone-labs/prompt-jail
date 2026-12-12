@@ -54,9 +54,9 @@ func listenForInterrupts(stderr io.Writer, jsonOutput bool) (context.Context, fu
 // A terminal read or opening a named pipe can block even after the command
 // is cancelled. Only offload reads, never repairs. The CLI exits on return
 // from Main. If a read finishes first, propagate panics to run as usual.
-func interruptibleRead[T any](ctx context.Context, read func() (T, error)) (T, error) {
+func interruptibleRead(ctx context.Context, read func() ([]byte, error)) ([]byte, error) {
 	type response struct {
-		value      T
+		value      []byte
 		err        error
 		panicValue any
 	}
@@ -68,8 +68,7 @@ func interruptibleRead[T any](ctx context.Context, read func() (T, error)) (T, e
 	}()
 	select {
 	case <-ctx.Done():
-		var zero T
-		return zero, context.Cause(ctx)
+		return nil, context.Cause(ctx)
 	case r := <-done:
 		if r.panicValue != nil {
 			panic(r.panicValue)

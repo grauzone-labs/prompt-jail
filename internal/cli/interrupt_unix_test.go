@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/grauzone-labs/prompt-jail/internal/backend"
 )
 
@@ -26,7 +28,13 @@ func TestInterrupt(t *testing.T) {
 		name string
 		exit int
 	}{
-		{"doctor-json", 130}, {"setup-json", 130}, {"setup-term-json", 143}, {"setup-text", 130}, {"setup-twice-text", 130}, {"setup-term-twice-json", 143},
+		{"doctor-json", 130},
+		{"setup-json", 130},
+		{"setup-term-json", 143},
+		{"setup-text", 130},
+		{"setup-twice-text", 130},
+		{"setup-term-twice-json", 143},
+		{"setup-after-recheck-json", 130},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -65,6 +73,15 @@ func TestInterrupt(t *testing.T) {
 				}
 				return
 			}
+			if string(doc["shared"]) != "null" || string(doc["checks"]) != "null" {
+				t.Errorf("got findings without a recheck: %s", &stdout)
+			}
+			if tc.name == "setup-after-recheck-json" {
+				if strings.Count(string(doc["plan"]), `"outcome":"applied"`) != 3 || !strings.Contains(string(doc["error"]), preview) {
+					t.Errorf("missing completed repair outcomes or next step: %s", &stdout)
+				}
+				return
+			}
 			var steps []struct{ Outcome string }
 			if json.Unmarshal(doc["plan"], &steps) != nil || len(steps) != 3 || steps[0].Outcome != "applied" || steps[1].Outcome != "interrupted" || steps[2].Outcome != "skipped" || !strings.Contains(string(doc["error"]), preview) {
 				t.Errorf("interrupted setup: %s", &stdout)
@@ -98,10 +115,14 @@ func interruptCommand(scenario string) int {
 		args = append(args, "--output=json")
 	}
 	checks := prerequisiteChecks{}
+	late := scenario == "setup-after-recheck-json"
 	inspections := 0
 	for _, name := range []string{"first", "second", "third"} {
 		checks["podman"] = append(checks["podman"], backend.PrerequisiteCheck{Name: name, Run: func(ctx context.Context) (backend.PrerequisiteResult, error) {
 			inspections++
+			if inspections > 3 && late {
+				return backend.PrerequisiteResult{Status: backend.PrerequisiteOK, Reason: "Installed."}, nil
+			}
 			if inspections > 3 {
 				os.Exit(20)
 			}
@@ -110,6 +131,9 @@ func interruptCommand(scenario string) int {
 				return backend.PrerequisiteResult{}, ctx.Err()
 			}
 			return backend.PrerequisiteResult{Status: backend.PrerequisiteMissing, Reason: "Missing.", Fix: "Install.", Repair: &backend.PrerequisiteRepair{Source: "Example", Apply: func(ctx context.Context) error {
+				if late {
+					return nil
+				}
 				switch name {
 				case "second":
 					return interrupt(ctx)
@@ -120,5 +144,10 @@ func interruptCommand(scenario string) int {
 			}}}, nil
 		}})
 	}
-	return run(newRootCommandWithChecks(checks, prepareSetupPrompt), append([]string{command}, args...), os.Stdout, os.Stderr)
+	root := newRootCommandWithChecks(checks, prepareSetupPrompt)
+	if late {
+		// Signal between the completed action and publication of its result.
+		root.PersistentPostRun = func(cmd *cobra.Command, args []string) { interrupt(cmd.Context()) }
+	}
+	return run(root, append([]string{command}, args...), os.Stdout, os.Stderr)
 }

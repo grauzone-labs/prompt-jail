@@ -19,7 +19,7 @@ import (
 
 type prerequisiteChecks map[string][]backend.PrerequisiteCheck
 
-func newRootCommandWithChecks(checks prerequisiteChecks, preparePrompt func(io.Reader, io.Writer) bool) *cobra.Command {
+func newRootCommandWithChecks(checks prerequisiteChecks, preparePrompt promptPreparation) *cobra.Command {
 	backends := knownBackends()
 	for i := range backends {
 		backends[i].Prerequisites = checks[backends[i].Name]
@@ -81,12 +81,14 @@ func TestSetupOnlyAppliesAfterApproval(t *testing.T) {
 		name        string
 		flags       []string
 		input       string
+		jsonOutput  bool
 		interactive bool
 		wantPrompt  bool
 		wantApplied bool
 		wantCode    int
 	}{
-		{name: "dry run also wins over yes", flags: []string{"--dry-run", "--yes"}},
+		{name: "dry run also wins over yes", jsonOutput: true, flags: []string{"--dry-run", "--yes"}},
+		{name: "yes with JSON", jsonOutput: true, flags: []string{"--yes"}, wantApplied: true},
 		{name: "yes without a terminal", flags: []string{"--yes"}, wantApplied: true},
 		{name: "interactive approval", input: "Yes\n", interactive: true, wantPrompt: true, wantApplied: true},
 		{name: "interactive refusal", input: "no\n", interactive: true, wantPrompt: true, wantCode: 1},
@@ -99,7 +101,7 @@ func TestSetupOnlyAppliesAfterApproval(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			marker := filepath.Join(t.TempDir(), "installed")
 			checks := prerequisiteChecks{"podman": {filePrerequisite("Example program", marker, func() error {
-				if tc.wantPrompt && !strings.Contains(stderr.String(), "Setup plan for podman\n\nFixes\nExample program: setup can apply this fix") {
+				if !tc.jsonOutput && !strings.Contains(stderr.String(), "Setup plan for podman\n\nFixes\nExample program: setup can apply this fix") {
 					t.Error("the plan was not shown before the change")
 				}
 				if tc.wantPrompt && !strings.Contains(stderr.String(), "Apply the fixes prompt-jail can make? [y/N]") {
@@ -111,13 +113,17 @@ func TestSetupOnlyAppliesAfterApproval(t *testing.T) {
 			preparePrompt := prepareSetupPrompt
 			if tc.interactive {
 				// These test buffers stand in for the interactive terminal.
-				preparePrompt = func(in io.Reader, out io.Writer) bool { return in == input && out == &stderr }
+				preparePrompt = func(in io.Reader, out io.Writer) error {
+					if in != input || out != &stderr {
+						t.Error("wrong prompt streams")
+					}
+					return nil
+				}
 			}
 			root := newRootCommandWithChecks(checks, preparePrompt)
 			root.SetIn(input)
 			args := append([]string{"setup", "--backend", "podman"}, tc.flags...)
-			jsonOutput := len(tc.flags) > 0
-			if jsonOutput {
+			if tc.jsonOutput {
 				args = append(args, "--output=json")
 			}
 			if code := run(root, args, &stdout, &stderr); code != tc.wantCode {
@@ -138,7 +144,10 @@ func TestSetupOnlyAppliesAfterApproval(t *testing.T) {
 				}
 				return
 			}
-			if !jsonOutput {
+			if !tc.jsonOutput {
+				if !strings.Contains(stdout.String(), "Applied fix for Example program.") || !strings.Contains(stdout.String(), "Example program: OK") {
+					t.Errorf("missing final setup results: %s", &stdout)
+				}
 				return
 			}
 			if stderr.Len() != 0 {

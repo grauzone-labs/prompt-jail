@@ -18,6 +18,7 @@ type usageError struct {
 	message string
 	// helpCommand is the command line that shows the usage that applies.
 	helpCommand string
+	parseFailed bool
 }
 
 func (e *usageError) Error() string { return e.message }
@@ -46,10 +47,11 @@ func (e *detailedError) Error() string { return e.summary }
 // error of pflag, its option parser, whose messages speak of "flags" and
 // "shorthands"; prompt-jail calls them options.
 func optionError(cmd *cobra.Command, err error) error {
-	if message, known := commandline.OptionProblem(err); known {
-		return newUsageError(cmd, "%s", message)
+	message, known := commandline.OptionProblem(err)
+	if !known {
+		message = err.Error()
 	}
-	return newUsageError(cmd, "%v", err)
+	return &usageError{message: message, helpCommand: cmd.CommandPath() + " --help", parseFailed: true}
 }
 
 // rootOptionError adds usage to pflag errors that Cobra returned directly.
@@ -58,8 +60,8 @@ func rootOptionError(cmd *cobra.Command, err error) error {
 	if errors.As(err, &usage) {
 		return err
 	}
-	if message, known := commandline.OptionProblem(err); known {
-		return newUsageError(cmd, "%s", message)
+	if _, known := commandline.OptionProblem(err); known {
+		return optionError(cmd, err)
 	}
 	return err
 }
@@ -143,6 +145,48 @@ func exitCode(err error) int {
 	return commandline.ExitFailure
 }
 
+// The numeric values are private. Only the names in errorCodes are part
+// of the JSON contract (ADR 0024).
+type errorCode uint8
+
+const (
+	codeUsage errorCode = iota
+	codeCheckFailed
+	codeNoChecks
+	codeRepairFailed
+	codePrerequisitesUnmet
+	codeConfirmationRequired
+	codeCancelled
+	codeInterrupted
+	codeDefinitionInvalid
+	codeFileUnreadable
+	codeDryRunUnsupported
+	codeInternal
+)
+
+var errorCodes = [...]struct{ name, meaning string }{
+	codeUsage:                {"usage", "The command line was not understood."},
+	codeCheckFailed:          {"check_failed", "A check could not determine a prerequisite's status."},
+	codeNoChecks:             {"no_checks", "No checks are available for this selection."},
+	codeRepairFailed:         {"repair_failed", "An automatic fix failed."},
+	codePrerequisitesUnmet:   {"prerequisites_unmet", "A prerequisite still needs attention after setup."},
+	codeConfirmationRequired: {"confirmation_required", "Setup needs approval before it can apply fixes."},
+	codeCancelled:            {"cancelled", "Confirmation was declined or could not be read."},
+	codeInterrupted:          {"interrupted", "A signal stopped the command."},
+	codeDefinitionInvalid:    {"definition_invalid", "The definition has errors."},
+	codeFileUnreadable:       {"file_unreadable", "The definition file could not be read."},
+	codeDryRunUnsupported:    {"dry_run_unsupported", "The command cannot safely perform a dry run."},
+	codeInternal:             {"internal", "An unexpected error occurred or output failed."},
+}
+
+func errorCodesHelp() string {
+	var b strings.Builder
+	for _, code := range errorCodes {
+		fmt.Fprintf(&b, "\n  %-23s%s", code.name, code.meaning)
+	}
+	return b.String()
+}
+
 type failure struct {
 	Code    string   `json:"code"`
 	Message string   `json:"message"`
@@ -151,26 +195,31 @@ type failure struct {
 
 // codedError gives a failure a stable name independent of its wording.
 type codedError struct {
-	code string
+	code errorCode
 	error
 }
 
 func (e *codedError) Unwrap() error { return e.error }
 
-func withCode(code string, err error) error { return &codedError{code, err} }
+func withCode(code errorCode, err error) error { return &codedError{code, err} }
 
 func describeFailure(err error) failure {
-	problem := failure{Code: "internal", Message: err.Error(), Details: []string{}}
+	code := codeInternal
 	var interrupted *interruption
 	var coded *codedError
 	var detailed *detailedError
 	switch {
 	case errors.As(err, &interrupted):
-		problem.Code = "interrupted"
+		code = codeInterrupted
 	case exitCode(err) == commandline.ExitUsage:
-		problem.Code = "usage"
-	case errors.As(err, &coded):
-		problem.Code = coded.code
+		code = codeUsage
+	case errors.As(err, &coded) && int(coded.code) < len(errorCodes):
+		code = coded.code
+	}
+	problem := failure{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
+	// Only text reports precede the diagnostic. JSON fields have no order.
+	if code == codeCheckFailed || code == codePrerequisitesUnmet {
+		problem.Message = strings.Replace(problem.Message, " above", "", 1)
 	}
 	if errors.As(err, &detailed) {
 		problem.Details = append(problem.Details, detailed.details...)

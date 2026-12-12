@@ -103,7 +103,7 @@ A CLI built with a catalogue server URL, a trusted public key and an embedded ba
 _Avoid_: Online build
 
 **Declared hosts**:
-The host names a definition says its component needs. Build-time hosts include the hosts reached by download steps and those listed explicitly for the build container. Runtime hosts are added to the sandbox's allow-list when the component is installed.
+The host names a definition says its component needs. The build container may reach only build-time hosts. These include the hosts reached by download steps and those listed explicitly for the build. Runtime hosts are added to the sandbox's allow-list when the component is installed.
 _Avoid_: Default allow-list, required endpoints
 
 ### Configuration and state
@@ -141,8 +141,8 @@ A named, read-only inspection of a requirement shared by all backends or specifi
 _Avoid_: Probe
 
 **Repair**:
-An automatic fix a prerequisite check offers for a missing or outdated prerequisite. Setup can apply it with approval.
-_Avoid_: Manual step
+A change that `setup` can apply with approval to meet a missing or outdated prerequisite. Help calls it an automatic fix. A manual step is left to the user.
+_Avoid_: Fix (unqualified, since a fix can also be manual)
 
 **Capability**:
 Something a backend declares it can do, such as sharing a folder from the workstation. The core refuses an operation whose capability is missing.

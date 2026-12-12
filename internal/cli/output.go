@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -57,33 +58,26 @@ type failedReport struct {
 
 func (r *failedReport) Unwrap() error { return r.error }
 
-type failureDocument struct {
-	Error failure `json:"error"`
-}
-
 func printJSONFailure(stdout io.Writer, err error) error {
-	problem := failureDocument{describeFailure(err)}
-	if failed, ok := err.(*failedReport); ok {
-		// Embed the report so its fields keep their success names and types.
-		switch report := failed.report.(type) {
-		case doctorResult:
-			return printJSON(stdout, struct {
-				doctorResult
-				failureDocument
-			}{report, problem})
-		case setupPlan:
-			return printJSON(stdout, struct {
-				setupPlan
-				failureDocument
-			}{report, problem})
-		case setupResult:
-			return printJSON(stdout, struct {
-				setupResult
-				failureDocument
-			}{report, problem})
+	// Preserve the report's fields, including nested objects and large numbers,
+	// without a list of the commands that can produce a failure report.
+	document := make(map[string]json.RawMessage)
+	var failed *failedReport
+	if errors.As(err, &failed) {
+		encoded, encodeErr := json.Marshal(failed.report)
+		if encodeErr != nil {
+			return encodeErr
+		}
+		if decodeErr := json.Unmarshal(encoded, &document); decodeErr != nil {
+			return decodeErr
 		}
 	}
-	return printJSON(stdout, problem)
+	problem, encodeErr := json.Marshal(describeFailure(err))
+	if encodeErr != nil {
+		return encodeErr
+	}
+	document["error"] = problem
+	return printJSON(stdout, document)
 }
 
 // harmlessJSON makes encoded JSON safe to print without changing its

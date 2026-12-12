@@ -132,9 +132,9 @@ Below the list, every capability is explained.
 Readiness includes the shared workstation checks and the backend's checks.
   ready        All checks passed.
   needs setup  A prerequisite is missing or outdated.
-  unknown      A check failed or the backend has no checks.
+  unknown      A check reported ERROR or the backend has no checks.
 
-A failed check takes precedence over missing or outdated prerequisites.
+An ERROR result takes precedence over missing or outdated prerequisites.
 The command exits 0 for all three results. This version has no checks yet.
 
 With --output json, "backends" lists each backend's "name", "description",
@@ -166,17 +166,32 @@ type listedBackend struct {
 	// backend.KnownCapabilities. It is never nil, so that the JSON form of a
 	// backend without capabilities is [] and not null.
 	Capabilities []backend.Capability `json:"capabilities"`
-	Readiness    string               `json:"readiness"`
+	Readiness    backendReadiness     `json:"readiness"`
 }
 
-func readiness(shared, checks prerequisiteFindings) string {
+type backendReadiness string
+
+const (
+	ready            backendReadiness = "ready"
+	needsSetup       backendReadiness = "needs_setup"
+	readinessUnknown backendReadiness = "unknown"
+)
+
+func (r backendReadiness) text() string {
+	if r == needsSetup {
+		return "needs setup"
+	}
+	return string(r)
+}
+
+func readiness(shared, checks prerequisiteFindings) backendReadiness {
 	if len(checks) == 0 || shared.inspectionFailure() != nil || checks.inspectionFailure() != nil {
-		return "unknown"
+		return readinessUnknown
 	}
 	if slices.ContainsFunc(shared, prerequisiteFinding.unmet) || slices.ContainsFunc(checks, prerequisiteFinding.unmet) {
-		return "needs_setup"
+		return needsSetup
 	}
-	return "ready"
+	return ready
 }
 
 func newBackendListResult(backends []backendRegistration, report prerequisiteReport) backendListResult {
@@ -194,16 +209,28 @@ func newBackendListResult(backends []backendRegistration, report prerequisiteRep
 				listed.Capabilities = append(listed.Capabilities, capability)
 			}
 		}
-		anyReady = anyReady || listed.Readiness == "ready"
+		anyReady = anyReady || listed.Readiness == ready
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
-		result.hint = "prompt-jail doctor"
-		if selected, ok := defaultSetupBackend(backends, runtime.GOOS); ok {
-			result.hint = backendCommand("setup", selected.Name)
-		}
+		result.hint = readinessHint(backends, report)
 	}
 	return result
+}
+
+func readinessHint(backends []backendRegistration, report prerequisiteReport) string {
+	selected, hasDefault := defaultSetupBackend(backends, runtime.GOOS)
+	if !hasDefault {
+		if len(report.findings()) == 0 {
+			return `No checks yet. When available, run "prompt-jail doctor" to check prerequisites.`
+		}
+		return `Run "prompt-jail doctor" to check prerequisites.`
+	}
+	command := backendCommand("setup", selected.Name)
+	if len(selected.Prerequisites) == 0 && len(report.Shared) == 0 {
+		return fmt.Sprintf("No checks yet. To review fixes later, run %q.", command)
+	}
+	return fmt.Sprintf("Run %q to review and apply fixes.", command)
 }
 
 // text lays out a table with one line for every backend and one column for
@@ -226,7 +253,7 @@ func (r backendListResult) text() string {
 		for _, capability := range backend.KnownCapabilities() {
 			fmt.Fprint(table, "\t", yesOrNo(slices.Contains(listed.Capabilities, capability)))
 		}
-		fmt.Fprintln(table, "\t"+strings.ReplaceAll(listed.Readiness, "_", " "))
+		fmt.Fprintln(table, "\t"+listed.Readiness.text())
 	}
 	table.Flush()
 
@@ -238,7 +265,7 @@ func (r backendListResult) text() string {
 	meanings.Flush()
 
 	if r.hint != "" {
-		fmt.Fprintf(&b, "\nRun %q to check prerequisites.", r.hint)
+		b.WriteString("\n" + r.hint)
 	}
 	return b.String()
 }

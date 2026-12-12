@@ -127,18 +127,27 @@ import (
 )
 
 // Main runs the command line given in args, without the program name, and
-// returns the process exit code.
+// returns the process exit code. A second interrupt exits the process
+// immediately, without returning from Main.
 func Main(args []string, stdout, stderr io.Writer) int {
 	return run(newRootCommand(), args, stdout, stderr)
 }
 
+// A command can keep an account of changes even if the signal arrives
+// after its action returns but before run commits the buffered result.
+type commandOutput struct {
+	bytes.Buffer
+	onInterrupt func(error) error
+}
+
 // run executes the command line in args on the command tree below root.
 func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int) {
+	var jsonOutput bool
 	defer func() {
 		// A Go program that panics ends with exit code 2, which here means a
 		// command line that was not understood. A panic is a failure.
 		if cause := recover(); cause != nil {
-			if wantsJSON(args) {
+			if jsonOutput {
 				printJSONFailure(stdout, errors.New("internal error. "+commandline.BugReport))
 			} else {
 				commandline.ReportPanic(stderr, "prompt-jail", cause, "")
@@ -146,24 +155,33 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 			code = commandline.ExitFailure
 		}
 	}()
-	jsonOutput := wantsJSON(args)
+	words := beforeSeparator(root, args)
+	jsonOutput = wantsJSON(words)
 	ctx, stop := listenForInterrupts(stderr, jsonOutput)
 	defer stop()
 	// Commit one result only after the command has returned. An interrupt
 	// during a check must replace its result, never append a second document.
-	var out bytes.Buffer
+	var out commandOutput
 	root.SetContext(withTypedWords(ctx, args))
 	root.SetArgs(args)
 	root.SetOut(&out)
 	root.SetErr(stderr)
-	err := rejectTestOptions(root, args)
+	err := rejectTestOptions(root, words)
 	if err == nil {
-		err = root.Execute()
+		cmd, runErr := root.ExecuteC()
+		err = rootOptionError(root, runErr)
+		var usage *usageError
+		// A word that looks like --output may have been another option's
+		// value. Trust cobra whenever it finished parsing.
+		if !cmd.DisableFlagParsing && (!errors.As(err, &usage) || !usage.parseFailed) {
+			jsonOutput = root.PersistentFlags().Lookup("output").Value.String() == string(formatJSON)
+		}
 	}
-	err = rootOptionError(root, err)
-	var interrupted *interruption
-	if ctx.Err() != nil && !errors.As(err, &interrupted) {
+	if ctx.Err() != nil {
 		err = context.Cause(ctx)
+		if out.onInterrupt != nil {
+			err = out.onInterrupt(err)
+		}
 	}
 	if err == nil {
 		var n int64
@@ -178,7 +196,8 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 			return commandline.ExitFailure
 		}
 	} else {
-		if failed, ok := err.(*failedReport); ok {
+		var failed *failedReport
+		if errors.As(err, &failed) {
 			if writeErr := printReport(stderr, failed.report); writeErr != nil {
 				err = fmt.Errorf("%w. Could not write the report: %w", err, writeErr)
 			}

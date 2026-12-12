@@ -49,7 +49,7 @@ there    Containers on a server         no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-Run "prompt-jail doctor" to check prerequisites.
+No checks yet. When available, run "prompt-jail doctor" to check prerequisites.
 `,
 			json: `{"backends":[{"name":"here","description":"Containers on the workstation","capabilities":["shared-folders"],"readiness":"unknown"},` +
 				`{"name":"there","description":"Containers on a server","capabilities":[],"readiness":"unknown"}]}` + "\n",
@@ -61,7 +61,7 @@ Run "prompt-jail doctor" to check prerequisites.
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-Run "prompt-jail doctor" to check prerequisites.
+No checks yet. When available, run "prompt-jail doctor" to check prerequisites.
 `,
 			json: `{"backends":[]}` + "\n",
 		},
@@ -76,7 +76,7 @@ odd      Something odd  yes             unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-Run "prompt-jail doctor" to check prerequisites.
+No checks yet. When available, run "prompt-jail doctor" to check prerequisites.
 `,
 			json: `{"backends":[{"name":"odd","description":"Something odd","capabilities":["shared-folders"],"readiness":"unknown"}]}` + "\n",
 		},
@@ -112,7 +112,7 @@ evil\x1b[2J  Nothing\nproxmox  LXC containers  yes\u202e\x7f  yes             un
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-Run "prompt-jail doctor" to check prerequisites.
+No checks yet. When available, run "prompt-jail doctor" to check prerequisites.
 `
 	if got := printed(t, formatText, result); got != wantText {
 		t.Errorf("as text:\n%q\nwant:\n%q", got, wantText)

@@ -55,7 +55,7 @@ prompt-jail help version
 prompt-jail backend list
 ```
 
-A backend is a technology that runs sandboxes. prompt-jail knows three: Podman on Linux, WSL Containers on Windows 11 and LXC containers on a Proxmox VE server. Backends differ in what they can do. A capability is something a backend can do. Readiness tells you whether your workstation meets its prerequisites. Here is the list on Linux.
+A backend is a technology that runs sandboxes. prompt-jail knows three: Podman on Linux, WSL Containers on Windows 11 and LXC containers on a Proxmox VE server. Backends differ in what they can do. A capability is something a backend can do. Readiness tells you whether your workstation meets a backend's prerequisites. Here is the list on Linux.
 
 ```console
 $ prompt-jail backend list
@@ -67,7 +67,7 @@ proxmox  LXC containers on a Proxmox VE server  no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-Run "prompt-jail setup --backend podman" to check prerequisites.
+No checks yet. To review fixes later, run "prompt-jail setup --backend podman".
 ```
 
 Readiness is `ready` when all shared and backend checks pass. It is `needs setup` when a prerequisite is missing or outdated. A check error or a backend with no checks makes readiness `unknown`, as shown here. This version has no checks yet. The list exits 0 for all three results. When none is ready, the suggestion uses the default backend for your operating system or points to `prompt-jail doctor` if there is no default.
@@ -78,9 +78,9 @@ Your workstation is the machine you run prompt-jail on. A Proxmox VE server is a
 
 `setup` shows the proposed fixes, asks for confirmation in the terminal, and checks the prerequisites again after attempting fixes. It defaults to Podman on Linux and WSL Containers on Windows. Use `--backend` to choose a backend explicitly.
 
-Use `--dry-run` to preview fixes. In text mode the plan goes to stdout on success and to stderr if a prerequisite check reports ERROR. When applying fixes, setup writes the plan and prompt to stderr. Answer after the question appears. Setup discards earlier input. With `--output json`, setup never prompts. Pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report.
+Use `--dry-run` to preview fixes. In text mode the plan goes to stdout on success and to stderr if a prerequisite check reports ERROR. When applying fixes, setup writes the plan and prompt to stderr. Answer after the question appears. Setup discards earlier input. If your terminal cannot discard input, use `--dry-run` to review the plan before applying it with `--yes`. With `--output json`, setup never prompts. Pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report.
 
-Ctrl-C asks the running repair to stop. Setup reports the steps it applied, interrupted or skipped. An interrupted repair may have made changes. Use `setup --dry-run` with the same backend to see what remains. A second interrupt exits immediately without a report.
+Ctrl-C asks the running fix to stop. Setup reports the steps it applied, interrupted or skipped. An interrupted fix may have made changes. The JSON report sets `shared` and `checks` to `null` when final results are unavailable. Use `setup --dry-run` with the same backend to see what remains. A second interrupt exits immediately without a report.
 
 The examples below exit with code 1 in this early version because prerequisite checks are unavailable.
 
@@ -113,9 +113,9 @@ Every command follows the same rules:
 | Rule | What it means |
 | --- | --- |
 | `--dry-run` | The command shows what it would do and changes nothing. A command that only reads, such as `version`, prints the same with and without it. |
-| `--output json` | Success and failure both print one JSON object on stdout and leave stderr empty. The default is `--output text`. |
+| `--output json` | Success and failure both print one JSON object on stdout and leave stderr empty. A second interrupt forces an immediate exit and can prevent output. The default is `--output text`. |
 | Help with examples | `prompt-jail help [command]` and `prompt-jail [command] --help` show what a command does, examples and its options. Help is always plain text. |
-| Errors | Text errors and failure reports go to stderr. JSON failures include an `error` object alongside any report fields, with a stable `code`, a `message` and a `details` array of strings (empty if none). See `prompt-jail --help` for all codes. |
+| Errors | In text mode, errors and failure reports go to stderr and stdout stays empty. An error explains what went wrong and names a command that can fix it when one is available. An invalid command line points to the relevant help. JSON failures include an `error` object alongside any report fields, with a stable `code`, a `message` and a `details` array of strings (empty if none). See `prompt-jail --help` for all codes. |
 | Exit codes | `0` means success, `1` failure and `2` a usage error. SIGINT (Ctrl-C) or Ctrl-Break on Windows gives `130`. SIGTERM gives `143`. |
 
 For example:

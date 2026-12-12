@@ -137,7 +137,7 @@ func readDefinition(ctx context.Context, path string) (*definition.Definition, e
 	var invalid *definition.InvalidError
 	switch {
 	case errors.As(err, &invalid):
-		return nil, withCode("definition_invalid", invalidDefinition(path, invalid.Problems))
+		return nil, withCode(codeDefinitionInvalid, invalidDefinition(path, invalid.Problems))
 	case err != nil:
 		return nil, err
 	}
@@ -151,7 +151,7 @@ func unreadableDefinition(path string, err error) error {
 	if errors.As(err, &failed) {
 		err = failed.Err
 	}
-	return withCode("file_unreadable", fmt.Errorf("cannot read the definition %q: %w", path, err))
+	return withCode(codeFileUnreadable, fmt.Errorf("cannot read the definition %q: %w", path, err))
 }
 
 // invalidDefinition identifies the file that failed validation.

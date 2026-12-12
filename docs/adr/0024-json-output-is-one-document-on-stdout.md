@@ -4,7 +4,7 @@ status: accepted
 
 # With --output json, every run prints one JSON document on stdout
 
-Scripts that pass `--output json` must tell a missing prerequisite from a failed repair or a misread command line without parsing prose. We print exactly one JSON document on stdout per run, for success and failure alike, and leave stderr empty; the exit code keeps its meaning. In text mode, error messages stay plain text on stderr.
+Scripts that pass `--output json` must tell a missing prerequisite from a failed repair or a misread command line without parsing prose. We print exactly one JSON document on stdout per run, for success and failure alike, and leave stderr empty; the exit code keeps its meaning. Help remains plain text. A second interrupt forces an immediate exit and can prevent output (see [ADR 0025](0025-an-interrupt-cancels-the-running-repair.md)). In text mode, error messages stay plain text on stderr.
 
 A failure document is an object with a top-level `"error"` key holding `"code"`, `"message"` and `"details"` (a list of strings, one per detail line). A command whose failure comes with a report, such as `doctor` or `setup`, puts the report's usual fields beside `"error"`. Success documents keep their shapes and never carry `"error"`, so a script can test for that key or the exit code.
 
@@ -25,4 +25,6 @@ The code is one of a closed, documented set, each naming what a script would do 
 - The root help's "error messages go to stderr" holds for text mode only and must say so.
 - The root help documents the failure shape and every code with a one-line meaning, and a test keeps that list equal to the code set; the README's rules table summarises it. Commands' own help does not list codes, so the list cannot drift per command.
 - With `--output json`, `setup` never asks a question and prints no plan before applying it: it needs `--yes` or `--dry-run`, and without either it fails with `confirmation_required` and changes nothing. A person reviews the plan with `--dry-run --output json` first; the final document carries the plan.
-- A command line that fails before cobra reads `--output` is still reported as JSON when the raw words before `--` end with `--output json` or `--output=json` as the last `--output`. This scan decides only the format of the error, never what runs; `--output` with any other value, such as `yaml`, gives a text `usage` error.
+- A command line that fails before cobra reads `--output` is still reported as JSON when the last `--output` before `--` is `--output json` or `--output=json`. This scan decides only the format of the error, never what runs; `--output` with any other value, such as `yaml`, gives a text `usage` error.
+- A broken output stream can prevent delivery of the document. After a partial write the CLI exits with a failure without appending a second document.
+- The code set includes `cancelled` for a declined or unreadable answer. Today only text mode prompts or discards terminal input. In JSON mode, missing approval gives `confirmation_required`.

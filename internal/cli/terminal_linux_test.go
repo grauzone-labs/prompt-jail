@@ -56,11 +56,11 @@ func TestSetupDiscardsInputBeforeAsking(t *testing.T) {
 	stderr := &promptTerminal{master: master, terminal: terminal}
 	checks := prerequisiteChecks{"podman": {filePrerequisite("Install", t.TempDir()+"/missing", func() error { t.Fatal("queued yes approved the repair"); return nil })}}
 	discarded := false
-	refused := newRootCommandWithChecks(checks, func(in io.Reader, out io.Writer) bool {
+	refused := newRootCommandWithChecks(checks, func(in io.Reader, out io.Writer) error {
 		return prepareTerminal(in, out, func(uintptr) error { discarded = true; return io.ErrClosedPipe })
 	})
 	refused.SetIn(terminal)
-	if code := run(refused, []string{"setup", "--backend", "podman"}, io.Discard, stderr); code != 1 || !discarded || strings.Contains(stderr.String(), "[y/N]") || !strings.Contains(stderr.String(), "--yes") || !strings.Contains(stderr.String(), "--dry-run") {
+	if code := run(refused, []string{"setup", "--backend", "podman"}, io.Discard, stderr); code != 1 || !discarded || !strings.Contains(stderr.String(), "clear pending terminal input") || strings.Contains(stderr.String(), "[y/N]") || !strings.Contains(stderr.String(), "--yes") || !strings.Contains(stderr.String(), "--dry-run") {
 		t.Fatalf("discard failure: exit %d: %s", code, stderr)
 	}
 	stderr.Reset()

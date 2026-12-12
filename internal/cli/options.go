@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -71,14 +72,33 @@ func (d dryRunOption) Set(value string) error {
 	return nil
 }
 
-// A parse error can stop cobra before it reaches --output. Only the format
-// of the diagnostic depends on this scan. Never use it to run a command.
+// Before cobra runs, respect a real separator but not "--" consumed by
+// an option such as --backend. Consult the flag declarations for options
+// that take a separate argument. Do not parse or change any option here.
+func beforeSeparator(root *cobra.Command, args []string) []string {
+	if !slices.Contains(args, "--") {
+		return args
+	}
+	cmd, _, _ := root.Find(args)
+	for i := 0; i < len(args); i++ {
+		word := args[i]
+		if word == "--" {
+			return args[:i]
+		}
+		if name, ok := strings.CutPrefix(word, "--"); ok && !strings.Contains(name, "=") {
+			if flag := cmd.Flag(name); flag != nil && flag.NoOptDefVal == "" {
+				i++
+			}
+		}
+	}
+	return args
+}
+
+// A parse error can stop cobra before it reaches --output. This fallback
+// chooses the diagnostic format only. Never use it to run a command.
 func wantsJSON(args []string) bool {
 	var value string
 	for i, word := range args {
-		if word == "--" {
-			break
-		}
 		if word == "--output" {
 			value = ""
 			if i+1 < len(args) {
@@ -95,9 +115,6 @@ func wantsJSON(args []string) bool {
 // never options of prompt-jail, even when it runs under go test.
 func rejectTestOptions(root *cobra.Command, args []string) error {
 	for i, word := range args {
-		if word == "--" {
-			break
-		}
 		if strings.HasPrefix(word, "-test.") {
 			cmd, _, _ := root.Find(args[:i])
 			name, _, _ := strings.Cut(word, "=")

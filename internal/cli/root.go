@@ -1,10 +1,6 @@
 package cli
 
-import (
-	"io"
-
-	"github.com/spf13/cobra"
-)
+import "github.com/spf13/cobra"
 
 func newRootCommand() *cobra.Command {
 	return newRootCommandWithPrerequisites(prerequisiteRegistry{backends: knownBackends(), shared: sharedPrerequisites()}, prepareSetupPrompt)
@@ -12,7 +8,7 @@ func newRootCommand() *cobra.Command {
 
 // newRootCommandWithPrerequisites wires backend and workstation checks into
 // the commands, with a way to tell whether setup can prompt on its streams.
-func newRootCommandWithPrerequisites(registry prerequisiteRegistry, preparePrompt func(io.Reader, io.Writer) bool) *cobra.Command {
+func newRootCommandWithPrerequisites(registry prerequisiteRegistry, preparePrompt promptPreparation) *cobra.Command {
 	options := &globalOptions{output: formatText}
 	var showVersion bool
 	// Run without a command, prompt-jail shows the version or the help: it
@@ -32,26 +28,15 @@ pjail is a short alias for prompt-jail: every command works under both names.
 Every command accepts --dry-run and --output json. With --dry-run, a command
 shows what it would do and changes nothing; a command that only reads, such
 as version, prints the same with and without it. Help is always plain text.
-In text mode errors and any failure report go to stderr.
+In text mode, errors and any failure report go to stderr.
 
 With --output json, stdout contains one JSON object and stderr stays empty.
 A failure adds "error" beside any report fields. It contains a stable "code",
 a "message" and "details" (one string per detail line, or an empty array).
-Success has no "error" field.
+Success has no "error" field. A second interrupt forces immediate exit
+and can prevent output.
 
-JSON error codes:
-  usage                  The command line was not understood.
-  check_failed           A check could not determine a prerequisite's status.
-  no_checks              No checks are available for this selection.
-  repair_failed          An automatic fix failed.
-  prerequisites_unmet    A prerequisite still needs attention after setup.
-  confirmation_required  Setup needs approval before it can apply fixes.
-  cancelled              Confirmation was declined or could not be read.
-  interrupted            A signal stopped the command.
-  definition_invalid     The definition has errors.
-  file_unreadable        The definition file could not be read.
-  dry_run_unsupported    The command cannot safely perform a dry run.
-  internal               An unexpected error occurred or output failed.
+JSON error codes:` + errorCodesHelp() + `
 
 Exit codes:
     0  the command succeeded

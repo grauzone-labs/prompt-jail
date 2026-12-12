@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -80,7 +81,7 @@ func TestJSONFailures(t *testing.T) {
 	} {
 		codes = append(codes, tc.code)
 		t.Run(tc.code, func(t *testing.T) {
-			root := newRootCommandWithChecks(prerequisiteChecks{"podman": tc.checks}, func(io.Reader, io.Writer) bool { t.Fatal("JSON setup tried to prompt"); return true })
+			root := newRootCommandWithChecks(prerequisiteChecks{"podman": tc.checks}, func(io.Reader, io.Writer) error { t.Fatal("JSON setup tried to prompt"); return nil })
 			// JSON setup never asks, so exercise its text refusal via a test command.
 			decline := readOnly(&cobra.Command{Use: "decline", RunE: func(cmd *cobra.Command, args []string) error {
 				return confirmationAnswer([]byte("no\n"), nil)
@@ -90,6 +91,9 @@ func TestJSONFailures(t *testing.T) {
 			interrupt := readOnly(&cobra.Command{Use: "interrupt", RunE: func(*cobra.Command, []string) error { return &interruption{130} }})
 			got := executeOn(root, append(tc.args, "--output=json"), decline, change, crash, interrupt)
 			doc := requireFailure(t, got, tc.code, tc.status)
+			if strings.Contains(string(doc["error"]), " above") {
+				t.Error("JSON refers to text above the message")
+			}
 			for _, key := range tc.fields {
 				if doc[key] == nil {
 					t.Errorf("missing %s in %s", key, got.stdout)
@@ -110,8 +114,13 @@ func TestJSONFailures(t *testing.T) {
 	}
 	slices.Sort(listed)
 	slices.Sort(codes)
-	if !slices.Equal(codes, listed) {
-		t.Errorf("help lists %q, want %q", listed, codes)
+	var defined []string
+	for _, c := range errorCodes {
+		defined = append(defined, c.name)
+	}
+	slices.Sort(defined)
+	if !slices.Equal(defined, codes) || !slices.Equal(defined, listed) {
+		t.Errorf("help lists %q and tests cover %q, want %q", listed, codes, defined)
 	}
 }
 
@@ -143,5 +152,44 @@ func TestJSONDryRunIncludesPartialPlan(t *testing.T) {
 	doc := requireFailure(t, got, "check_failed", 1)
 	if !strings.Contains(string(doc["check_errors"]), "Broken") || !strings.Contains(string(doc["plan"]), "Manual") {
 		t.Errorf("missing failure or partial plan: %s", got.stdout)
+	}
+}
+
+func TestParsedOutputAndTestOptionsAfterDashValue(t *testing.T) {
+	got := execute([]string{"setup", "--backend", "--output", "json"})
+	if got.exitCode != 2 || got.stdout != "" || !strings.Contains(got.stderr, "unexpected argument") {
+		t.Errorf("backend value mistaken for output flag: %+v", got)
+	}
+	got = execute([]string{"doctor", "--backend", "--", "--output=json"})
+	requireFailure(t, got, "usage", 2)
+
+	got = execute([]string{"doctor", "--backend", "--", "--help", "-test.v"})
+	if got.exitCode != 2 || !strings.Contains(got.stderr, `unknown option "-test.v"`) {
+		t.Errorf("test option after backend value: %+v", got)
+	}
+
+	got = execute([]string{"doctor", "--backend", "--", "--", "-test.v"})
+	if got.exitCode != 2 || !strings.Contains(got.stderr, `unexpected argument "-test.v"`) {
+		t.Errorf("argument after separator: %+v", got)
+	}
+}
+
+func TestWrappedFailureKeepsReport(t *testing.T) {
+	for _, format := range []string{"text", "json"} {
+		command := readOnly(&cobra.Command{Use: "inspect", RunE: func(*cobra.Command, []string) error {
+			var err error = &failedReport{errors.New("failed"), outsideText{Value: "observation"}}
+			return fmt.Errorf("inspection: %w", err)
+		}})
+		got := execute([]string{"inspect", "--output", format}, command)
+		if format == "text" {
+			if got.exitCode != 1 || got.stdout != "" || !strings.Contains(got.stderr, "observation\n\nprompt-jail: inspection: failed") {
+				t.Errorf("text failure lost its report: %+v", got)
+			}
+		} else {
+			doc := requireFailure(t, got, "internal", 1)
+			if string(doc["value"]) != `"observation"` {
+				t.Errorf("JSON failure lost its report: %+v", got)
+			}
+		}
 	}
 }

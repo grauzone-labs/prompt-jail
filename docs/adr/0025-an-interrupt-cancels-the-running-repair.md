@@ -4,7 +4,9 @@ status: accepted
 
 # An interrupt cancels the running repair and reports step outcomes without a recheck
 
-A user who presses Ctrl-C during `setup` wants it to stop and to learn what changed. The CLI cancels every command's context on the first SIGINT or SIGTERM: the running repair's `Apply` receives the cancellation and stops or finishes, as its contract already requires it to leave the prerequisite safe to check and retry; later steps are skipped. `setup` then reports each step's outcome, with `interrupted` for a step cancelled while running, and does not inspect the workstation again. A second signal ends the process at once. The command exits with 130 after SIGINT (Ctrl-C or Ctrl-Break on Windows) or 143 after SIGTERM, and fails with the `interrupted` code of [0024](0024-json-output-is-one-document-on-stdout.md).
+A user who presses Ctrl-C during `setup` wants to stop and learn what changed. The CLI cancels the command's context on the first SIGINT or SIGTERM. A running repair receives the cancellation and can stop or finish. It may already have changed the workstation. Setup marks that step `interrupted`, skips later automatic fixes and reports the outcomes without checking the workstation again. Use `prompt-jail setup --backend <name> --dry-run` to see what remains.
+
+The command reports the `interrupted` failure described in [ADR 0024](0024-json-output-is-one-document-on-stdout.md). It exits with 130 after SIGINT (Ctrl-C or Ctrl-Break on Windows) or 143 after SIGTERM. A second signal forces immediate exit with the first signal's exit code. In text mode the CLI writes one final line to stderr. In JSON mode a forced exit can leave the caller without a document.
 
 ## Considered options
 
@@ -17,3 +19,5 @@ A user who presses Ctrl-C during `setup` wants it to stop and to learn what chan
 
 - Every command ends an interrupt with the `interrupted` failure; only `setup` adds a report. `doctor` reports nothing, so checks cancelled by the signal never pass for ERROR results.
 - A repair that ignores cancellation keeps running until the second signal, which ends the process without a report.
+- In an interrupted repair report, `shared` and `checks` are null. A script can distinguish an unavailable inspection from a completed inspection with empty lists.
+- The CLI buffers each command's stdout until the action returns so it can replace the result with an interrupt report. A future command that streams output will need a separate decision about interruption.

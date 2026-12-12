@@ -22,8 +22,8 @@ const statusError = "error"
 const noBackendChecks = "No checks are available for this backend."
 
 var (
-	errNoPrerequisiteChecks = withCode("no_checks", errors.New("this version has no prerequisite checks"))
-	errInspectionFailed     = withCode("check_failed", errors.New("could not determine the status of some prerequisites. See the details above"))
+	errNoPrerequisiteChecks = withCode(codeNoChecks, errors.New("this version has no prerequisite checks"))
+	errInspectionFailed     = withCode(codeCheckFailed, errors.New("could not determine the status of some prerequisites. See the details above"))
 )
 
 func noPrerequisiteChecks(name string) error {
