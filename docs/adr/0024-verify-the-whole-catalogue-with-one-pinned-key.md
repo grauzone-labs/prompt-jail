@@ -19,7 +19,7 @@ ADR 0021 calls the embedded baseline a “baseline snapshot”. The [glossary](.
 - **Sign each definition's YAML alone.** Rejected. A changed file beside it would still pass.
 - **Sign a list of file digests and fetch the files separately.** Rejected. This reduces download size for listing, but requires additional requests and a way to keep all the verified files together for offline use.
 - **Trust a public key supplied by the catalogue server.** Rejected. Anyone who could replace a download could also supply a matching key. The build pins the key independently so that control of the server alone cannot authorise changes.
-- **Require a transparency log.** Rejected. A log could provide independent evidence of publication. A pinned key lets the CLI verify a keyed Cosign v0.3 blob bundle offline without a second trust root. The CLI ignores log entries, timestamps and key hints in the bundle.
+- **Require a transparency log.** Rejected. A log could provide independent evidence of publication. A pinned key lets the CLI verify a Cosign signature in Sigstore bundle format v0.3 offline without a second trust root. The CLI ignores log entries, timestamps and key hints in the bundle.
 
 ## Consequences
 

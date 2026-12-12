@@ -1,7 +1,7 @@
 # Building a signed catalogue
 
 [Try a download with Go](#try-a-download-with-go) without setting up a server or keys.
-For list commands, see the [catalogue guide](catalogue.md).
+See the [catalogue guide](catalogue.md) for list commands.
 
 ## Catalogue document
 
@@ -41,10 +41,9 @@ Use Bash on Linux with Go, jq, OpenSSL 3 and Cosign 3.1.6.
 - The CLI requires an ECDSA P-256 key. Use a key dedicated to this catalogue.
   Anyone who can sign arbitrary documents with that key can also sign a catalogue.
 
-For a new catalogue, run `cosign generate-key-pair` in a separate empty private
-directory outside the repository. Choose a password and keep `cosign.key` there.
-For an existing catalogue, obtain the trusted public key independently of the server.
-In either case, copy only `cosign.pub` to `catalogue_dir`.
+For a new key, run `cosign generate-key-pair` in a separate empty private directory
+outside the repository. Password-protect `cosign.key` and keep it there. For existing
+keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
 
 ### Sign a new revision
 
@@ -52,8 +51,8 @@ Skip signing if you already have the matching `catalogue.json`. Otherwise increa
 the version above all published and shipped versions. Set `signing_dir` to the
 absolute path of the directory containing `cosign.key`. Enter its password when asked.
 
-This creates a keyed Cosign v0.3 blob bundle locally without contacting a
-transparency log or timestamp authority. See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
+Cosign writes the signature in Sigstore bundle format v0.3 without contacting
+a transparency log or timestamp authority. See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
 ```sh
 (
@@ -72,10 +71,9 @@ decompression leaves less than 9 MiB for file contents.
 
 ### Check the signed catalogue offline
 
-Before publishing or building, run this from the repository root. The Go overlay
-replaces the embedded baseline and server settings for the signature and size checks.
-The test flag `-require-catalogue-server` rejects `null` in `server.json`.
-**Stop on failure.** This check cannot detect a missed version increment.
+From the repository root, check the signature and size before building or publishing.
+The Go overlay supplies the baseline and server settings. `-require-catalogue-server` rejects `null`
+in `server.json`. Stop on failure. Check the version increment separately.
 
 ```sh
 (
@@ -170,8 +168,8 @@ and [source build tests](../test/e2e/catalogue_test.go) (`TestCatalogueExplainsE
 
 ## Try a download with Go
 
-From the repository root, use Go and the [project dependencies](../README.md#build)
-to test a temporary CLI with generated keys and a local HTTPS server.
+From the repository root, test a temporary CLI against a local HTTPS server
+with [Go and the project dependencies](../README.md#build).
 
 ```sh
 go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
