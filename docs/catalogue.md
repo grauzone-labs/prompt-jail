@@ -40,9 +40,9 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 - `could not connect to the catalogue server or proxy`
 - `could not get a reply from the catalogue server or proxy`
 
-**Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors). The publisher supplies signed catalogues. If you don't know the publisher, use the support channel for the CLI you installed. If you configured the build yourself, [check the download](#check-the-download).
+**Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors). The publisher supplies signed catalogues. If you don't know the publisher, use the support channel for the CLI you installed.
 
-For network errors, look up the words after `catalogue download failed`. For example, look up `proxy returned HTTP 407` under `proxy returned HTTP`. Retry later for HTTP 5xx from the server or proxy.
+Skip the `catalogue download failed:` prefix. Match the start of the network error to the first column. Retry later for HTTP 5xx from the server or proxy.
 
 | Message | What to do |
 | --- | --- |
@@ -72,7 +72,7 @@ For `catalogue must use schema 1`, ask the publisher to correct the schema. For 
 
 ### Build errors
 
-If you see `invalid embedded baseline` or an error about the catalogue server settings, URL or public key, request a corrected CLI from your supplier. Offline mode still checks the built-in settings and baseline. [Maintainer troubleshooting](#check-the-signed-catalogue-offline).
+If you see `invalid embedded baseline` or an error about the catalogue server settings, URL or public key, request a corrected CLI from your supplier. Offline mode still checks the built-in settings and baseline.
 
 ### Proxy settings and time limits
 
@@ -82,13 +82,15 @@ If you need a proxy, set `HTTPS_PROXY` in your shell. Use `NO_PROXY` for excepti
 
 A signed download must have a higher version than the baseline or match its document byte for byte at the same version. The CLI keeps no history. With baseline version 1, a server can send signed version 2 even after you saw version 3. Blocking the connection can force fallback to version 1. Either can hide a security fix.
 
-Changing the trusted key requires [a new build with a matching baseline](#sign-a-catalogue-and-build-the-cli).
+Changing the trusted key requires a new CLI with a matching baseline.
 
 ---
 
 ## For maintainers
 
-The steps below test downloads locally or [build a CLI with a catalogue server](#sign-a-catalogue-and-build-the-cli). For changes to the repository copy, see [Replace the source baseline](../README.md#replace-the-source-baseline).
+- To diagnose a configured build, [verify the baseline offline](#check-the-signed-catalogue-offline), then [check the download](#check-the-download).
+- To publish a revision or configure a new CLI, [start with the signing instructions](#sign-a-catalogue-and-build-the-cli).
+- To update the repository copy, [replace the source baseline](../README.md#replace-the-source-baseline).
 
 ### Try a download with Go
 

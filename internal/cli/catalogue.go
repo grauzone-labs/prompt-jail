@@ -63,15 +63,16 @@ func newCatalogueListCommand(options *globalOptions, kind definition.Kind, listU
 		Args:  noArguments,
 		Short: fmt.Sprintf("List %ss available in the catalogue", kind),
 		Long: fmt.Sprintf(`List available %ss from the verified catalogue.
-A source build shows "no catalogue server configured" in the list heading.
-It always reads the signed copy in the CLI (embedded baseline).
-A configured build downloads the whole catalogue unless you use --offline.
-If the server or proxy is unreachable, the CLI warns and shows the baseline,
-which may be out of date ("fallback": true in JSON).
-Certificate failures, HTTP errors, redirects, unexpected replies, incomplete
-data and failed verification stop the command.
 
-For download errors and warnings, see
+A source build shows "no catalogue server configured" and always uses
+the signed embedded baseline. A configured build downloads the entire
+catalogue unless you use --offline.
+
+If the server or proxy is unreachable, the CLI warns and shows the baseline,
+which may be out of date ("fallback": true in JSON). Certificate failures,
+HTTP errors, redirects and invalid or incomplete downloads stop the command.
+
+Troubleshooting
 %s`, kind, catalogueGuide),
 		Example: example + "\n" + example + " --output json\n" + example + " --offline",
 		RunE: func(cmd *cobra.Command, args []string) error {
