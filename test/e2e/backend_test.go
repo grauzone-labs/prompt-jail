@@ -18,7 +18,7 @@ Capabilities:
 `
 
 // The README shows the Linux example.
-const backendListText = backendListTable + `No backend is confirmed ready. This version has no prerequisite checks for podman, so "prompt-jail setup --backend podman" has nothing to check.
+const backendListText = backendListTable + `No checks for podman. "prompt-jail setup --backend podman" has no fixes yet.
 `
 
 const backendListJSON = `{"backends":[` +
@@ -35,10 +35,10 @@ func TestBackendListShowsEachBackendWithItsCapabilities(t *testing.T) {
 			switch runtime.GOOS {
 			case "linux":
 			case "windows":
-				text = backendListTable + `No backend is confirmed ready. This version has no prerequisite checks for wslc, so "prompt-jail setup --backend wslc" has nothing to check.
+				text = backendListTable + `No checks for wslc. "prompt-jail setup --backend wslc" has no fixes yet.
 `
 			default:
-				text = backendListTable + `No backend is confirmed ready. This version has no prerequisite checks, so "prompt-jail doctor" has nothing to check.
+				text = backendListTable + `No checks yet. "prompt-jail doctor" cannot determine readiness.
 `
 			}
 			want := invocation{stdout: text}

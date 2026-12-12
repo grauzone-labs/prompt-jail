@@ -139,7 +139,7 @@ An ERROR result takes precedence over missing or outdated prerequisites.
 The command exits 0 for all three results. When no backend is ready,
 the last line in text mode points to setup for the default backend, or
 to doctor on systems without a default. If that command has no checks,
-the line explains why it cannot determine readiness.
+the line says so instead of suggesting that you run it.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -221,28 +221,29 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context) backendLi
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
-		selected, _ := defaultSetupBackend(registry.backends, runtime.GOOS)
-		result.hint = report.readinessHint(selected.Name)
+		result.hint = readinessHint(registry.backends, report)
 	}
 	return result
 }
 
 // readinessHint points to setup where it has a default, otherwise to doctor.
-// Distinguish a missing check from a prerequisite that needs attention.
-func (report prerequisiteReport) readinessHint(defaultName string) string {
-	command, target := "prompt-jail doctor", ""
-	if defaultName != "" {
-		command = backendCommand("setup", defaultName)
-		target = " for " + defaultName
-	}
+// Only recommend a command if it has checks it can run.
+func readinessHint(backends []backendRegistration, report prerequisiteReport) string {
+	selected, hasDefault := defaultSetupBackend(backends, runtime.GOOS)
 	hasBackendChecks := slices.ContainsFunc(report.Backends, func(b backendReport) bool {
-		return (defaultName == "" || b.Backend == defaultName) && len(b.Checks) > 0
+		return (!hasDefault || b.Backend == selected.Name) && len(b.Checks) > 0
 	})
+	noChecks := !hasBackendChecks && len(report.Shared) == 0
+	if !hasDefault {
+		if noChecks {
+			return `No checks yet. "prompt-jail doctor" cannot determine readiness.`
+		}
+		return `Run "prompt-jail doctor" to check prerequisites.`
+	}
+	command := backendCommand("setup", selected.Name)
 	switch {
-	case !hasBackendChecks && len(report.Shared) == 0:
-		return fmt.Sprintf("No backend is confirmed ready. This version has no prerequisite checks%s, so %q has nothing to check.", target, command)
-	case defaultName == "":
-		return fmt.Sprintf("Run %q to check prerequisites.", command)
+	case noChecks:
+		return fmt.Sprintf("No checks for %s. %q has no fixes yet.", selected.Name, command)
 	case !hasBackendChecks:
 		return fmt.Sprintf("Run %q to review and apply fixes only for workstation prerequisites shared by all backends.", command)
 	default:

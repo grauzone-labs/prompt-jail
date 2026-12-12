@@ -51,7 +51,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 				return noPrerequisiteChecks(name)
 			}
 			if err := all.inspectionFailure(); err != nil {
-				return &failedReport{options.reportGuidance(err), report}
+				return &failedReport{options.reportGuidance(err, ""), report}
 			}
 			return options.print(cmd.OutOrStdout(), report)
 		},

@@ -82,14 +82,14 @@ func TestInterrupt(t *testing.T) {
 					t.Errorf("second signal: %s %s", &stdout, &stderr)
 				}
 				if tc.point == duringDoctor {
-					if stderr.String() != "prompt-jail: interrupted again.\n" {
+					if stderr.String() != "prompt-jail: interrupted again\n" {
 						t.Errorf("doctor should not give setup advice: %s", &stderr)
 					}
 					return
 				}
 				if tc.text {
 					_, warning, found := strings.Cut(stderr.String(), "prompt-jail: interrupted again.")
-					if !found || strings.Count(warning, "\n") != 1 || !strings.Contains(warning, "A fix may be incomplete") ||
+					if !found || strings.HasSuffix(warning, ".\n") || strings.Count(warning, "\n") != 1 || !strings.Contains(warning, "A fix may be incomplete") ||
 						!strings.Contains(warning, "Wait for any installer") || !strings.Contains(warning, "prompt-jail setup --backend podman --dry-run") {
 						t.Errorf("missing forced exit guidance: %s", &stderr)
 					}

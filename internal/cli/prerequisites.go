@@ -27,17 +27,25 @@ var (
 	errInspectionFailed     = withCode(codeCheckFailed, errors.New("could not determine the status of some prerequisites"))
 )
 
+// reportGuidance joins the report reference and any next step once.
 // Only text reports precede the diagnostic. JSON fields have no order.
-func (o *globalOptions) reportGuidance(err error) error {
+func (o *globalOptions) reportGuidance(err error, next string) error {
+	var advice []string
 	if o.output == formatText {
 		switch {
 		case errors.Is(err, errInspectionFailed):
-			return fmt.Errorf("%w. See the details above", err)
+			advice = append(advice, "See the details above")
 		case errors.Is(err, errPrerequisitesUnmet):
-			return fmt.Errorf("%w. See the report above for fixes", err)
+			advice = append(advice, "See the report above for fixes")
 		}
 	}
-	return err
+	if next != "" {
+		advice = append(advice, next)
+	}
+	if len(advice) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w. %s", err, strings.Join(advice, ". "))
 }
 
 func noPrerequisiteChecks(name string) error {

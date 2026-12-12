@@ -179,6 +179,8 @@ func run(root *cobra.Command, args []string, stdout, stderr io.Writer) (code int
 	}
 	if ctx.Err() != nil {
 		err = context.Cause(ctx)
+		// Only the command goroutine registers and invokes this callback.
+		// The signal listener never reads the plan or its outcomes.
 		if state.buildError != nil {
 			err = state.buildError(err)
 		}

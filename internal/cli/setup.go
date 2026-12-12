@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -11,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/grauzone-labs/prompt-jail/internal/backend"
-	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
 func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, preparePrompt promptPreparation) *cobra.Command {
@@ -49,6 +47,8 @@ Ctrl-Break on Windows and 143 after SIGTERM. A second signal forces
 prompt-jail to exit and can cut off the report. An installer started by
 a fix may keep running. Wait for it to finish, then check what remains
 with "prompt-jail setup --backend <name> --dry-run" for the same backend.
+
+JSON fields for scripts
 
 A JSON report includes "backend", "plan" and "backend_checks_available".
 The last field is false when only shared checks ran. Each plan step has
@@ -129,9 +129,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	if options.output == formatJSON && !yes && !options.dryRun {
 		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 	}
-	onInterrupt(ctx, func(cause error) error {
-		return setupInterrupt(fmt.Errorf("%w. No fixes were applied", cause), selected.Name)
-	}, "")
+	onInterrupt(ctx, interruptBeforeApply(selected.Name), "")
 	observed, err := registry.inspectSetup(ctx, selected)
 	if err != nil {
 		return err
@@ -143,7 +141,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	plan := newSetupPlan(observed)
 	if options.dryRun {
 		if err := initial.inspectionFailure(); err != nil {
-			return &failedReport{options.reportGuidance(err), plan}
+			return &failedReport{options.reportGuidance(err, ""), plan}
 		}
 		return options.print(cmd.OutOrStdout(), plan)
 	}
@@ -160,8 +158,6 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 				return err
 			}
 		}
-		advice := fmt.Sprintf("A fix may be incomplete. Wait for any installer to finish, then run %q before retrying.", setupPreviewCommand(selected.Name))
-		onInterrupt(ctx, plan.interruptFailure, advice)
 		applyErr = plan.apply(ctx)
 		// A repair may change the workstation before it fails. Inspect it
 		// again to show what still needs attention.
@@ -170,55 +166,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 			return err
 		}
 	}
-	report := setupResult{
-		setupPlan: plan, setupInspection: observed,
-		restartStatus: plan.restarts(), applyFailed: applyErr != nil,
-	}
-	if report.RestartRequired {
-		report.markPendingRestarts()
-	}
-	if applyErr != nil {
-		applyErr = fmt.Errorf("%w. Resolve the error, then run %q again to retry available fixes", applyErr, backendCommand("setup", selected.Name))
-		return &failedReport{withCode(codeRepairFailed, applyErr), report}
-	}
-	all := report.setupInspection.report().findings()
-	if err := all.setupFailure(); err != nil {
-		err = options.reportGuidance(err)
-		if plan.hasNewRepair(report.setupInspection) {
-			preview := setupPreviewCommand(selected.Name)
-			report.previewAfterRestart = report.RestartRequired
-			if report.previewAfterRestart {
-				err = fmt.Errorf("%w. Restart your workstation, then preview remaining fixes with %q", err, preview)
-			} else {
-				err = fmt.Errorf("%w. Preview remaining fixes with %q", err, preview)
-			}
-		}
-		return &failedReport{err, report}
-	}
-	return options.print(cmd.OutOrStdout(), report)
-}
-
-type fixOutcome string
-
-const (
-	fixManual      fixOutcome = "manual"
-	fixApplied     fixOutcome = "applied"
-	fixFailed      fixOutcome = "failed"
-	fixSkipped     fixOutcome = "skipped"
-	fixInterrupted fixOutcome = "interrupted"
-)
-
-// Both reports describe each outcome the same way unless a recheck
-// gives additional information about the effect of a fix.
-var outcomeDescriptions = map[fixOutcome]struct {
-	sentence        string
-	changeUncertain bool
-}{
-	fixApplied:     {sentence: "Applied fix for %s."},
-	fixFailed:      {sentence: "Fix failed for %s.", changeUncertain: true},
-	fixInterrupted: {sentence: "Interrupted fix for %s.", changeUncertain: true},
-	fixSkipped:     {sentence: "Skipped fix for %s."},
-	fixManual:      {sentence: "%s still needs a manual fix."},
+	return options.completeSetup(cmd.OutOrStdout(), plan, observed, applyErr)
 }
 
 type setupPlan struct {
@@ -275,51 +223,6 @@ func (p *setupPlan) addFindings(group scopedFindings) {
 	}
 }
 
-func (p setupPlan) text() string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Setup plan for %s", terminal.Line(p.Backend))
-	if !p.BackendChecksAvailable {
-		b.WriteString("\n" + noBackendChecks)
-	}
-	if len(p.Steps) == 0 && len(p.CheckErrors) == 0 {
-		b.WriteString("\n" + p.satisfiedText())
-	}
-	if len(p.CheckErrors) > 0 {
-		b.WriteString("\n\nChecks without a result")
-		for _, failed := range p.CheckErrors {
-			fmt.Fprintf(&b, "\n%s: %s", checkLabel(failed.Name, failed.Shared), terminal.Line(failed.Reason))
-		}
-	}
-	if len(p.Steps) > 0 {
-		b.WriteString("\n\nFixes")
-	}
-	for _, step := range p.Steps {
-		label := checkLabel(step.Check, step.Shared)
-		if !step.Automatic {
-			fmt.Fprintf(&b, "\n%s: manual step\n  Fix: %s", label, terminal.Line(step.Fix))
-			continue
-		}
-		fmt.Fprintf(&b, "\n%s: setup can apply this fix\n  Fix: %s\n  Source: %s\n  Administrator rights required: %s\n  Restart required: %s",
-			label, terminal.Line(step.Fix), terminal.Line(step.Source), yesOrNo(step.RequiresAdmin), yesOrNo(step.RequiresRestart))
-	}
-	return b.String()
-}
-
-func (p setupPlan) satisfiedText() string {
-	if p.BackendChecksAvailable {
-		return "All prerequisites are met."
-	}
-	return "Shared workstation prerequisites are met."
-}
-
-func checkLabel(name string, shared bool) string {
-	label := terminal.Line(name)
-	if shared {
-		label += " (shared workstation check)"
-	}
-	return label
-}
-
 func (p setupPlan) hasAutomaticSteps() bool {
 	for _, step := range p.Steps {
 		if step.Automatic {
@@ -351,37 +254,6 @@ func (step setupStep) matchesFix(finding prerequisiteFinding) bool {
 		(finding.repair == nil || step.Source == finding.repair.Source)
 }
 
-func (p *setupPlan) apply(ctx context.Context) error {
-	var applyErr error
-	for i := range p.Steps {
-		step := &p.Steps[i]
-		switch {
-		case !step.Automatic:
-			step.Outcome = fixManual
-		case applyErr != nil:
-			step.Outcome = fixSkipped
-		case ctx.Err() != nil:
-			step.Outcome = fixSkipped
-			applyErr = ctx.Err()
-		default:
-			err := step.apply(ctx)
-			step.applyErr = err
-			if ctx.Err() != nil {
-				step.Outcome = fixInterrupted
-				applyErr = ctx.Err()
-				continue
-			}
-			if err != nil {
-				step.Outcome = fixFailed
-				applyErr = fmt.Errorf("the fix for %q failed: %w", step.Check, err)
-				continue
-			}
-			step.Outcome = fixApplied
-		}
-	}
-	return applyErr
-}
-
 type setupInspection struct {
 	backend string
 	Shared  prerequisiteFindings `json:"shared"`
@@ -411,173 +283,10 @@ func (i setupInspection) report() prerequisiteReport {
 	return prerequisiteReport{Shared: i.Shared, Backends: []backendReport{{Backend: i.backend, Checks: i.Checks}}}
 }
 
-type setupResult struct {
-	setupPlan
-	setupInspection
-	restartStatus
-	applyFailed         bool
-	previewAfterRestart bool
-}
-
-// interruptedSetupReport has no final inspection. Its two nil lists
-// encode as null, distinct from an inspection with no findings (ADR 0025).
-type interruptedSetupReport struct {
-	setupPlan
-	Shared prerequisiteFindings `json:"shared"`
-	Checks prerequisiteFindings `json:"checks"`
-	restartStatus
-}
-
-// restartStatus depends on what the repairs did, even without a recheck.
-type restartStatus struct {
-	RestartRequired  bool `json:"restart_required"`
-	restartUncertain bool
-}
-
-func (p setupPlan) restarts() restartStatus {
-	var status restartStatus
-	for _, step := range p.Steps {
-		if !step.RequiresRestart {
-			continue
-		}
-		if outcomeDescriptions[step.Outcome].changeUncertain {
-			status.restartUncertain = true
-		}
-		if step.Outcome == fixApplied {
-			status.RestartRequired = true
-		}
-	}
-	return status
-}
-
-// Only a matching unmet prerequisite can be waiting for a restart.
-func (r *setupResult) markPendingRestarts() {
-	for _, step := range r.Steps {
-		if !step.RequiresRestart || step.Outcome != fixApplied {
-			continue
-		}
-		if finding := r.findingForStep(step); finding != nil && finding.unmet() && step.matchesFix(*finding) {
-			finding.RestartPending = true
-		}
-	}
-}
-
-func (r *setupResult) findingForStep(step setupStep) *prerequisiteFinding {
-	findings := r.Checks
-	if step.Shared {
-		findings = r.Shared
-	}
-	for i := range findings {
-		if findings[i].Name == step.Check {
-			return &findings[i]
-		}
-	}
-	return nil
-}
-
-func (findings prerequisiteFindings) setupFailure() error {
-	if err := findings.inspectionFailure(); err != nil {
-		return err
-	}
-	for _, finding := range findings {
-		if finding.unmet() && !finding.RestartPending {
-			return errPrerequisitesUnmet
-		}
-	}
-	return nil
-}
-
-func (r setupResult) text() string {
-	report := r.setupInspection.report()
-	if !r.hasAutomaticSteps() {
-		status := "No automatic fixes to apply."
-		if report.findings().setupFailure() == nil {
-			status = r.satisfiedText()
-		}
-		return status + "\n\n" + report.text()
-	}
-	var b strings.Builder
-	b.WriteString("Setup results\n")
-	for _, step := range r.Steps {
-		label := checkLabel(step.Check, step.Shared)
-		sentence := outcomeDescriptions[step.Outcome].sentence
-		switch step.Outcome {
-		case fixApplied:
-			finding := r.findingForStep(step)
-			switch {
-			case finding == nil || finding.Status == statusError:
-				sentence = "Ran fix for %s. The prerequisite's status could not be determined afterwards."
-			case finding.unmet() && !finding.RestartPending && step.RequiresRestart:
-				sentence += " The recheck found a different fix."
-			case finding.unmet() && !finding.RestartPending:
-				sentence = "Ran fix for %s. The prerequisite is still unmet."
-			}
-		case fixManual:
-			if finding := r.findingForStep(step); finding == nil || !finding.unmet() || finding.repair != nil {
-				continue
-			}
-		}
-		fmt.Fprintf(&b, sentence+"\n", label)
-	}
-	switch {
-	case r.RestartRequired && r.applyFailed:
-		b.WriteString("Restart your workstation before retrying setup.\n")
-	case r.RestartRequired && !r.previewAfterRestart:
-		fmt.Fprintf(&b, "Restart your workstation, then run %q to check the result.\n", backendCommand("doctor", r.Backend))
-	case r.restartUncertain:
-		b.WriteString("If the failed fix changed the workstation, restart before retrying setup.\n")
-	}
-	b.WriteByte('\n')
-	b.WriteString(report.text())
-	return b.String()
-}
-
-// Interrupted reports describe only the approved plan and its outcomes.
-// There is no final inspection from which to infer the workstation's state.
-func (r interruptedSetupReport) text() string {
-	var b strings.Builder
-	b.WriteString("Setup results")
-	for _, step := range r.Steps {
-		label := checkLabel(step.Check, step.Shared)
-		b.WriteByte('\n')
-		fmt.Fprintf(&b, outcomeDescriptions[step.Outcome].sentence, label)
-		if step.Outcome == fixInterrupted {
-			b.WriteString(" Check whether it took effect.")
-		}
-	}
-	if r.RestartRequired {
-		b.WriteString("\nRestart your workstation before retrying setup.")
-	}
-	return b.String()
-}
-
 func backendCommand(command, name string) string {
 	return "prompt-jail " + command + " --backend " + name
 }
 
 func setupPreviewCommand(name string) string {
 	return backendCommand("setup", name) + " --dry-run"
-}
-
-func (plan *setupPlan) interruptFailure(cause error) error {
-	report := interruptedSetupReport{setupPlan: *plan, Shared: nil, Checks: nil, restartStatus: plan.restarts()}
-	diagnostic := setupInterrupt(cause, plan.Backend)
-	var details []string
-	for _, step := range plan.Steps {
-		if err := step.applyErr; err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, cause) {
-			details = append(details, fmt.Sprintf("The fix for %q reported: %s", step.Check, err))
-		}
-	}
-	if report.restartUncertain && !report.RestartRequired {
-		details = append(details, "A restart may be needed if a failed or interrupted fix changed the workstation.")
-	}
-	if len(details) > 0 {
-		diagnostic = &detailedError{summary: diagnostic.Error(), cause: cause, details: details}
-	}
-	return &failedReport{diagnostic, report}
-}
-
-// setupInterrupt names the command that can safely check what remains.
-func setupInterrupt(cause error, name string) error {
-	return fmt.Errorf("%w. See what remains with %q", cause, setupPreviewCommand(name))
 }

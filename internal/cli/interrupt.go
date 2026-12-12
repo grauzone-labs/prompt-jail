@@ -10,6 +10,7 @@ import (
 	"syscall"
 
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
+	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
 // The signal goroutine reads only atomic values. The command goroutine owns
@@ -75,11 +76,11 @@ func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) 
 				return
 			case <-signals:
 				if !state.jsonOutput.Load() {
-					line := "prompt-jail: interrupted again."
+					line := "prompt-jail: interrupted again"
 					if advice := state.forcedAdvice.Load(); advice != nil && *advice != "" {
-						line += " " + *advice
+						line += ". " + *advice
 					}
-					fmt.Fprintln(stderr, line)
+					fmt.Fprintln(stderr, terminal.Line(line))
 				}
 				os.Exit(status)
 			}
