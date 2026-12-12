@@ -49,6 +49,10 @@ printf 'catalogue_dir=%q\n' "$catalogue_dir"
 
 ### Sign the document
 
+Use a dedicated key only to sign catalogue revisions. The signature
+covers the document bytes and carries no label identifying their purpose.
+Keep the private key separate from keys used to sign other artifacts.
+
 This example disables Cosign's default public services, including Rekor.
 The CLI checks the SHA-256 digest and ECDSA signature in the keyed Cosign v0.3 blob bundle
 using the pinned public key. It ignores key hints, timestamps and log entries.
@@ -67,8 +71,7 @@ sign_catalogue_revision "$catalogue_dir"
 ```
 
 The `catalogue` field in `catalogue.json` holds the exact signed bytes
-in base64 and `bundle` holds the signature bundle. Keep the signing key
-private.
+in base64 and `bundle` holds the signature bundle.
 
 ### Check the revision and build the CLI
 
@@ -108,8 +111,10 @@ offline use.
 
 #### Build and check the CLI
 
-For a new CLI, use the same overlay with the [usual build command](../README.md#build).
-Check that the resulting CLI has a server and the expected embedded version.
+This example builds the programs with the overlay and checks the CLI's
+server settings and embedded version. It skips the one-time
+[`pjail` alias setup](../README.md#build). For a release, keep the overlay
+and add the [version stamp](../internal/version/version.go) to `go build`.
 
 ```sh
 (

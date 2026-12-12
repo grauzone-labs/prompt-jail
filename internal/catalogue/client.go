@@ -48,6 +48,8 @@ type Options struct {
 // With AllowFallback, an outage returns the verified baseline with no error
 // and Source() == Fallback. Callers must check Source() before relying
 // on a download, particularly when selecting a definition to install.
+// Remote does not establish freshness. A server can replay an older
+// signed revision that still passes the embedded baseline checks.
 func Load(ctx context.Context, options Options) (Revision, error) {
 	var settings *server
 	if err := json.Unmarshal(serverSettings, &settings, json.RejectUnknownMembers(true)); err != nil {
