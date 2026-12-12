@@ -249,7 +249,7 @@ func TestJSONFailureRejectsReservedReportField(t *testing.T) {
 		}})
 		got := execute([]string{"inspect", "--output=json"}, command)
 		doc := requireFailure(t, got, tc.code, tc.status)
-		var problem jsonFailure
+		var problem diagnostic
 		if err := json.Unmarshal(doc["error"], &problem); err != nil {
 			t.Fatal(err)
 		}
@@ -280,7 +280,7 @@ func TestJSONSetupExplainsWhenNoPlanCanBePreviewed(t *testing.T) {
 	root := newRootCommandWithChecks(nil, prepareSetupPrompt)
 	got := executeOn(root, []string{"setup", "--backend", "podman", "--output=json"})
 	doc := requireFailure(t, got, "confirmation_required", 1)
-	var problem jsonFailure
+	var problem diagnostic
 	if err := json.Unmarshal(doc["error"], &problem); err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestNoChecksGuidanceOnlyInJSON(t *testing.T) {
 		}
 		got = executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), append(tc.args, "--output=json"))
 		doc := requireFailure(t, got, "no_checks", 1)
-		var problem jsonFailure
+		var problem diagnostic
 		if err := json.Unmarshal(doc["error"], &problem); err != nil || problem.Message != tc.message ||
 			len(problem.Details) != 1 || !strings.Contains(problem.Details[0], tc.help) {
 			t.Errorf("want the same message plus %q in details: %s", tc.help, got.stdout)
@@ -349,7 +349,7 @@ func TestInterruptedSetupOmitsPreviewAdviceForDryRunsAndMissingChecks(t *testing
 
 func TestJSONPreservesPunctuationInDetailedMessages(t *testing.T) {
 	err := &detailedError{summary: "invalid path C:", details: []string{"drive unavailable"}}
-	if got := describeFailure(codeInternal, err); got.Message != err.Error() {
+	if got, _ := describeFailure(formatJSON, err); got.Message != err.Error() {
 		t.Errorf("got %q, want %q", got.Message, err.Error())
 	}
 }

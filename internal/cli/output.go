@@ -66,19 +66,6 @@ type failedReport struct {
 
 func (r *failedReport) Unwrap() error { return r.error }
 
-// textReference points back to the report already printed on stderr.
-// JSON fields have no order, so only text diagnostics use this wording.
-func (r *failedReport) textReference() string {
-	switch {
-	case errors.Is(r.error, errInspectionFailed):
-		return "See the details above"
-	case errors.Is(r.error, errPrerequisitesUnmet):
-		return "See the report above for fixes"
-	default:
-		return ""
-	}
-}
-
 // encodeResult checks the shape of every command's JSON object. Preserve
 // the original encoding for success and the individual fields for a failed
 // report. Raw messages keep large numbers and nested values intact.
@@ -98,8 +85,7 @@ func encodeResult(r result) ([]byte, map[string]json.RawMessage, error) {
 // If a malformed report cannot be included, keep the original diagnostic
 // and status and explain the missing report in the error details.
 func publishJSONFailure(stdout io.Writer, cause error) int {
-	code, status := classifyFailure(cause)
-	problem := describeFailure(code, cause)
+	problem, status := describeFailure(formatJSON, cause)
 	document := make(map[string]json.RawMessage)
 	var failed *failedReport
 	if errors.As(cause, &failed) {

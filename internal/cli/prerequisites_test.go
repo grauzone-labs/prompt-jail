@@ -656,8 +656,10 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		args := []string{command, "--help"}
 		empty := executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), args)
 		const unavailable = "This version has no prerequisite checks"
-		if !strings.Contains(strings.Join(strings.Fields(empty.stdout), " "), `"prompt-jail backend list" shows each backend's readiness`) {
-			t.Errorf("%s help should tell users where to find readiness for each backend", command)
+		intro, guides, found := strings.Cut(empty.stdout, "Installation guides:")
+		if !found || !strings.Contains(intro, `See "Installation guides" below`) ||
+			strings.Contains(intro, "prompt-jail backend list") || !strings.Contains(guides, "https://podman.io/docs/installation") {
+			t.Errorf("%s help should point directly to installation guides: %s", command, empty.stdout)
 		}
 		if empty.exitCode != 0 || !strings.Contains(empty.stdout, unavailable) || !strings.Contains(empty.stdout, "readiness is unknown") || !strings.Contains(empty.stdout, "meets the prerequisites") {
 			t.Errorf("%s help should explain why readiness is unknown", command)

@@ -114,45 +114,18 @@ func isCommandOf(parent *cobra.Command, name string) bool {
 	return false
 }
 
-// failureMessage places a report reference before the next step only in
-// text mode. A JSON report has no field order or punctuation before lists.
-func failureMessage(format outputFormat, err error) string {
-	message := err.Error()
-	var failed *failedReport
-	if !errors.As(err, &failed) {
-		return message
-	}
-	if format == formatText {
-		if reference := failed.textReference(); reference != "" {
-			message += ". " + reference
-		}
-	}
-	if failed.next != "" {
-		message += ". " + failed.next
-	}
-	return message
-}
-
 // printError writes the text diagnostic and returns its exit status.
 func printError(stderr io.Writer, err error) int {
 	if err == nil {
 		return commandline.ExitOK
 	}
-	_, status := classifyFailure(err)
-	message := failureMessage(formatText, err)
-	var detailed *detailedError
-	if errors.As(err, &detailed) && detailed.introducesList && len(detailed.details) > 0 {
-		message += ":"
+	problem, status := describeFailure(formatText, err)
+	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(problem.Message))
+	for _, detail := range problem.Details {
+		fmt.Fprintf(stderr, "  %s\n", terminal.Line(detail))
 	}
-	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(message))
-	if detailed != nil {
-		for _, detail := range detailed.details {
-			fmt.Fprintf(stderr, "  %s\n", terminal.Line(detail))
-		}
-	}
-	var usage *usageError
-	if errors.As(err, &usage) {
-		fmt.Fprintf(stderr, "Run %q for usage.\n", usage.helpCommand)
+	if problem.usage != "" {
+		fmt.Fprintln(stderr, terminal.Line(problem.usage))
 	}
 	return status
 }
@@ -204,10 +177,13 @@ func errorCodesHelp() string {
 	return b.String()
 }
 
-type jsonFailure struct {
+// diagnostic contains the message and detail lines ready for the selected
+// output format. Only text diagnostics end with a separate usage line.
+type diagnostic struct {
 	Code    string   `json:"code"`
 	Message string   `json:"message"`
 	Details []string `json:"details"`
+	usage   string
 }
 
 // codedError gives a failure a stable name independent of its wording.
@@ -239,15 +215,38 @@ func classifyFailure(err error) (errorCode, int) {
 	}
 }
 
-// describeFailure preserves the message and individual detail lines for JSON.
-func describeFailure(code errorCode, err error) jsonFailure {
+// describeFailure makes all format-specific wording decisions together.
+// Only text can refer to an earlier report or introduce a list with a colon.
+func describeFailure(format outputFormat, err error) (diagnostic, int) {
+	code, status := classifyFailure(err)
+	problem := diagnostic{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
+	var failed *failedReport
+	if errors.As(err, &failed) {
+		if format == formatText {
+			switch {
+			case errors.Is(failed.error, errInspectionFailed):
+				problem.Message += ". See the details above"
+			case errors.Is(failed.error, errPrerequisitesUnmet):
+				problem.Message += ". See the report above for fixes"
+			}
+		}
+		if failed.next != "" {
+			problem.Message += ". " + failed.next
+		}
+	}
 	var detailed *detailedError
-	problem := jsonFailure{Code: errorCodes[code].name, Message: failureMessage(formatJSON, err), Details: []string{}}
 	if errors.As(err, &detailed) {
 		problem.Details = append(problem.Details, detailed.details...)
-		if detailed.jsonHint != "" {
+		if format == formatText && detailed.introducesList && len(detailed.details) > 0 {
+			problem.Message += ":"
+		}
+		if format == formatJSON && detailed.jsonHint != "" {
 			problem.Details = append(problem.Details, detailed.jsonHint)
 		}
 	}
-	return problem
+	var usage *usageError
+	if format == formatText && errors.As(err, &usage) {
+		problem.usage = fmt.Sprintf("Run %q for usage.", usage.helpCommand)
+	}
+	return problem, status
 }

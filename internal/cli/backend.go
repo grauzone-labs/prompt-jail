@@ -162,8 +162,9 @@ With --output json, "backends" lists each backend's "name", "description",
 
 // backendListResult reports the backends that prompt-jail knows.
 type backendListResult struct {
-	Backends []listedBackend `json:"backends"`
-	hint     string
+	Backends      []listedBackend `json:"backends"`
+	readinessNote string
+	hint          string
 }
 
 // listedBackend is one backend in a backendListResult.
@@ -226,31 +227,30 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context) backendLi
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
-		result.hint = readinessHint(registry, runtime.GOOS)
+		result.readinessNote, result.hint = readinessHint(registry, runtime.GOOS)
 	}
 	return result
 }
 
 // readinessHint points to setup where it has a default, otherwise to doctor.
 // Point to help when no checks are available.
-func readinessHint(registry prerequisiteRegistry, operatingSystem string) string {
+func readinessHint(registry prerequisiteRegistry, operatingSystem string) (note, hint string) {
 	selected, hasDefault := defaultSetupBackend(registry.backends, operatingSystem)
 	command := "prompt-jail doctor"
 	if hasDefault {
 		command = backendCommand("setup", selected.Name)
 	}
-	help := shortHelpCommand(command)
 	switch {
 	case !registry.hasChecks(registry.backends...):
-		return fmt.Sprintf("No prerequisite checks this version. Run %q", help)
+		return noChecksReadiness, fmt.Sprintf("For help with prerequisites, run %q.", helpCommand(command))
 	case !hasDefault:
-		return fmt.Sprintf("Run %q to check prerequisites.", command)
+		return "", fmt.Sprintf("Run %q to check prerequisites.", command)
 	case !registry.hasChecks(selected):
-		return fmt.Sprintf("No prerequisite checks for %s. See %q.", selected.Name, help)
+		return "", fmt.Sprintf("No prerequisite checks for %s. See %q.", selected.Name, shortHelpCommand(command))
 	case len(selected.Prerequisites) == 0:
-		return fmt.Sprintf("Run %q to review and apply shared fixes only.", command)
+		return "", fmt.Sprintf("Run %q to review and apply shared fixes only.", command)
 	default:
-		return fmt.Sprintf("Run %q to review and apply fixes.", command)
+		return "", fmt.Sprintf("Run %q to review and apply fixes.", command)
 	}
 }
 
@@ -277,6 +277,9 @@ func (r backendListResult) text() string {
 		fmt.Fprintln(table, "\t"+listed.Readiness.text())
 	}
 	table.Flush()
+	if r.readinessNote != "" {
+		b.WriteString("\n" + terminal.Line(r.readinessNote) + "\n")
+	}
 
 	b.WriteString("\nCapabilities:\n")
 	meanings := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)

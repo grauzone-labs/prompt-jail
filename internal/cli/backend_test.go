@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `No prerequisite checks this version. Run "prompt-jail doctor -h"
+const noDoctorChecksHint = `For help with prerequisites, run "prompt-jail doctor --help".
 `
 
 // These backends are made up, so that the list also shows what the
@@ -50,6 +50,8 @@ func TestBackendListShowsWhatEachBackendDeclares(t *testing.T) {
 here     Containers on the workstation  yes             unknown
 there    Containers on a server         no              unknown
 
+This version has no prerequisite checks, so readiness is unknown.
+
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
@@ -60,6 +62,8 @@ Capabilities:
 		{
 			name: "no backend",
 			text: `BACKEND  DESCRIPTION  SHARED-FOLDERS  READINESS
+
+This version has no prerequisite checks, so readiness is unknown.
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
@@ -74,6 +78,8 @@ Capabilities:
 			},
 			text: `BACKEND  DESCRIPTION    SHARED-FOLDERS  READINESS
 odd      Something odd  yes             unknown
+
+This version has no prerequisite checks, so readiness is unknown.
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
@@ -109,6 +115,8 @@ func TestBackendListCannotSteerTheTerminalOrFakeALine(t *testing.T) {
 
 	wantText := `BACKEND      DESCRIPTION                                      SHARED-FOLDERS  READINESS
 evil\x1b[2J  Nothing\nproxmox  LXC containers  yes\u202e\x7f  yes             unknown
+
+This version has no prerequisite checks, so readiness is unknown.
 
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
