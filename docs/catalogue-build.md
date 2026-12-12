@@ -229,5 +229,14 @@ When you finish the local trial, remove the temporary working directory
 and its disposable keys. Rebuild without the overlay to restore the
 regular source build in `bin/`.
 
-See the catalogue guide for [build errors](catalogue.md#build-errors)
-and [download failures](catalogue.md#troubleshooting-downloads).
+## Build errors
+
+These checks run even with `--offline`. For errors that only occur
+online, see [Troubleshooting downloads](catalogue.md#troubleshooting-downloads).
+
+| Message on standard error | What to check in the build |
+| --- | --- |
+| `invalid embedded catalogue server settings` | Check the JSON in `server.json` for invalid syntax or unexpected fields. |
+| `catalogue server URL must use HTTPS without user information or a fragment` | Supply a direct HTTPS URL with a host and no credentials or fragment. |
+| `catalogue public key is not base64-encoded` or `catalogue public key must be a DER-encoded ECDSA P-256 public key` | Convert the public key to DER and encode it in standard base64. |
+| `invalid embedded baseline` | Check the rest of the message for a format or signature error. Verify that the baseline was signed with the matching private key. |

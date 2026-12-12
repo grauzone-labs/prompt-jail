@@ -55,14 +55,22 @@ the headers arrive, the CLI has the rest of that minute to read the body.
 
 ## Troubleshooting downloads
 
-The table shows common messages. Names and numbers are examples.
-If a proxy cannot reach the server and returns an error, the CLI reports
-the proxy error. Add `--offline` to skip the proxy and read the baseline.
+### Warning with a list (exit 0)
 
-| Message on standard error | What to do |
+If you see `could not get a reply from the catalogue server or proxy`,
+the command succeeded using the embedded baseline. Check your connection
+and retry for a current list. The warning goes to standard error and the
+list goes to standard output.
+
+### Error with no list (exit 1)
+
+The table shows common errors on standard error. Names and numbers are
+examples. A proxy that replies with an error has answered, even if it
+cannot reach the catalogue server. Use `--offline` to skip the proxy.
+
+| Error message | What to do |
 | --- | --- |
-| `could not get a reply from the catalogue server or proxy` | Check your connection and retry for a current list. The warning means you are seeing the embedded baseline. |
-| `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. The server may have cancelled the request or replied in plain HTTP instead of HTTPS. |
+| `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. The server may have cancelled just this request or replied in plain HTTP instead of HTTPS. |
 | `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask your network administrator to check the certificate. |
 | `catalogue server returned HTTP 503` or `proxy returned HTTP 503` | The service is temporarily unavailable. Retry later or add `--offline` to see the baseline now. For other codes, report the code to the catalogue or proxy administrator. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
@@ -76,24 +84,12 @@ the proxy error. Add `--offline` to skip the proxy and read the baseline.
 | `the file "requirements.txt" is missing` or `no step references the file` | Ask the maintainer to match the supplied files to the paths in the definition. |
 | `catalogue definition 1 is invalid` | Report the definition number and the listed problems to the maintainer. |
 
-If the connection drops before a reply starts, even while the CLI is
-setting up the secure connection, the CLI uses the baseline. A server
-can also cancel just the catalogue request and keep the connection open
-(an HTTP/2 stream reset). In that case the CLI reports that it could
-not complete the exchange. Redirects and HTTP errors count as replies.
-
 ## Build errors
 
-The CLI checks its embedded settings and baseline even with `--offline`.
-If you see one of these messages, ask the provider of your CLI for a
-corrected build. If you built it yourself, [check the build inputs](catalogue-build.md#check-the-revision-and-build-the-cli).
-
-| Message on standard error | What to check in the build |
-| --- | --- |
-| `invalid embedded catalogue server settings` | Check the JSON in `server.json` for invalid syntax or unexpected fields. |
-| `catalogue server URL must use HTTPS without user information or a fragment` | Supply a direct HTTPS URL with a host and no credentials or fragment. |
-| `catalogue public key is not base64-encoded` or `catalogue public key must be a DER-encoded ECDSA P-256 public key` | Convert the public key to DER and encode it in standard base64. |
-| `invalid embedded baseline` | Check the rest of the message for a format or signature error. Verify that the baseline was signed with the matching private key. |
+If `--offline` also fails, the CLI may have been built with invalid
+server settings, a bad public key or an invalid embedded baseline.
+Ask the provider of your CLI for a corrected build. If you built it
+yourself, [look up the build error](catalogue-build.md#build-errors).
 
 ## Limits of verification
 

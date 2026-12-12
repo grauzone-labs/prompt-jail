@@ -71,7 +71,9 @@ out of date. An error reply, an incomplete or invalid reply, or a
 failed security check stops the command with exit code 1. You can
 still use --offline to see the verified copy.
 
-A source build has no catalogue server and always uses the embedded baseline.
+A source build uses the repository defaults. It has no catalogue server
+and always uses the embedded baseline. A configured build checks for a
+download unless you pass --offline.
 
 With --output json, the result has "source", "catalogue_version",
 "server_configured", "fallback" and "%ss". Only an automatic fallback
