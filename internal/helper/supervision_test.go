@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -115,4 +116,35 @@ func TestSlowProgramCheckDoesNotDelayListStopOrReaping(t *testing.T) {
 		t.Errorf("start after shutdown = %+v, want refusal and no launch", got)
 	}
 	release = nil
+}
+
+// Hold back reaping instead of racing a stop timer. Even a process that
+// exits at once is still stopping until the helper collects its result.
+func TestStopAndStartAtTheSameTimeAreEachAnsweredWithTheirOwnResult(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newServices([]declaration{testService(t, "database", "exit", "0")}, time.Minute, [2]*os.File{os.Stdout, os.Stderr}, t.Logf)
+		before, err := s.start("database")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop := request(s, "service stop database")
+		synctest.Wait()
+		start := request(s, "service start database")
+		synctest.Wait()
+		select {
+		case got := <-start:
+			t.Fatalf("start answered before the stopping run was collected: %+v", got)
+		default:
+		}
+
+		reapChild(t, s)
+		if got := <-stop; got.exitStatus != 0 || !strings.Contains(got.stdout, `"state":"stopped"`) {
+			t.Errorf("stop = %+v, want the old run stopped", got)
+		}
+		got := <-start
+		if after := s.list()[0]; got.exitStatus != 0 || !strings.Contains(got.stdout, `"state":"running"`) || after.PID == before.PID {
+			t.Fatalf("start = %+v, want a new process", got)
+		}
+		reapChild(t, s)
+	})
 }

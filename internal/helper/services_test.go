@@ -230,52 +230,6 @@ func TestServiceGroupIsKilledWhenTheServiceEnds(t *testing.T) {
 	})
 }
 
-// A request to start a service that is being stopped waits for the end of
-// the process. Each of the two requests is answered with what it did.
-func TestStopAndStartAtTheSameTimeAreEachAnsweredWithTheirOwnResult(t *testing.T) {
-	dir := t.TempDir()
-	h := startHelper(t, []declaredService{service(t, "database", "stubborn", dir)}, "--stop-timeout", "300ms")
-	for round := range 5 {
-		readNote(t, dir, "ready")
-		before := h.status(t, "database").PID
-		if err := os.Remove(dir + "/ready"); err != nil {
-			t.Fatal(err)
-		}
-		stopping, starting := h.connectWithManagementKey(t), h.connectWithManagementKey(t)
-		type stopResult struct {
-			reply answer
-			err   error
-		}
-		stop := make(chan stopResult, 1)
-		go func() {
-			reply, err := sendRequest(stopping, "service stop database")
-			stop <- stopResult{reply, err}
-		}()
-		h.waitForLine(t, fmt.Sprintf(`prompt-jail-helper: stopping service "database": sending SIGTERM to process %d`, before))
-
-		started := requestOver(t, starting, "service start database")
-		var stopped answer
-		select {
-		case result := <-stop:
-			if result.err != nil {
-				t.Fatalf("round %d: service stop: %v", round, result.err)
-			}
-			stopped = result.reply
-		case <-time.After(patience):
-			t.Fatalf("round %d: service stop did not finish within %v", round, patience)
-		}
-
-		if want := (answer{stdout: `{"name":"database","state":"stopped","signal":9}` + "\n"}); stopped != want {
-			t.Fatalf("round %d: service stop = %v, want %v", round, stopped, want)
-		}
-		var status serviceStatus
-		decode(t, started.stdout, &status)
-		if started.exitStatus != 0 || status.State != "running" || status.PID == before {
-			t.Fatalf("round %d: service start = %v, want the service running as a new process, not as %d", round, started, before)
-		}
-	}
-}
-
 func TestServiceThatCannotBeStartedIsReportedAsFailed(t *testing.T) {
 	missing := t.TempDir() + "/no-such-program"
 	notExecutable := writeFile(t, t.TempDir(), "program", []byte("#!/bin/sh\n"), 0o644)
