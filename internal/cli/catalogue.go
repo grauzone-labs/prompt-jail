@@ -19,8 +19,8 @@ func newAgentCommand(options *globalOptions) *cobra.Command {
 		Short: "Commands about AI coding agents",
 		Long: `An agent is an AI coding program that runs in a sandbox.
 
-Use prompt-jail agent list --available to see the catalogue. This command
-does not yet show installed agents.`,
+Use prompt-jail agent list --available to see the catalogue.
+The CLI does not yet list installed agents.`,
 		Example: "  prompt-jail agent list --available",
 	})
 	list := newCatalogueListCommand(options, definition.KindAgent, "list --available")
@@ -71,7 +71,7 @@ out of date. An error reply, an incomplete or invalid reply, or a
 failed security check stops the command with exit code 1. You can
 still use --offline to see the verified copy.
 
-Builds without a catalogue server always use the embedded baseline.
+A source build has no catalogue server and always uses the embedded baseline.
 
 With --output json, the result has "source", "catalogue_version",
 "server_configured", "fallback" and "%ss". Only an automatic fallback

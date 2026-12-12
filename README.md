@@ -21,7 +21,7 @@ The first line writes `prompt-jail`, the command-line interface, and `prompt-jai
 
 The second line creates `pjail`, an alias for `prompt-jail`: a symbolic link in the same folder that points to the program. The link holds the bare name `prompt-jail`, because a link looks for its target from its own folder. Create the link once; it stays valid when you build again.
 
-This default build uses an empty signed catalogue and makes no catalogue requests. To build all the programs with catalogue downloads enabled in the CLI, follow the [configured build instructions](docs/catalogue-build.md#sign-a-catalogue-and-build-the-cli). You can try it locally with a disposable signing key and a loopback HTTPS server.
+This source build uses an empty signed catalogue and makes no catalogue requests. To build all the programs with catalogue downloads enabled in the CLI, follow the [configured build instructions](docs/catalogue-build.md#sign-a-catalogue-and-build-the-cli). You can try it locally with a disposable signing key and a loopback HTTPS server.
 
 `prompt-jail` and `pjail` start the same program, so every command works with either. Under both names the program calls itself `prompt-jail` in help, version and error messages.
 

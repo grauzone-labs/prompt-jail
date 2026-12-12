@@ -55,28 +55,32 @@ the headers arrive, the CLI has the rest of that minute to read the body.
 
 ## Troubleshooting downloads
 
-The table lists common messages. Numbers in your output may differ.
-If a proxy replies with an error because it cannot reach the server, the CLI reports the
-proxy error. Add `--offline` to skip the proxy and read the baseline.
+The table shows common messages. Names and numbers are examples.
+If a proxy cannot reach the server and returns an error, the CLI reports
+the proxy error. Add `--offline` to skip the proxy and read the baseline.
 
 | Message on standard error | What to do |
 | --- | --- |
 | `could not get a reply from the catalogue server or proxy` | Check your connection and retry for a current list. The warning means you are seeing the embedded baseline. |
 | `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. The server may have cancelled the request or replied in plain HTTP instead of HTTPS. |
 | `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask your network administrator to check the certificate. |
-| `catalogue server returned HTTP 503` or `proxy returned HTTP 503` | The service is temporarily unavailable. Retry later. For other codes, report the code to the catalogue or proxy administrator. |
+| `catalogue server returned HTTP 503` or `proxy returned HTTP 503` | The service is temporarily unavailable. Retry later or add `--offline` to see the baseline now. For other codes, report the code to the catalogue or proxy administrator. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 | `catalogue signature rejected because it does not match the catalogue and public key` | Report the failed signature check to the catalogue maintainer. |
 | `is older than embedded version` or `differs from the embedded baseline at version` | Report the version numbers to the catalogue maintainer. |
 | `signed catalogue is missing or malformed` or `signed catalogue exceeds the 16 MiB limit` | Ask the catalogue maintainer to check the published response and its size. |
 | `catalogue signature must be a keyed Cosign v0.3 blob bundle` | Ask the catalogue maintainer to check the signature format. |
 | `catalogue document has an unknown field at byte offset` or another document error | Send the maintainer the error, including the byte offset if present. |
+| `catalogue must use schema 1 and contain a positive version and a definitions array` | Ask the maintainer to check the [catalogue document](catalogue-build.md#catalogue-document) against the supported schema. |
+| `catalogue defines module "example" more than once` | Report the duplicate component name and kind to the maintainer. |
+| `the file "requirements.txt" is missing` or `no step references the file` | Ask the maintainer to match the supplied files to the paths in the definition. |
 | `catalogue definition 1 is invalid` | Report the definition number and the listed problems to the maintainer. |
 
-For network diagnostics, a connection that closes or resets before
-response headers arrive counts as an outage, including during the TLS
-handshake. An HTTP/2 stream reset cancels an individual request and
-counts as a protocol error. Redirects and HTTP errors count as replies.
+If the connection drops before a reply starts, even while the CLI is
+setting up the secure connection, the CLI uses the baseline. A server
+can also cancel just the catalogue request and keep the connection open
+(an HTTP/2 stream reset). In that case the CLI reports that it could
+not complete the exchange. Redirects and HTTP errors count as replies.
 
 ## Build errors
 
@@ -87,7 +91,7 @@ corrected build. If you built it yourself, [check the build inputs](catalogue-bu
 | Message on standard error | What to check in the build |
 | --- | --- |
 | `invalid embedded catalogue server settings` | Check the JSON in `server.json` for invalid syntax or unexpected fields. |
-| `catalogue server URL is invalid` or `catalogue server URL must use HTTPS without user information or a fragment` | Supply a direct HTTPS URL with a host and no credentials or fragment. |
+| `catalogue server URL must use HTTPS without user information or a fragment` | Supply a direct HTTPS URL with a host and no credentials or fragment. |
 | `catalogue public key is not base64-encoded` or `catalogue public key must be a DER-encoded ECDSA P-256 public key` | Convert the public key to DER and encode it in standard base64. |
 | `invalid embedded baseline` | Check the rest of the message for a format or signature error. Verify that the baseline was signed with the matching private key. |
 

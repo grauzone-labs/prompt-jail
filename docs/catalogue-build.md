@@ -94,11 +94,14 @@ treats the candidate as its own baseline and cannot detect a missed
 increment. [Version rules](catalogue.md#limits-of-verification) apply
 to downloads.
 
-Run the offline check before publishing each revision and before each
-configured build. One run covers both if the inputs stay unchanged.
-It verifies the signature and reports the remaining size allowance.
-`PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1` also rejects a missing
-server configuration. For a catalogue-only update, stop after this check.
+#### Required offline check before publication or release
+
+Run this check before publishing each revision and before each configured
+build. One run covers both if the inputs stay unchanged. **Stop if it
+fails.** The command uses `go test` to verify the signature and report
+the remaining size allowance. A normal test run permits a source build.
+Setting `PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1` makes the check
+fail if the server configuration is missing.
 
 The Go overlay substitutes the signed response for `baseline.json` and
 the URL and base64-encoded DER public key for `server.json`. Obtain
@@ -125,7 +128,12 @@ offline use.
 )
 ```
 
-Build with the same overlay using the [usual build command](../README.md#build).
+For a catalogue-only update, skip the build below and go to
+[Verify the live download](#verify-the-live-download).
+
+#### Build and check the CLI
+
+For a new CLI, use the same overlay with the [usual build command](../README.md#build).
 Check that the resulting CLI has a server and the expected embedded version.
 
 ```sh
@@ -140,9 +148,13 @@ Check that the resulting CLI has a server and the expected embedded version.
 
 For a local trial, continue with [Try a download on loopback](#try-a-download-on-loopback).
 
-For a release, serve only `catalogue.json` at the configured URL with HTTP 200.
-Before distribution, verify the live download. This catches fallback caused
-by a mistyped host, which the offline check cannot detect.
+### Verify the live download
+
+Serve only `catalogue.json` at the configured URL with HTTP 200.
+Run this check after each publication and before distributing a new
+CLI. For a catalogue-only update, use an existing configured CLI in
+`bin/` and point `catalogue_dir` at the new revision. The check fails
+if a mistyped host causes fallback, even if the offline check passed.
 
 ```sh
 (
