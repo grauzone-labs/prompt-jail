@@ -41,7 +41,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
-	"slices"
 	"strconv"
 	"syscall"
 	"time"
@@ -56,7 +55,7 @@ import (
 // mean.
 const (
 	exitOK      = 0
-	exitFailure = 1 // the helper could not start
+	exitFailure = 1 // startup failed, an internal error occurred or writing help or version failed
 	exitUsage   = 2 // the command line was not understood; nothing ran
 )
 
@@ -71,8 +70,7 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 		// A Go program that panics ends with exit code 2, which here means a
 		// command line that was not understood. A panic is a failure.
 		if cause := recover(); cause != nil {
-			fmt.Fprintf(stderr, "prompt-jail-helper: internal error: %s\nThis is a bug in prompt-jail. Please report it at %s with the lines below.\n%s",
-				harmlessLine(fmt.Sprint(cause)), issueTracker, debug.Stack())
+			reportBug(stderr, cause)
 			code = exitFailure
 		}
 	}()
@@ -94,10 +92,17 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 	log := func(format string, args ...any) {
 		fmt.Fprintln(output[1], "prompt-jail-helper: "+harmlessLine(fmt.Sprintf(format, args...)))
 	}
-	if err := runHelper(parsed, output, log); err != nil {
+	config := serviceConfig{stopTimeout: parsed.stopTimeout, log: log, check: checkProgram}
+	if err := runHelper(parsed, output, config); err != nil {
 		code = exitFailure
 	}
 	return code
+}
+
+// reportBug records the stack in the goroutine where the panic occurred.
+func reportBug(stderr io.Writer, cause any) {
+	fmt.Fprintf(stderr, "prompt-jail-helper: internal error: %s\nThis is a bug in prompt-jail. Please report it at %s with the lines below.\n%s",
+		harmlessLine(fmt.Sprint(cause)), issueTracker, debug.Stack())
 }
 
 // exitCodeOfWrite returns the exit code for help or version: whether it
@@ -109,12 +114,16 @@ func exitCodeOfWrite(_ int, err error) int {
 	return exitOK
 }
 
-// runHelper starts the services and serves the management endpoint. During
-// startup the signal loop checks for queued signals before deciding on each
-// step. After startup it waits for signals. A stop signal ends the loop.
+// forwardQueueSize limits the backlog of signals for running services.
+const forwardQueueSize = 32
+
+// runHelper starts services one at a time, then serves the management
+// endpoint if enabled. The signal loop stays active even when a service's
+// account or program check is blocked.
 // The SIGCHLD handler keeps cleaning up children while the services stop.
-// output are the helper's stdout and stderr.
-func runHelper(parsed options, output [2]*sink, log func(format string, args ...any)) (runErr error) {
+// output holds the helper's stdout and stderr.
+func runHelper(parsed options, output [2]*sink, config serviceConfig) (runErr error) {
+	log := config.log
 	var listener net.Listener
 	defer func() {
 		if runErr != nil {
@@ -129,8 +138,7 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 		}
 	}()
 
-	// Everything that can be wrong with the files and the address is found
-	// here, before the first service starts.
+	// Validate the files and address before the first launch.
 	declarations, err := loadServices(parsed.servicesFile)
 	if err != nil {
 		return err
@@ -166,7 +174,7 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 		}
 	}()
 
-	supervised := newServices(declarations, parsed.stopTimeout, pipes, log)
+	supervised := newServices(declarations, pipes, config)
 	var management *endpoint
 	if parsed.managementListen != "" {
 		managementKey, err := loadManagementKey(parsed.managementKeyFile)
@@ -187,71 +195,77 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	// Linux sends a process the signal SIGCHLD when one of its child
 	// processes has ended. The helper asks for it, and for the signals
 	// below, before it starts the first process, so that it misses none.
-	//
-	// Go drops a signal when the channel for it is full. For SIGCHLD one
-	// place is enough: a waiting SIGCHLD makes the helper clean up every
-	// process that has ended by then, however many signals arrived. The
-	// other signals each count, so their channel has room for a burst.
-	childEnded := make(chan os.Signal, 1)
-	signal.Notify(childEnded, syscall.SIGCHLD)
-	received := make(chan os.Signal, 32)
-	signal.Notify(received, syscall.SIGPIPE)
-	for _, sig := range append(stopSignals, passedOnSignals...) {
-		signal.Notify(received, sig)
-	}
-	go func() {
-		for range childEnded {
-			supervised.cleanUp()
-		}
-	}()
+	supervised.watchChildren()
 
-	if len(declarations) == 0 {
+	// Go drops a signal when the channel for it is full. The first stop
+	// ends the helper, so one place is enough. Keep it separate so a
+	// burst of forwarded signals cannot fill that place.
+	// Podman sends SIGTERM to stop the container. LXC on Proxmox sends
+	// SIGPWR for shutdown and SIGINT for a restart.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPWR)
+	forward := make(chan os.Signal, forwardQueueSize)
+	signal.Notify(forward, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE)
+
+	if len(supervised.declared) == 0 {
 		log("no service is declared")
 	}
-	starting := true
-	next := 0
-	for {
-		var receivedSignal os.Signal
-		if starting {
-			// Check the signal channel before deciding to start the next
-			// service or serve the management endpoint. If a stop signal
-			// is queued after this check, that step can go ahead. Shutdown
-			// stops any service started at that step that is still running.
-			select {
-			case receivedSignal = <-received:
-			default:
-				if next < len(declarations) {
-					supervised.startDeclared(next)
-					next++
-				} else {
-					starting = false
-					if listener != nil {
-						go management.serve(listener)
-						log("management endpoint listens on %v with host key %s", listener.Addr(), ssh.FingerprintSHA256(management.hostKey))
-					}
-				}
-				continue
+	// One slot keeps launches in order while this loop handles signals.
+	// The first launch can start now. Each launch returns the slot for
+	// the next step. The buffer lets it finish even after shutdown.
+	// A nil result allows the next step. Only a bug ends startup.
+	launchSlot := make(chan error, 1)
+	launchSlot <- nil
+	remaining := supervised.declared
+	var stopping os.Signal
+	for stopping == nil {
+		select {
+		case stopping = <-stop:
+		case sig := <-forward:
+			// A broken output pipe must not end the first process.
+			if sig != syscall.SIGPIPE {
+				supervised.passOn(sig.(syscall.Signal))
 			}
-		} else {
-			receivedSignal = <-received
-		}
-		sig := receivedSignal.(syscall.Signal)
-		switch {
-		case sig == syscall.SIGPIPE:
-			// Whoever read the output of the helper is gone. Go would end
-			// the program for it; the first process of an agent container
-			// goes on without its output.
-		case slices.Contains(stopSignals, sig):
-			supervised.shutDown(sig)
-			// The helper ends now. Only the services got time to end. When
-			// the first process of a container ends, Linux kills every
-			// process that is left in the container at once: an agent, for
-			// example, or a process that a service left behind.
-			return nil
-		default:
-			supervised.passOn(sig)
+		case err := <-launchSlot:
+			if err != nil {
+				return err
+			}
+			// Prefer a stop already queued when the last step finished.
+			select {
+			case stopping = <-stop:
+				continue
+			default:
+			}
+			if len(remaining) != 0 {
+				service := remaining[0]
+				remaining = remaining[1:]
+				go func() {
+					launchSlot <- launchAtStartup(supervised, service, output[1])
+				}()
+			} else if listener != nil {
+				go management.serve(listener)
+				log("management endpoint listens on %v with host key %s", listener.Addr(), ssh.FingerprintSHA256(management.hostKey))
+			}
 		}
 	}
+	// Only the services get time to end. When the first process exits,
+	// Linux kills all processes left in the agent container.
+	supervised.shutDown(stopping.(syscall.Signal))
+	return nil
+}
+
+// launchAtStartup runs outside Main's panic handler. Preserve its bug
+// report and failure exit code. An ordinary failure to start one service
+// is already recorded by startService and does not stop other launches.
+func launchAtStartup(s *services, service *service, stderr io.Writer) (err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			reportBug(stderr, cause)
+			err = fmt.Errorf("startup aborted while starting service %q", service.Name)
+		}
+	}()
+	s.startService(service)
+	return nil
 }
 
 // keepOpenFilesFromServices makes sure that a process the helper starts
@@ -289,17 +303,6 @@ func markOpenFilesCloseOnExec(first int) error {
 	}
 	return nil
 }
-
-var (
-	// stopSignals tell the helper to stop the services and to end. SIGTERM
-	// is what Podman sends to stop a container; SIGPWR is what LXC, the
-	// container technology of Proxmox, sends to shut one down, and SIGINT
-	// what it sends to restart one.
-	stopSignals = []syscall.Signal{syscall.SIGTERM, syscall.SIGINT, syscall.SIGPWR}
-	// passedOnSignals are the signals that the helper passes on to every
-	// running service as they are.
-	passedOnSignals = []syscall.Signal{syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2}
-)
 
 // adoptOrphans makes the helper the parent of every process below it whose
 // own parent has ended, so that it can clean them up. The first process of

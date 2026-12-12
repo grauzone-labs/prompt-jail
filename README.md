@@ -519,7 +519,7 @@ The tests in `internal/gateway` send DNS queries, TLS handshakes and HTTP reques
 
 The tests in `internal/gateway/access` check the workstation listener, resource limits, HTTP proxy and user-facing SSH relay against local fakes.
 
-The tests in `internal/helper` start the helper as a process of its own, with small test programs as its services, and a few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
+Most tests in `internal/helper` start the helper as a separate process with small test programs as its services. Some run the helper's code inside an isolated test process so they can control when a check finishes or when the helper reads a child's exit status. A few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
 
 Three tests in `internal/gateway` are fuzz tests of the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, let Go search for new inputs that break it, until you stop it with Ctrl+C.
 

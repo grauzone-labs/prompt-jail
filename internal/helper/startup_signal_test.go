@@ -1,133 +1,101 @@
 //go:build linux && !android && (amd64 || arm64)
 
-package helper
+package helper_test
 
 import (
-	"bufio"
-	"bytes"
-	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/json"
-	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"os/signal"
-	"os/user"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
+	"github.com/grauzone-labs/prompt-jail/internal/helper"
 )
 
-// TestStopDuringStartupSkipsRemainingServices runs the helper in a child
-// so the test can send SIGTERM while the first launch is still in progress.
-// It uses runHelper's log callback to pause startup, a seam the external
-// helper tests cannot access through the command line.
-func TestStopDuringStartupSkipsRemainingServices(t *testing.T) {
-	const startupDirEnv = "PROMPT_JAIL_TEST_STOP_DURING_STARTUP"
-	if dir := os.Getenv(startupDirEnv); dir != "" {
-		runHelperUntilStartupStop(t, dir)
-		return
-	}
-	program, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	account, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	command := []string{program, "run-as-service", "exit", "0"}
-	content, err := json.Marshal(map[string][]declaration{"services": {
-		{Name: "first", Command: command, User: account.Username},
-		{Name: "second", Command: command, User: account.Username},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "services.json"), content, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := ssh.NewPublicKey(public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "management.pub"), ssh.MarshalAuthorizedKey(key), 0o600); err != nil {
-		t.Fatal(err)
-	}
+// Send twice as many signals as the helper's forwarding queue holds.
+const startupBurst = 2 * helper.ForwardQueueSize
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, program, "-test.run=^TestStopDuringStartupSkipsRemainingServices$")
-	cmd.Env = append(os.Environ(), startupDirEnv+"="+dir)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	reader := bufio.NewReader(stdout)
-	first, err := reader.ReadString('\n')
-	if err != nil || !strings.HasPrefix(first, `starting service "first"`) {
-		cancel()
-		cmd.Wait()
-		t.Fatalf("waiting for the first service: %q, %v\n%s", first, err, stderr.String())
-	}
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		cancel()
-		cmd.Wait()
-		t.Fatal(err)
-	}
-	remaining, readErr := io.ReadAll(reader)
-	if err := cmd.Wait(); err != nil || readErr != nil {
-		t.Fatalf("helper exit: %v, output read: %v\n%s\n%s", err, readErr, remaining, stderr.String())
-	}
-	output := string(remaining)
-	if !strings.Contains(output, "received SIGTERM\n") || strings.Contains(output, `starting service "second"`) ||
-		strings.Contains(output, "management endpoint listens on ") {
-		t.Errorf("helper should stop before launching the second service or serving the endpoint; output:\n%s%s", first, output)
-	}
+// A blocked program check must not hold up the signal loop. Send enough
+// signals to fill the forwarding queue if the loop has stopped reading.
+func TestStopDuringStartupSkipsRemainingServices(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		dir := t.TempDir()
+		file := servicesFile(t, dir, service(t, "first", "serve", dir), service(t, "second", "exit", "0"))
+		key := writeFile(t, dir, "management.pub", newKeyPair(t).public, 0o600)
+		observed := make(chan os.Signal, 1)
+		signal.Notify(observed, syscall.SIGUSR1)
+		defer signal.Stop(observed)
+
+		pause := helper.NewProgramCheckPause("second")
+		defer close(pause.Release)
+		done := make(chan error, 1)
+		var output strings.Builder
+		go func() { done <- helper.RunWithBlockedCheck(file, key, pause, &output) }()
+		select {
+		case <-pause.Blocked:
+		case err := <-done:
+			t.Fatalf("helper ended before checking the second service: %v\n%s", err, output.String())
+		}
+		readNote(t, dir, "ready")
+		for range startupBurst {
+			if err := syscall.Kill(os.Getpid(), syscall.SIGUSR1); err != nil {
+				t.Fatal(err)
+			}
+			// Wait for each delivery so Linux cannot combine the signals.
+			<-observed
+		}
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		signals := readNote(t, dir, "signals")
+		if !strings.Contains(signals, "user defined signal 1") || !strings.Contains(signals, "terminated") {
+			t.Errorf("first service received %q, want SIGUSR1 and SIGTERM", signals)
+		}
+		if !strings.Contains(output.String(), "received SIGTERM\n") || strings.Contains(output.String(), `starting service "second"`) ||
+			strings.Contains(output.String(), "management endpoint listens on ") {
+			t.Errorf("helper should stop before launching the second service or serving the endpoint; output:\n%s", output.String())
+		}
+	})
 }
 
-func runHelperUntilStartupStop(t *testing.T, dir string) {
-	t.Helper()
-	observed := make(chan os.Signal, 1)
-	signal.Notify(observed, syscall.SIGTERM)
-	defer signal.Stop(observed)
-	parsed := options{
-		servicesFile:      filepath.Join(dir, "services.json"),
-		managementListen:  "127.0.0.1:0",
-		managementKeyFile: filepath.Join(dir, "management.pub"),
-		stopTimeout:       300 * time.Millisecond,
-	}
-	log := func(format string, args ...any) {
-		line := fmt.Sprintf(format, args...)
-		fmt.Fprintln(os.Stdout, line)
-		if strings.HasPrefix(line, `starting service "first"`) {
-			select {
-			case <-observed:
-				// Go delivers to all subscribed channels under the same lock.
-				// Stop synchronizes with that lock before startup continues.
-				signal.Stop(observed)
-			case <-time.After(5 * time.Second):
-				t.Fatal("did not receive SIGTERM during startup")
-			}
+func TestStartupReportsAPanicInTheLaunchGoroutine(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		file := servicesFile(t, t.TempDir(), service(t, "database", "exit", "0"))
+		var output strings.Builder
+		err := helper.RunWithBrokenCheck(file, &output)
+		if err == nil || !strings.Contains(output.String(), "internal error: made-up bug") ||
+			!strings.Contains(output.String(), "Please report it") || !strings.Contains(output.String(), "prepareProcess") {
+			t.Fatalf("startup error = %v, output = %q", err, output.String())
 		}
-	}
-	if err := runHelper(parsed, [2]*sink{newSink(io.Discard), newSink(io.Discard)}, log); err != nil {
-		t.Fatal(err)
-	}
+	})
+}
+
+// The signal test lets the helper exit with a check still blocked. Here
+// we also wait for the startup goroutine itself to finish after shutdown.
+func TestStartupCheckFinishingAfterShutdownStartsNothing(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		file := servicesFile(t, t.TempDir(), service(t, "database", "exit", "0"))
+		pause := helper.NewProgramCheckPause("database")
+		s := helper.NewServiceHarness(t, file, time.Second, pause)
+		done := make(chan error, 1)
+		go func() { done <- s.LaunchFirstAtStartup() }()
+		select {
+		case <-pause.Blocked:
+		case err := <-done:
+			t.Fatalf("launch ended before the program check: %v", err)
+		}
+		s.ShutDown()
+		close(pause.Release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		got := <-request(s, "service list")
+		if got.stdout != `{"services":[{"name":"database","state":"stopped"}]}`+"\n" || strings.Contains(s.Log.String(), `starting service "database"`) {
+			t.Fatalf("late launch after shutdown: %+v, log %q", got, s.Log.String())
+		}
+	})
 }

@@ -5,8 +5,8 @@ package helper
 import (
 	"errors"
 	"os"
+	"os/signal"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -20,9 +20,8 @@ type state string
 const (
 	// stateRunning: the service's process runs.
 	stateRunning state = "running"
-	// stateStopped: the helper stopped the service on request. It is also
-	// the state of a service before the helper has started it, which no
-	// request can see: the helper starts every service before it answers.
+	// stateStopped: the helper stopped the service or cancelled its restart.
+	// It is also the initial state, before the helper accepts requests.
 	stateStopped state = "stopped"
 	// stateExited: the service's process ended without a request to stop it.
 	stateExited state = "exited"
@@ -53,12 +52,46 @@ type service struct {
 	status status
 	// run is the running process of the service, or nil.
 	run *run
+	// Concurrent starts share one set of checks and one result, even if
+	// the service exits before both callers get their answers.
+	pendingStart *startAttempt
+	// previous points to the same group record as the ID index in services.
+	previous *processGroup
+}
+
+// startAttempt publishes one result to all overlapping start requests.
+// A stop can cancel the restart wait until the account and program
+// checks begin. Only the holder of services.mu may publish a result.
+type startAttempt struct {
+	checking bool
+	done     chan struct{}
+	result   status
+	err      error
+	// A stop waiting for the checks targets only the run this start launched.
+	launched *run
+}
+
+// wait returns the shared result or reports that shutdown interrupted the start.
+func (a *startAttempt) wait(closing <-chan struct{}) (status, error) {
+	select {
+	case <-a.done:
+	case <-closing:
+		// If both channels are closed, the result was published before
+		// shutdown or already reports shutdown. It wins either way.
+		select {
+		case <-a.done:
+		default:
+			return status{}, errShuttingDown
+		}
+	}
+	return a.result, a.err
 }
 
 // run is one run of a service: its process from the start until the helper
 // has cleaned it up.
 type run struct {
 	started
+	name string // service name for log messages about this run
 	// stopRequested says that the helper asked the process to end.
 	stopRequested bool
 	// kill ends a process that does not end when asked to.
@@ -68,6 +101,25 @@ type run struct {
 	// final is the state of the service when this run ended. It is written
 	// before ended is closed and not changed afterwards.
 	final status
+}
+
+// hasEnded reports whether the helper has collected this run. Check under
+// mu before signalling it, as another process may now have the same PID.
+func (r *run) hasEnded() bool {
+	select {
+	case <-r.ended:
+		return true
+	default:
+		return false
+	}
+}
+
+// serviceConfig is fixed for the lifetime of the helper. stopTimeout
+// limits the wait after SIGTERM and the separate wait for an old group.
+type serviceConfig struct {
+	stopTimeout time.Duration
+	log         func(string, ...any)
+	check       programCheck
 }
 
 // services holds the declared services. It starts and stops them, and it
@@ -82,8 +134,19 @@ type run struct {
 // from Go: when starting a process fails half-way, Go itself waits for the
 // end of the process it had begun, inside os.StartProcess.
 //
-// While holding the lock, the helper may look up accounts and check program
-// paths. It must not wait for the output reader or for the service to run.
+// A start uses the lock in three steps:
+//  1. Wait for a stopping run, unlocking while it ends. Under the lock,
+//     reserve the next start or join the one already in progress.
+//  2. If the previous group still has members, unlock and wait. A stop
+//     can cancel the reservation and wake all callers here. Recheck
+//     the group under the lock at the deadline. Once the group is gone,
+//     run the account and program checks without the lock.
+//  3. Under the lock, check for shutdown, launch and publish one result.
+//
+// Reaping, stop timers and other requests can proceed during both waits
+// and the checks.
+//
+// The helper must not wait for output or the service to run under the lock.
 // Log lines go to a sink that never waits (output.go), and processes start
 // through a launcher before switching to the service's user (launch.go).
 //
@@ -93,34 +156,37 @@ type run struct {
 // but services starts processes so far; before other code does, it needs a
 // way to register a process here, as startLocked does for a service.
 type services struct {
+	serviceConfig
 	mu sync.Mutex
 	// declared are the services in the order of the services file.
 	declared []*service
 	// running maps the process ID of every running service to the service.
 	running map[int]*service
-	// shutDown sets closing before waiting for the lock. start checks
-	// closing under the lock before deciding whether to start a service.
-	closing atomic.Bool
-	// stopTimeout is how long a process may take to end after SIGTERM,
-	// before the helper kills it.
-	stopTimeout time.Duration
-	// output are the writing ends of the two pipes that the services write
-	// their stdout and their stderr to.
+	// draining maps the IDs of groups whose leaders have been collected
+	// to the remaining groups. Only a new start waits for one of them.
+	draining processGroups
+	// Under mu, log each distinct combination of fallback kind and
+	// system call error once across all services.
+	reportedFallbacks map[string]bool
+	// Closing this channel also wakes starts waiting for a previous run.
+	closing chan struct{}
+	// output holds the writing ends of the pipes for stdout and stderr.
 	output [2]*os.File
-	log    func(format string, args ...any)
 }
 
-func newServices(declarations []declaration, stopTimeout time.Duration, output [2]*os.File, log func(string, ...any)) *services {
+// newServices builds the complete table before the first launch or request.
+func newServices(declarations []declaration, output [2]*os.File, config serviceConfig) *services {
 	s := &services{
-		running:     map[int]*service{},
-		stopTimeout: stopTimeout,
-		output:      output,
-		log:         log,
+		serviceConfig: config,
+		output:        output,
+		closing:       make(chan struct{}),
+		draining:      make(processGroups),
+		running:       make(map[int]*service),
 	}
-	for _, declared := range declarations {
+	for _, d := range declarations {
 		s.declared = append(s.declared, &service{
-			declaration: declared,
-			status:      status{Name: declared.Name, State: stateStopped},
+			declaration: d,
+			status:      status{Name: d.Name, State: stateStopped},
 		})
 	}
 	return s
@@ -134,7 +200,7 @@ var errUnknownService = errors.New("no such service")
 // helper is shutting down.
 var errShuttingDown = errors.New("the helper is shutting down")
 
-// find returns the declared service of that name. The caller holds the lock.
+// find returns the declared service of that name. Declarations never change.
 func (s *services) find(name string) (*service, error) {
 	for _, service := range s.declared {
 		if service.Name == name {
@@ -144,44 +210,154 @@ func (s *services) find(name string) (*service, error) {
 	return nil, errUnknownService
 }
 
-// startDeclared starts one service during initial startup. The caller can
-// check for signals before starting the next service, even if this one failed.
-func (s *services) startDeclared(index int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.startLocked(s.declared[index])
+// start starts the service of that name, unless it runs already.
+func (s *services) start(name string) (status, error) {
+	service, err := s.find(name)
+	if err != nil {
+		return status{}, err
+	}
+	return s.startService(service)
 }
 
-// start starts the service of that name, unless it runs already, and
-// returns its state. If the service is stopping, start waits for it to
-// end before trying again. During shutdown, start returns errShuttingDown.
-func (s *services) start(name string) (status, error) {
-	for {
-		s.mu.Lock()
-		service, err := s.find(name)
-		if err != nil {
-			s.mu.Unlock()
-			return status{}, err
-		}
-		if s.closing.Load() {
-			s.mu.Unlock()
-			return status{}, errShuttingDown
-		}
-		if stopping := service.run; stopping != nil && stopping.stopRequested {
-			s.mu.Unlock()
-			<-stopping.ended
-			continue
-		}
-		if service.run != nil {
-			running := service.status
-			s.mu.Unlock()
-			return running, nil
-		}
-		err = s.startLocked(service)
-		started := service.status
-		s.mu.Unlock()
-		return started, err
+// shuttingDown reports whether the helper has stopped accepting starts.
+func (s *services) shuttingDown() bool {
+	select {
+	case <-s.closing:
+		return true
+	default:
+		return false
 	}
+}
+
+// startService is shared by initial startup and management requests.
+// Keep the reservation while waiting for the old group and checking the
+// account and program. Neither the waits nor the checks hold mu.
+func (s *services) startService(service *service) (status, error) {
+	s.mu.Lock()
+	// Both wait methods drop mu while blocked and return with it held.
+	s.waitForStoppingRun(service)
+	if s.shuttingDown() {
+		s.mu.Unlock()
+		return status{}, errShuttingDown
+	}
+	if service.run != nil {
+		current := service.status
+		s.mu.Unlock()
+		return current, nil
+	}
+	if pending := service.pendingStart; pending != nil {
+		s.mu.Unlock()
+		return pending.wait(s.closing)
+	}
+
+	attempt := &startAttempt{done: make(chan struct{})}
+	service.pendingStart = attempt
+	defer s.mu.Unlock()
+	defer service.finishStart(attempt)
+	if !s.waitForPreviousGroup(service, attempt) {
+		// A stop already published the cancellation.
+		return status{}, attempt.err
+	}
+
+	var prepared preparedProcess
+	var err error
+	if service.previous == nil && !s.shuttingDown() {
+		attempt.checking = true
+		prepared, err = s.checkWithoutLock(service.declaration)
+	}
+
+	switch {
+	case s.shuttingDown():
+		attempt.err = errShuttingDown
+	case service.previous != nil:
+		timeout := service.previous.timeoutError(s.stopTimeout)
+		attempt.result, attempt.err = s.failedStartLocked(service, timeout)
+	case err != nil:
+		attempt.result, attempt.err = s.failedStartLocked(service, err)
+	default:
+		attempt.result, attempt.err = s.startLocked(service, attempt, prepared)
+	}
+	return attempt.result, attempt.err
+}
+
+// finishStart publishes the result under mu, even on panic. A bug must
+// reach the endpoint or startup handler without stranding joined callers
+// or preventing a later retry.
+func (service *service) finishStart(attempt *startAttempt) {
+	if service.pendingStart != attempt {
+		// A stop published this attempt. Leave any later start alone.
+		return
+	}
+	defer service.publishStart(attempt)
+	if cause := recover(); cause != nil {
+		attempt.err = errors.New("internal error starting the service")
+		if service.run == nil {
+			service.status = status{Name: service.Name, State: stateFailed, Error: attempt.err.Error()}
+		}
+		attempt.result = service.status
+		panic(cause)
+	}
+}
+
+// publishStart releases the reservation and wakes all callers under mu.
+func (service *service) publishStart(attempt *startAttempt) {
+	service.pendingStart = nil
+	close(attempt.done)
+}
+
+// checkWithoutLock enters and returns with mu held. Reacquire it even
+// on panic so the deferred cleanup can safely release the reservation.
+func (s *services) checkWithoutLock(d declaration) (preparedProcess, error) {
+	s.mu.Unlock()
+	defer s.mu.Lock()
+	return prepareProcess(d, s.check)
+}
+
+// waitForStoppingRun enters and returns with mu held. It releases mu
+// while waiting for the service's process to end or for shutdown. Other
+// starts may have won the lock first, so inspect the current run again.
+func (s *services) waitForStoppingRun(service *service) {
+	for service.run != nil && service.run.stopRequested && !s.shuttingDown() {
+		ended := service.run.ended
+		s.mu.Unlock()
+		select {
+		case <-ended:
+		case <-s.closing:
+		}
+		s.mu.Lock()
+	}
+}
+
+// waitForPreviousGroup enters and returns with mu held, releasing it
+// while blocked. It reports whether the caller still owns the start.
+func (s *services) waitForPreviousGroup(service *service, attempt *startAttempt) bool {
+	s.releaseIfGone(service)
+	if group := service.previous; group != nil {
+		s.mu.Unlock()
+		select {
+		case <-group.empty:
+		case <-attempt.done:
+		case <-s.closing:
+		case <-time.After(s.stopTimeout):
+		}
+		s.mu.Lock()
+		// A stop can race with any wakeup. A later start may even
+		// have reserved the service again by the time we regain mu.
+		if service.pendingStart != attempt {
+			return false
+		}
+		// At the deadline another parent may have collected the last
+		// member without the helper receiving a child exit.
+		s.releaseIfGone(service)
+	}
+	return true
+}
+
+// failedStartLocked reports the same cause to the caller, list and log.
+func (s *services) failedStartLocked(service *service, err error) (status, error) {
+	service.status = status{Name: service.Name, State: stateFailed, Error: err.Error()}
+	s.log("service %q could not be started: %v", service.Name, err)
+	return service.status, err
 }
 
 // startLocked starts the process of a service that does not run. The
@@ -190,23 +366,34 @@ func (s *services) start(name string) (status, error) {
 // A service runs from here on, although its process is still the launcher.
 // If the launcher cannot turn into the program, cleanUpOne finds out and
 // reports the service as failed.
-func (s *services) startLocked(service *service) error {
-	process, err := startProcess(service.declaration, s.output)
+func (s *services) startLocked(service *service, attempt *startAttempt, prepared preparedProcess) (status, error) {
+	process, err := prepared.startProcess(s.output)
 	if err != nil {
-		service.status = status{Name: service.Name, State: stateFailed, Error: err.Error()}
-		s.log("service %q could not be started: %v", service.Name, err)
-		return err
+		return s.failedStartLocked(service, err)
 	}
-	service.status = status{Name: service.Name, State: stateRunning, PID: process.pid}
-	service.run = &run{started: process, ended: make(chan struct{})}
+	service.recordLaunch(attempt, process)
+	// A new leader proves that Linux has released this number, even if
+	// another parent collected the last member of the previous group.
+	s.draining.releaseReusedID(process.pid)
 	s.running[process.pid] = service
 	s.log("starting service %q as process %d", service.Name, process.pid)
-	return nil
+	return service.status, nil
 }
 
-// stop stops the service of that name, if it runs, waits until its process
-// has ended, and returns the state in which that left the service. For a
-// service that does not run, it returns the state the service is in.
+// recordLaunch binds the newly created run to both the service and its
+// pending start under mu. A waiting stop keeps that exact run even if a
+// successor has replaced it by the time the stop resumes.
+func (service *service) recordLaunch(attempt *startAttempt, process started) {
+	launched := &run{name: service.Name, started: process, ended: make(chan struct{})}
+	attempt.launched = launched
+	service.run = launched
+	service.status = status{Name: service.Name, State: stateRunning, PID: process.pid}
+}
+
+// stop stops a running service and returns its final state. A stop during
+// the account and program checks waits without a deadline for that start
+// to finish or for shutdown to begin. During the restart wait, a stop
+// cancels the start without waiting for the group to empty.
 func (s *services) stop(name string) (status, error) {
 	s.mu.Lock()
 	service, err := s.find(name)
@@ -214,27 +401,58 @@ func (s *services) stop(name string) (status, error) {
 		s.mu.Unlock()
 		return status{}, err
 	}
-	stopping, unchanged := s.stopLocked(service), service.status
-	s.mu.Unlock()
-	if stopping == nil {
-		return unchanged, nil
+	target, reply := service.run, service.status
+	pending := service.pendingStart
+	switch {
+	case pending == nil || s.shuttingDown():
+		// Shutdown already interrupts all pending starts.
+	case pending.checking:
+		// The service may already have restarted again when we regain
+		// mu. Use only the run and result published by this attempt.
+		s.mu.Unlock()
+		result, err := pending.wait(s.closing)
+		if errors.Is(err, errShuttingDown) {
+			// Shutdown barred this launch, leaving the earlier state intact.
+			return reply, nil
+		}
+		// Closing done publishes launched before this read, even without mu.
+		if pending.launched == nil {
+			return result, nil
+		}
+		target = pending.launched
+		s.mu.Lock()
+	default:
+		// Keep the old group's record and any exit code or signal.
+		// A cancelled retry clears the previous timeout error.
+		pending.err = errors.New("cancelled by service stop")
+		service.status.State = stateStopped
+		service.status.Error = ""
+		service.publishStart(pending)
+		s.log("service %q could not be started: %v", service.Name, pending.err)
+		reply = service.status
 	}
-	<-stopping.ended
-	// Not the state of the service now: a request to start the service may
-	// have been waiting for the same end and have started it again.
-	return stopping.final, nil
+	s.stopLocked(target)
+	s.mu.Unlock()
+	if target == nil {
+		return reply, nil
+	}
+	<-target.ended
+	return target.final, nil
 }
 
 // shutDown marks the helper as closing, logs the stop signal, then stops
 // every running service and waits for its process to end.
 func (s *services) shutDown(sig syscall.Signal) {
-	s.closing.Store(true)
-	s.log("received %s", signalName(int(sig)))
 	s.mu.Lock()
+	if !s.shuttingDown() {
+		close(s.closing)
+	}
+	s.log("received %s", signalName(int(sig)))
 	s.log("stopping the services")
 	var stopping []*run
 	for _, service := range s.declared {
-		if run := s.stopLocked(service); run != nil {
+		if run := service.run; run != nil {
+			s.stopLocked(run)
 			stopping = append(stopping, run)
 		}
 	}
@@ -244,36 +462,30 @@ func (s *services) shutDown(sig syscall.Signal) {
 	}
 }
 
-// stopLocked asks the process of a running service to end and returns its
-// run, or nil for a service that does not run. The process gets SIGTERM. If
-// it still runs when the stop timeout is over, the helper kills it together
-// with its process group. The caller holds the lock.
-func (s *services) stopLocked(service *service) *run {
-	stopping := service.run
-	if stopping == nil || stopping.stopRequested {
-		return stopping
+// stopLocked asks one run to end. If it still runs after the stop
+// timeout, the helper kills its process group. The caller holds mu.
+func (s *services) stopLocked(stopping *run) {
+	if stopping == nil || stopping.stopRequested || stopping.hasEnded() {
+		return
 	}
 	// The process may have ended by itself a moment ago, without being
 	// cleaned up yet. The service then counts as stopped all the same: the
 	// request arrived while it ran, and the exit code tells the rest.
 	stopping.stopRequested = true
-	s.log("stopping service %q: sending SIGTERM to process %d", service.Name, stopping.pid)
-	s.signalLocked(service, syscall.SIGTERM)
+	s.log("stopping service %q: sending SIGTERM to process %d", stopping.name, stopping.pid)
+	s.signalLocked(stopping, syscall.SIGTERM)
 	stopping.kill = time.AfterFunc(s.stopTimeout, func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		// Still the same run: the process has not been cleaned up, so its
-		// ID and its process group are still its own.
-		if service.run != stopping {
+		if stopping.hasEnded() {
 			return
 		}
-		s.log("service %q did not end within %v after SIGTERM: sending SIGKILL", service.Name, s.stopTimeout)
+		s.log("service %q did not end within %v after SIGTERM: sending SIGKILL", stopping.name, s.stopTimeout)
 		// A negative ID makes Kill signal the service's process group.
 		if err := syscall.Kill(-stopping.pid, syscall.SIGKILL); err != nil {
-			s.log("service %q: SIGKILL: %v", service.Name, err)
+			s.log("service %q: SIGKILL: %v", stopping.name, err)
 		}
 	})
-	return stopping
 }
 
 // passOn sends a signal that the helper received to the process of every
@@ -283,17 +495,29 @@ func (s *services) passOn(sig syscall.Signal) {
 	defer s.mu.Unlock()
 	for _, service := range s.declared {
 		if service.run != nil {
-			s.signalLocked(service, sig)
+			s.signalLocked(service.run, sig)
 		}
 	}
 }
 
 // signalLocked sends a signal to the process of a running service. The
 // caller holds the lock.
-func (s *services) signalLocked(service *service, sig syscall.Signal) {
-	if err := syscall.Kill(service.run.pid, sig); err != nil {
-		s.log("service %q: %s: %v", service.Name, signalName(int(sig)), err)
+func (s *services) signalLocked(target *run, sig syscall.Signal) {
+	if err := syscall.Kill(target.pid, sig); err != nil {
+		s.log("service %q: %s: %v", target.name, signalName(int(sig)), err)
 	}
+}
+
+// watchChildren runs for the lifetime of the helper. One queued signal
+// suffices because cleanUp collects all the children that have ended.
+func (s *services) watchChildren() {
+	childEnded := make(chan os.Signal, 1)
+	signal.Notify(childEnded, syscall.SIGCHLD)
+	go func() {
+		for range childEnded {
+			s.cleanUp()
+		}
+	}()
 }
 
 // cleanUp cleans up every child process that has ended. A process that has
@@ -317,12 +541,22 @@ func (s *services) cleanUpOne() bool {
 		return false
 	}
 	service, isService := s.running[pid]
+	var groupID int
+	var group *groupHandle
 	if isService {
 		// Kill any processes left in the service's process group so they
 		// do not keep running alongside a later start. The ended leader
 		// holds its ID until Wait4 collects it, so the ID cannot refer to
 		// a different group here. The group may already be empty.
 		syscall.Kill(-pid, syscall.SIGKILL)
+		group = openGroup(pid)
+	} else if len(s.draining) != 0 {
+		// An adopted child may have reused an old leader's ID. Retire
+		// that record, then read the child's group before Wait4 removes
+		// its process table entry. A failed lookup leaves the deadline
+		// check to detect an empty group.
+		s.draining.releaseReusedID(pid)
+		groupID, _ = syscall.Getpgid(pid)
 	}
 	// Ask for the result of exactly this process. That removes its entry.
 	var result syscall.WaitStatus
@@ -331,10 +565,11 @@ func (s *services) cleanUpOne() bool {
 		_, err = syscall.Wait4(pid, &result, 0, nil)
 	}
 	if !isService {
-		// A process that the helper did not start itself.
+		s.memberCollected(groupID)
 		return true
 	}
 	delete(s.running, pid)
+	s.leaderCollected(service, group)
 	ended := service.run
 	service.run = nil
 	if ended.kill != nil {

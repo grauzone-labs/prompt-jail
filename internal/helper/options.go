@@ -22,7 +22,8 @@ type options struct {
 	managementListen string
 	// managementKeyFile is the path of the file with the management key.
 	managementKeyFile string
-	// stopTimeout is how long a service may take to end after SIGTERM.
+	// stopTimeout limits the wait after SIGTERM and, separately, the
+	// wait for the previous process group on restart.
 	stopTimeout time.Duration
 	help        bool
 	version     bool
@@ -66,7 +67,7 @@ Examples:
       --management-listen 10.89.0.2:2222 \
       --management-key /etc/prompt-jail/management-key.pub
 
-  # Give a service 8 seconds to end before it is killed
+  # Allow 8 seconds before SIGKILL and up to 8 seconds for the restart wait
   prompt-jail-helper --services /etc/prompt-jail/services.json \
       --stop-timeout 8s
 
@@ -78,22 +79,32 @@ The addresses 0.0.0.0 and [::] are wildcards. Use a specific IP address to
 limit where the endpoint listens. Pass the file holding the public half of
 the management key to --management-key. Its key line starts with "ssh-ed25519".
 
-A time is a number with a unit, such as 500ms, 5s or 1m30s. During shutdown,
-the stop timeouts of different services overlap. Allow time after the stop
-timeout to clean up services, plus up to 3 seconds to drain output. Podman
-waits 10 seconds by default before killing the container.
+A time is a number with a unit, such as 500ms, 5s or 1m30s. The stop timeout
+limits how long the helper waits after SIGTERM before sending SIGKILL.
+If a service is stopping, a start request waits for its process to end.
+This wait has no fixed deadline.
+
+After a stop or exit, the restart wait gives the previous process group
+up to the same --stop-timeout to empty. If processes remain, the start
+fails. You can try again later.
+A stop during the restart wait cancels the pending start.
+
+During shutdown the stop timeouts of different services overlap. Allow time
+after the stop timeout to clean up services, plus up to 3 seconds to drain
+output. Podman waits 10 seconds by default before killing the container.
 
 Signals:
-  SIGTERM, SIGINT, SIGPWR   The helper stops every service and ends: each
-                            service gets SIGTERM, which asks a program to
-                            end, and, if it still runs when the stop timeout
-                            is over, SIGKILL, which ends it at once.
+  SIGTERM, SIGINT, SIGPWR   The helper sends SIGTERM to each service to ask
+                            it to end. If a service still runs after the stop
+                            timeout, the helper sends SIGKILL to its process
+                            group. Once all services end, the helper exits.
   SIGHUP, SIGQUIT,          The helper passes the signal on to every running
   SIGUSR1, SIGUSR2          service.
 
 Exit codes:
   0  the helper stopped its services and ended, or showed help or version
-  1  the helper could not start, for example because a file is missing
+  1  the helper failed to start or ended because of an internal error,
+     or it could not write the help or version
   2  the command line was not understood, and nothing ran
 
 docs/helper.md in the repository of prompt-jail describes the services file,
@@ -109,8 +120,8 @@ func parseOptions(args []string) (options, string, error) {
 	flags.SortFlags = false
 	flags.StringVar(&parsed.servicesFile, "services", "", "Read the services to supervise from `file`")
 	flags.StringVar(&parsed.managementListen, "management-listen", "", "Serve the management endpoint on `address`")
-	flags.StringVar(&parsed.managementKeyFile, "management-key", "", "Read the management key from `file`")
-	flags.Var(&stopTimeoutValue{&parsed.stopTimeout}, "stop-timeout", "Give a service this `time` to end")
+	flags.StringVar(&parsed.managementKeyFile, "management-key", "", "Read the public half of the management key from `file`")
+	flags.Var(&stopTimeoutValue{&parsed.stopTimeout}, "stop-timeout", "Set the `time` before SIGKILL and the maximum restart wait")
 	flags.BoolVarP(&parsed.help, "help", "h", false, "Show this help")
 	flags.BoolVar(&parsed.version, "version", false, "Show the version of prompt-jail-helper")
 	help := fmt.Sprintf(helpText, flags.FlagUsages())

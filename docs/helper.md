@@ -26,8 +26,8 @@ prompt-jail-helper [options]
 | --- | --- |
 | `--services <file>` | Read the services to supervise from the [services file](#the-services-file). Without the option, the helper supervises no service. |
 | `--management-listen <address>` | Serve the [management endpoint](#the-management-endpoint) on this address, such as `10.89.0.2:2222` or `[::1]:2222`. `0.0.0.0` and `[::]` are wildcard addresses. Use a specific IP to limit where the endpoint listens. Needs `--management-key`. |
-| `--management-key <file>` | Read the [management key](#the-management-key) from this file. Needs `--management-listen`. |
-| `--stop-timeout <time>` | How long a service may take to end after it was asked to. After that the helper kills it. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
+| `--management-key <file>` | Read the public half of the [management key](#the-management-key) from this file. Needs `--management-listen`. |
+| `--stop-timeout <time>` | How long the helper waits after SIGTERM before sending SIGKILL. Also limits the [restart wait](#when-a-start-waits) for the previous process group. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
 | `-h`, `--help` | Show the help. |
 | `--version` | Show the version. It is the version of `prompt-jail` from the same build. |
 
@@ -38,8 +38,12 @@ The helper queues output without waiting for a reader. If the queue fills, the h
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The helper was told to end, stopped its services and ended. Or it showed the help or the version. |
-| `1` | The helper could not start, for example because a file is missing or the address is in use. No service was started. |
+| `1` | The helper failed to start, ended because of an internal error or could not write the help or version. |
 | `2` | The command line was not understood. Nothing ran. |
+
+If the services file is missing or the management address is in use, the helper exits with code `1` before starting any service. An internal error can also cause exit code `1` after services have started.
+
+If a service fails its [account and program checks](#how-a-service-runs), only that service becomes `failed`. The helper keeps running.
 
 ## The services file
 
@@ -89,22 +93,28 @@ The helper reads the file once, when it starts. A service that is added to the f
 - **The program is the service.** The helper watches the process it started, and the service lasts as long as that process. A program that starts its work in another process and ends at once counts as ended. The helper then ends the processes left in the service's process group. See [How a service ends](#how-a-service-ends). Name the program itself in `command`. When a shell script is needed, let its last line begin with `exec`, which turns the shell into the program.
 - **A session of its own.** Each service runs in a session and a process group of its own. A session is how Linux groups the processes of one login. A new one separates the service from the helper's terminal, if it has one. A process group is a set of processes Linux can signal together. The service's process leads its group. The processes it starts inherit that group and can later leave it.
 
-Before it starts a service, the helper checks that the user exists and that the program is a file that is marked as executable. A service that does not pass is in the state `failed` at once. Something that only shows when the program is run as the service's user, such as a folder that user may not enter, is found a moment after the start: the service is `running` first and `failed` then. In both cases the field `error` and a line of the helper's output say why.
+Before each launch, the helper runs the **account and program checks**. It looks up the user account named in `user` and checks that the program is a regular file marked as executable. If either check fails, the service enters the `failed` state immediately.
+
+Some problems appear only when the program runs as the service's user. For example, that user may lack permission to enter a folder on the program's path. In that case the service briefly appears as `running` before it becomes `failed`. Whether a check fails or the program cannot run as the service's user, the `error` field and a line in the helper's log explain why.
 
 ### The states of a service
 
 | State | Meaning |
 | --- | --- |
 | `running` | The service's process runs. |
-| `stopped` | The helper stopped the service on request. |
+| `stopped` | The helper stopped the service or [cancelled a pending restart](#stopping-during-a-start) on request. |
 | `exited` | The service's process ended although nobody asked for it. The helper does not start it again by itself. |
-| `failed` | The service could not be started, for example because the program or the user does not exist, or because the program could not be run. |
+| `failed` | The service could not start. The user or program may be missing, the program may have failed to run, or the [restart wait may have timed out](#investigate-a-restart-timeout). See `error` for the reason. |
 
 ### How a service ends
 
-To stop a service, the helper sends its process the signal SIGTERM, which asks a program to end. If the process still runs when the stop timeout is over, the helper sends SIGKILL, which ends a program at once, to the service's process group.
+To stop a service, the helper sends its process the signal SIGTERM, which asks a program to end. If the process still runs after the time set by `--stop-timeout`, the helper sends SIGKILL to the service's process group. A program cannot ignore SIGKILL, but a process waiting for a disk operation can take time to disappear.
 
-When the process of a service has ended, whether on request or by itself, the service has ended. The helper then sends SIGKILL to whatever is left of the service's process group.
+Linux keeps an ended process's exit code or signal until its parent collects it. Collecting that result is called **reaping**. When a service's process ends, the helper sends SIGKILL to any remaining members of its process group, then collects the result.
+
+At that point `service stop` answers and `service list` shows `stopped` or `exited` with the original exit code or signal. During shutdown the helper waits for each service's own process to end. It can then exit even if other members of the group remain.
+
+A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only after it confirms that group is empty. If the [restart wait](#when-a-start-waits) times out, the start fails. A [stop during that wait](#stopping-during-a-start) cancels the start.
 
 A descendant that has left the service's process group, for example by starting a session of its own, can keep running after the service ends, including after a successful `service stop`. When the helper runs as the first process of the container, Linux ends any such processes that are still running when the helper exits.
 
@@ -117,7 +127,10 @@ The helper acts on these signals:
 | `SIGTERM`, `SIGINT`, `SIGPWR` | The helper begins shutdown, stops every running service and ends with exit code 0. Podman sends SIGTERM to stop a container. LXC, the container technology of Proxmox VE, sends SIGPWR to shut one down and SIGINT to restart it. |
 | `SIGHUP`, `SIGQUIT`, `SIGUSR1`, `SIGUSR2` | It passes the signal on to the process of every running service, unchanged. |
 
-During startup, the helper checks its signal queue before deciding to start each service or begin serving the management endpoint. A stop signal already in that queue prevents the next step. If a stop signal is queued after the check, that step can still go ahead. Shutdown stops any service started at that step that is still running.
+During startup the helper keeps listening for stop signals, even if the [account and program checks](#how-a-service-runs) are blocked. It continues to forward signals to running services. A separate queue for stop signals keeps a burst of forwarded signals from crowding them out.
+
+- Before launching each service or serving the management endpoint, the helper checks for a queued stop. If it finds one, it skips that step and begins shutdown immediately.
+- A stop signal that arrives during a launch also starts shutdown immediately. The helper stops all running services, including any that just started. It does not wait for a blocked check to finish. Once shutdown begins, a late check cannot start a service and the helper cannot begin serving the management endpoint.
 
 Only the services get time to end. When the first process of a container ends, Linux kills every process left in the container, including the agent and any processes a service left behind.
 
@@ -166,8 +179,59 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 | Request | What the helper does | Result on stdout |
 | --- | --- | --- |
 | `service list` | Reports every declared service, in the order of the services file. | `{"services":[<service>,...]}` |
-| `service start <name>` | Starts the service, unless it runs already. | `<service>`, as it is after the start |
-| `service stop <name>` | Stops the service, if it runs, and answers when its process has ended. For a service that does not run, it changes nothing. | `<service>`, as the stop left it |
+| `service start <name>` | Starts the service unless it already runs. See [When a start waits](#when-a-start-waits). | `<service>`, as it is after the start |
+| `service stop <name>` | Stops a running service and answers when its process ends. If a start is in progress, see [Stopping during a start](#stopping-during-a-start). A service that is neither running nor starting keeps its state. | `<service>`, as the stop left it |
+
+#### When a start waits
+
+To start a service again, `service start` waits for the previous process and its group to end, checks the account and program, then launches the new run.
+
+1. If the service is still stopping, the helper waits for the service's process to end. The `--stop-timeout` option determines when the helper sends SIGKILL. Linux may take longer to end the process, so this first wait has no fixed deadline.
+2. If the helper can confirm that the [previous process group](#how-a-service-ends) is empty, the start proceeds immediately. Otherwise the **restart wait** begins. The helper allows up to `--stop-timeout` for the group to empty, regardless of how long the stop took.
+
+If the helper cannot confirm that the group is empty by the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
+
+More start requests for the same service during the restart wait or the [account and program checks](#how-a-service-runs) join the first request. The helper launches the service at most once. All callers share the result, except when shutdown or an internal error interrupts a request.
+
+If you send one request at a time and the helper stays up, you can skip to [Request results](#request-results). The next two tables cover overlapping requests and shutdown.
+
+#### Stopping during a start
+
+If you send `service stop` while a start is in progress, the result depends on which step the helper has reached.
+
+| When the stop arrives | What happens |
+| --- | --- |
+| While the previous service process is still stopping | The stop waits for that process to end and reports its result. The start continues independently. Even if the stop reports `stopped`, the next run can begin. To keep the service down, wait for the start to finish and stop the service again if it started. |
+| During the restart wait | The stop cancels the pending start and immediately returns `stopped` with exit status `0`. The service stays stopped when the group empties. |
+| During the account and program checks | The stop waits for that start and stops only the run it launched. A later run is unaffected. If shutdown interrupts a check, see [During shutdown](#during-shutdown). |
+
+When a stop cancels a pending restart, the original `service start` and any starts that joined it return exit status `1`. Each gets a message on stderr, and the helper logs it once. For example, cancelling a start of `database` gives this message.
+
+```text
+prompt-jail-helper: service "database" could not be started: cancelled by service stop
+```
+
+The stop reply and `service list` both show `stopped`. If the service was `stopped` or `exited`, both keep its exit code or signal. If a previous restart timed out, the service was `failed` and had neither an exit code nor a signal. Cancelling the retry clears the error and leaves just the name and state. A new `service start` still has to wait for the old group to empty.
+
+A stop that waits for the checks succeeds with exit status `0` even if the run has already ended or the start failed. If the run ended, the stop reports its final state. If the start failed, the stop reports `failed` and the reason in `error`.
+
+If a check panics during `service start`, a waiting stop returns exit status `0` with state `failed` and `error` set to `internal error starting the service`. This indicates a bug in the helper. The helper closes the original start's SSH session without sending an exit status. OpenSSH returns `255` for that request. Starts that joined it receive exit status `1`. The helper keeps running and logs where to [report the bug](https://github.com/grauzone-labs/prompt-jail/issues).
+
+If a check hangs, a stop for that service waits without a deadline until the check returns or [shutdown begins](#during-shutdown). You can still use `service list` and stop other services.
+
+#### During shutdown
+
+The helper refuses new starts. An interrupted start launches nothing and leaves the state shown by `service list` unchanged.
+
+| Request in progress when shutdown begins | Helper's reply |
+| --- | --- |
+| A start waiting for the previous process or its group | Exit status `4` immediately. |
+| A start running the account and program checks | The first request runs the checks and returns `4` only after they finish. Requests that joined it get `4` immediately. |
+| A stop waiting for those checks | Exit status `0` immediately, with the service state from before the checks began. |
+
+If the helper exits before sending a reply, OpenSSH returns `255` instead.
+
+#### Request results
 
 A result is one JSON object on one line. `<service>` is an object with these fields:
 
@@ -191,12 +255,82 @@ The exit status tells a program what happened, without reading the message:
 | Exit status | Meaning |
 | --- | --- |
 | `0` | The request was carried out. The result is on stdout. For `service start` this means that the process of the service exists, not that its program runs: a program that cannot be run leaves the service `failed` a moment later; see [How a service runs](#how-a-service-runs). |
-| `1` | The service could not be started. One line on stderr says why; the service is in the state `failed`. |
+| `1` | The service could not be started. One line on stderr says why. The state is `failed` unless a [stop cancelled the start](#stopping-during-a-start), in which case it is `stopped`. |
 | `2` | The request was not understood. Nothing changed. |
 | `3` | No service has the name in the request. |
-| `4` | The helper is shutting down and refuses `service start`, even if the service already runs. |
+| `4` | The helper is shutting down. It refuses new starts, even for a running service. A pending start may have to finish its checks before it can reply. See [During shutdown](#during-shutdown) for the timing and when OpenSSH returns `255`. |
 
-OpenSSH returns the exit status from the helper when it receives one. The client itself returns `255` for SSH errors, including a failed login or the refused shell request when you give it no request to send.
+OpenSSH returns the exit status from the helper when it receives one. It returns `255` for SSH errors, for example if login fails, the helper refuses a shell request, or the helper [exits before replying](#during-shutdown) during shutdown.
+
+## Investigate a restart timeout
+
+Read the timeout message to see which check ran, then [look for remaining processes](#look-for-remaining-processes).
+
+For example, suppose the previous run of `database` left a process in group 60. If the helper confirms that group still has members after the default five-second [restart wait](#when-a-start-waits), `service start database` returns exit status `1`. The client receives this message on stderr and the helper logs the same line.
+
+```text
+prompt-jail-helper: service "database" could not be started: processes of the previous run remain in process group 60 after waiting 5s
+```
+
+If `database` is the only service, `service list` then returns this result.
+
+```json
+{"services":[{"name":"database","state":"failed","error":"processes of the previous run remain in process group 60 after waiting 5s"}]}
+```
+
+This message means the helper confirmed that the original group still had members at the deadline. The group may have emptied by the time you investigate.
+
+A **numeric check** uses only process and group IDs to decide whether the group is empty. If that was the only check available at the deadline, the message on stderr and in the log looks like this instead.
+
+```text
+prompt-jail-helper: service "database" could not be started: could not confirm that process group 60 was empty after waiting 5s: pidfd check unavailable: invalid argument (numeric check only)
+```
+
+The `error` field gives the same reason and ends with `(numeric check only)`. Linux can reuse a group number. If another parent has already collected the replacement group's leader, the number alone cannot tell the two groups apart. A restart can then time out even though the original group is gone. See [when the helper warns about numeric checks](#when-the-helper-warns-about-numeric-checks).
+
+### Look for remaining processes
+
+Use the `ps` command from procps to look for remaining processes. It must be installed where the helper runs. The management endpoint cannot run `ps`.
+
+- If you started the helper [by hand](#try-it-by-hand), run `ps -e -o pid,ppid,pgid,stat,comm` in another terminal on the same machine.
+- If you run the helper in an agent container, use the container's view of process IDs. For example, for a Podman container named `demo` with procps installed, run [`podman exec demo ps -e -o pid,ppid,pgid,stat,comm`](https://docs.podman.io/en/latest/markdown/podman-exec.1.html).
+
+Look for the group number from the error in the `PGID` column. Compare program names in `COMMAND` and parent IDs in `PPID` with the service and its logs. These are clues. **Do not kill processes based on the group number alone.**
+
+You can retry `service start database` as soon as the original members are gone. The helper checks again on each attempt. If it can identify the original group, an unrelated group that reused the number does not delay the retry. With numeric checks alone, you may get another timeout until the number disappears from `PGID`.
+
+If the timeout persists, check the [process state](https://man7.org/linux/man-pages/man1/ps.1.html#PROCESS_STATE_CODES) in `STAT` and the program that owns each process.
+
+- **`D` (uninterruptible wait).** The helper already sent SIGKILL to the original group. Sending it again cannot interrupt a disk wait. Check the underlying storage and wait for the operation to finish.
+- **`Z` (zombie).** The process has ended. Find its parent by matching the child's `PPID` to a `PID`. If the parent never collects the result, ask its owner to fix or restart the parent so the child can be collected.
+
+### If a numeric check keeps timing out
+
+If another program appears to have taken the old group number, use `PPID`, `COMMAND` and the service logs to identify which service or tool started each process. If you cannot rule out a process from the original run, wait until the number disappears from `PGID` before retrying.
+
+If the group is unrelated, let it finish or arrange a normal stop with whoever runs that service or tool. You can also restart the helper to make it forget the old group number. Plan for downtime because restarting interrupts all services.
+
+- If the helper runs as process 1, restart the agent container. For the Podman example above, run [`podman restart demo`](https://docs.podman.io/en/latest/markdown/podman-restart.1.html) on the workstation.
+- If you started the helper by hand, press Ctrl+C in its terminal, wait for it to exit and run the same helper command again. Expect a new [host key](#the-host-key). Before reconnecting, follow the instructions for a changed host key in [Try it by hand](#try-it-by-hand).
+
+### When the helper warns about numeric checks
+
+**A warning alone usually needs no action.** If the restart timed out, use the [timeout message](#investigate-a-restart-timeout) to identify the cause.
+
+Linux 6.9 added [process-group checks](https://man7.org/linux/man-pages/man2/pidfd_send_signal.2.html) through a [process file descriptor (pidfd)](https://man7.org/linux/man-pages/man2/pidfd_open.2.html). The helper opens the descriptor before collecting the leader so it can identify the original group even after the leader is gone. A **probe** asks the kernel whether that group still has members. The restart wait still ends at `--stop-timeout`.
+
+- `pidfd check unavailable` means the helper uses numeric checks for the rest of that group's lifetime. It could not open the descriptor, the descriptor was invalid (`bad file descriptor`), or the kernel could not reliably check the group. Older kernels may lack `pidfd_open` (`function not implemented`) or group checks (`invalid argument`). If the first probe reports `no such process` while the leader is still present, the helper also falls back to numbers. Only after collecting the leader can it treat that reply as evidence that the group is empty.
+- `pidfd probe failed` means the helper used a numeric check this time and kept the descriptor to try again at the next check. For example, the kernel may have denied permission to check the group.
+
+The helper logs each combination of warning and system error **once per helper run**, naming the first service and group affected.
+
+A security policy in the agent container can deny a probe even if no restart times out. For example, the helper might log this warning.
+
+```text
+prompt-jail-helper: service "database": using numeric checks for process group 60: pidfd probe failed: operation not permitted
+```
+
+Other services can encounter the same error without another warning. For a particular restart, read the reason in the timeout message.
 
 ## Try it by hand
 
@@ -241,13 +375,29 @@ Thu Dec 10 20:54:41 UTC 2026
 
 If the helper ends with `address already in use`, another program has the port 2222; use another number in this command and in the next one.
 
-In a second terminal, send requests with `ssh`. The options make `ssh` use only the key from `bin/try`, and keep the helper's host key out of your own `known_hosts` file.
+In a second terminal, define this shortcut for sending requests. The shortcut uses its own settings so you can check the helper's host key on the first connection.
 
-The first connection asks whether you trust the host key. Compare the fingerprint with the line the helper printed, then answer `yes`; `ssh` then prints a warning that it added the key, which is expected. The helper makes a new host key at every start. When you start it again, `ssh` refuses to connect and says that the host key has changed; delete `bin/try/known_hosts` then.
+- `-F /dev/null` skips your usual SSH configuration.
+- `-p 2222` selects the port set by `--management-listen`.
+- `-i` names the private half of the management key (`bin/try/management-key`). `IdentitiesOnly=yes` keeps `ssh` from offering other keys from your SSH agent.
+- `StrictHostKeyChecking=ask` makes `ssh` ask before accepting an unfamiliar host key.
+- `UserKnownHostsFile` keeps the host key in `bin/try/known_hosts`. `GlobalKnownHostsFile=/dev/null` skips the system list of known hosts.
+
+```sh
+helper() {
+    ssh -F /dev/null -p 2222 -i bin/try/management-key \
+        -o IdentitiesOnly=yes -o StrictHostKeyChecking=ask \
+        -o GlobalKnownHostsFile=/dev/null \
+        -o UserKnownHostsFile=bin/try/known_hosts \
+        prompt-jail@127.0.0.1 "$@"
+}
+```
+
+On the first connection, compare the fingerprint with the one the helper printed. Answer `yes` only if they match. The warning that `ssh` added the key is expected.
+
+If `ssh` reports that the host key has changed, stop and investigate. The helper makes a new host key every time it starts. If you restarted the helper yourself and expected the change, remove `bin/try/known_hosts` and compare the new fingerprint on the next connection.
 
 ```console
-$ alias helper='ssh -p 2222 -i bin/try/management-key -o IdentitiesOnly=yes -o UserKnownHostsFile=bin/try/known_hosts prompt-jail@127.0.0.1'
-
 $ helper service list
 The authenticity of host '[127.0.0.1]:2222 ([127.0.0.1]:2222)' can't be established.
 ED25519 key fingerprint is SHA256:6qrL...
@@ -282,16 +432,16 @@ prompt-jail-helper: stopping service "clock": sending SIGTERM to process 48302
 prompt-jail-helper: service "clock" was ended by SIGTERM
 ```
 
-Remove the folder when you are done; it holds a private key. `unalias` takes the name `helper` out of the second terminal again:
+When you are done, run these commands in the second terminal. The first removes the folder that holds the private key. The second removes the `helper` shell function with `unset -f`.
 
 ```sh
 rm -r bin/try
-unalias helper
+unset -f helper
 ```
 
 ## What the helper does not do yet
 
-- **No restart.** A service that ends by itself stays `exited` until it is started on request.
+- **No automatic restart.** A service that ends by itself stays `exited` until it is started on request.
 - **No new services while it runs.** The helper learns its services when it starts.
 - **No commands over the management endpoint.** Running a command or a shell in a sandbox and copying files into it over the endpoint are later work.
 - **No requests without the management endpoint.** The requests arrive over SSH only. A sandbox on the workstation, which `prompt-jail` reaches through the backend, will need another way to send them.
@@ -305,9 +455,51 @@ Run the helper tests on Linux `amd64` or `arm64` as your ordinary user.
 go test ./internal/helper
 ```
 
-The tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
+Most tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
 
-The main reaping and signal tests run twice, once with the helper as an ordinary process and once as process 1 of its own process namespace, as it would run in an agent container. A process namespace gives its processes their own view of process IDs, starting at 1. Linux can allow ordinary users to create one. On a system that forbids it, `go test -v ./internal/helper` shows that the process-1 runs were skipped. Set this variable to make the suite fail if those runs cannot start.
+Some tests run helper code inside an isolated test process. They hold the program check open to verify that the helper still handles signals, collects ended processes and answers `service list`. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout.
+
+To check the replies to a stop that arrives during a start, run these tests.
+
+```sh
+go test -v ./internal/helper -run 'TestWaitingStopLeavesSuccessorAlone|TestWaitingStopAfterRealRestart|TestStopDuringProgramCheckStopsTheNewRun|TestProgramCheckPanicReleasesThePendingStart'
+```
+
+- `TestWaitingStopLeavesSuccessorAlone` simulates a failed start or a quick exit followed by another launch. The waiting stop must leave the later run alone.
+- `TestWaitingStopAfterRealRestart` starts the service twice. It delays the waiting stop until the helper has collected the first run and launched the next. The stop must report the first run's exit code and leave the second run alone.
+- `TestStopDuringProgramCheckStopsTheNewRun` checks the stop reply after a successful launch and when shutdown interrupts the checks.
+- `TestProgramCheckPanicReleasesThePendingStart` checks that if the program check panics, the stop reports `failed` and the internal error.
+
+To check the restart cases, run these tests.
+
+```sh
+go test -v ./internal/helper -run 'TestStartWaitsForPreviousProcessGroup|TestStopCancelsRestartOfStoppedService|TestRestartAfterAnotherParentCollectsTheReusedLeader|TestRestartWithoutGroupHandle'
+```
+
+These tests run under `beside_other_processes` and `as_process_1`. Each test process logs its results in an indented block. Keep `-v` and look for `PASS` beside each test name. Without `-v`, the package can report `ok` even if a test reported `SKIP`.
+
+- `TestStartWaitsForPreviousProcessGroup` covers `empty`, `empty_at_deadline`, `stop`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. The `stop` case checks that a stop cancels all starts sharing the wait. The [troubleshooting example](#investigate-a-restart-timeout) shows the error message and service state after a timeout.
+- `TestStopCancelsRestartOfStoppedService` checks that a second stop cancels a pending restart even when the service already shows `stopped`. The service stays stopped after the last group member disappears.
+- `TestRestartAfterAnotherParentCollectsTheReusedLeader` simulates reuse of a group number after both leaders have been collected. It verifies that the restart proceeds immediately.
+- `TestRestartWithoutGroupHandle` simulates a kernel without `pidfd_open`, so it tests the numeric fallback on every supported kernel. It checks that a retry succeeds once the unrelated group empties.
+
+Run `go test -v ./internal/helper -run TestGroupHandleLifetime` to check how the helper handles the descriptor and reports fallback errors.
+
+- If the first probe misses the leader, the helper checks for remaining group members by number.
+- The helper keeps the descriptor after a temporary error, including a permission denial. It closes the descriptor when the last member is collected or group checks become unavailable.
+- The timeout reason reflects the latest check. The helper logs each distinct fallback reason once across services.
+
+`TestRestartAfterAnotherParentCollectsTheReusedLeader` and `TestGroupHandleLifetime` need group checks through a pidfd. If either reports `SKIP` because the probe is unavailable, run `uname -r` to check for Linux 6.9 or later. Even on a recent kernel, a seccomp policy can block the check. If you ran the tests in a restricted environment, try them on a Linux workstation that allows the probe. The helper uses numeric checks while the restriction applies.
+
+Linux CI sets `PROMPT_JAIL_TEST_REQUIRE_GROUP_PROBE=1` so these two tests fail if the probe is unavailable. Only `1` requires the probe. The tests can skip if the variable is unset or has any other value, including `0` or `true`. To require the probe locally, run this command.
+
+```sh
+PROMPT_JAIL_TEST_REQUIRE_GROUP_PROBE=1 go test -count=1 -v ./internal/helper -run 'TestRestartAfterAnotherParentCollectsTheReusedLeader|TestGroupHandleLifetime'
+```
+
+The main reaping and signal tests, including the tests for restarts, slow program checks and stop signals during startup, run twice. The first run uses the helper as an ordinary process. The second runs the helper as process 1 of its own process namespace, as it would run in an agent container.
+
+A process namespace gives its processes their own view of process IDs, starting at 1. Linux can allow ordinary users to create one. On a system that forbids it, `go test -v ./internal/helper` shows that the process-1 runs were skipped. Set this variable to make the suite fail if those runs cannot start.
 
 ```sh
 PROMPT_JAIL_TEST_REQUIRE_PROCESS_1=1 go test -v ./internal/helper

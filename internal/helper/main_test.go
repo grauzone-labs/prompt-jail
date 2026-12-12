@@ -1,11 +1,14 @@
 //go:build linux && !android && (amd64 || arm64)
 
-// The tests in this package run the helper the way an agent container does:
+// Most tests in this package run the helper the way an agent container does:
 // as a process of its own, with services below it. They watch it from the
 // outside: through its management endpoint, through the signals they send
 // it, and through what it prints and how it ends.
 //
-// No test needs a container or root. The helper under test is this test
+// Some tests run helper code in an isolated test process so they can
+// control when a check finishes or a child is collected. See inBothPlaces.
+//
+// No test needs a container or root. The separate helper is this test
 // program itself, started again with the word runAsHelper in front of the
 // helper's options; the services it supervises are this test program too,
 // started with the word runAsService. So the tests need nothing but Go.
@@ -237,6 +240,53 @@ var leftOpen []*os.File
 // everyPlace lists the places for the tests of what the first process of an
 // agent container must do.
 var everyPlace = []place{besideOtherProcesses, asProcess1}
+
+// runToExit runs a short-lived helper or an isolated test in the chosen
+// namespace. The deadline only guards against a hung process.
+func runToExit(t *testing.T, where place, cmd *exec.Cmd, limit time.Duration) invocation {
+	t.Helper()
+	cmd.SysProcAttr = where.attributes()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		where.skipOrFail(t, err)
+	}
+	working := time.AfterFunc(limit, func() { cmd.Process.Kill() })
+	err := cmd.Wait()
+	if !working.Stop() || (err != nil && cmd.ProcessState.ExitCode() == 0) {
+		t.Fatalf("%q did not finish cleanly: %v\n%s%s", cmd.Args, err, stdout.String(), stderr.String())
+	}
+	return invocation{stdout: stdout.String(), stderr: stderr.String(), exitCode: cmd.ProcessState.ExitCode()}
+}
+
+// Isolate signal handling and adoption of orphans from the test runner.
+// The child controls when checks finish and when children are collected.
+func inBothPlaces(t *testing.T, check func(*testing.T)) {
+	t.Helper()
+	const child = "PROMPT_JAIL_TEST_SUPERVISION"
+	if os.Getenv(child) == t.Name() {
+		check(t)
+		return
+	}
+	name := t.Name()
+	for _, where := range everyPlace {
+		t.Run(where.String(), func(t *testing.T) {
+			cmd := exec.Command(testProgram(), "-test.run=^"+name+"$", "-test.timeout=40s")
+			if testing.Verbose() {
+				cmd.Args = append(cmd.Args, "-test.v")
+			}
+			cmd.Env = append(os.Environ(), child+"="+name)
+			cmd.WaitDelay = time.Second
+			got := runToExit(t, where, cmd, 45*time.Second)
+			if got.exitCode != 0 {
+				t.Fatalf("%s: exit %d\n%s%s", name, got.exitCode, got.stdout, got.stderr)
+			}
+			if testing.Verbose() {
+				t.Log(got.stdout + got.stderr)
+			}
+		})
+	}
+}
 
 // helperProcess is a helper that a test started.
 type helperProcess struct {

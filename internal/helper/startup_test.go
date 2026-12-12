@@ -3,7 +3,6 @@
 package helper_test
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -17,7 +16,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -40,7 +38,6 @@ func runHelper(t *testing.T, args ...string) invocation {
 func runHelperIn(t *testing.T, where place, args ...string) invocation {
 	t.Helper()
 	cmd := exec.Command(testProgram(), append([]string{runAsHelper}, args...)...)
-	cmd.SysProcAttr = where.attributes()
 	// See endWithTheTests.
 	stdin, held, err := os.Pipe()
 	if err != nil {
@@ -49,17 +46,7 @@ func runHelperIn(t *testing.T, where place, args ...string) invocation {
 	defer stdin.Close()
 	defer held.Close()
 	cmd.Stdin = stdin
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Start(); err != nil {
-		where.skipOrFail(t, err)
-	}
-	working := time.AfterFunc(patience, func() { cmd.Process.Kill() })
-	cmd.Wait()
-	if !working.Stop() {
-		t.Fatalf("the helper did not end by itself with %q; it printed:\n%s", args, stderr.String())
-	}
-	return invocation{stdout: stdout.String(), stderr: stderr.String(), exitCode: cmd.ProcessState.ExitCode()}
+	return runToExit(t, where, cmd, patience)
 }
 
 func TestHelpNamesEveryOptionAndShowsExamples(t *testing.T) {
@@ -74,16 +61,26 @@ func TestHelpNamesEveryOptionAndShowsExamples(t *testing.T) {
 			"Examples:\n",
 			"\n  prompt-jail-helper --services /etc/prompt-jail/services.json\n",
 			"      --management-listen 10.89.0.2:2222 \\\n",
+			"  # Allow 8 seconds before SIGKILL and up to 8 seconds for the restart wait",
 			"      --stop-timeout 8s\n",
 			"      --services file ",
 			"      --management-listen address ",
 			"      --management-key file ",
+			"Read the public half of the management key from file",
 			"      --stop-timeout time ",
+			"Set the time before SIGKILL and the maximum restart wait",
+			"If a service is stopping, a start request waits for its process to end.",
+			"This wait has no fixed deadline.",
+			"After a stop or exit, the restart wait gives the previous process group",
+			"up to the same --stop-timeout to empty.",
+			"fails. You can try again later.",
+			"A stop during the restart wait cancels the pending start.",
 			"(default 5s)",
 			"  -h, --help ",
 			"      --version ",
 			"Signals:\n",
 			"Exit codes:\n",
+			"  1  the helper failed to start or ended because of an internal error",
 		} {
 			if !strings.Contains(got.stdout, want) {
 				t.Errorf("%q: the help lacks %q:\n%s", args, want, got.stdout)
@@ -206,9 +203,9 @@ func TestServicesFileThatIsNotUnderstoodIsRefused(t *testing.T) {
 		check(tc.name, tc.content, tc.want)
 	}
 
-	// The legacy JSON decoder (GOEXPERIMENT=nojsonv2) reports field paths
-	// without list indices. Read the path directly so the test expects
-	// exactly one message.
+	// The legacy JSON decoder (GOEXPERIMENT=nojsonv2) omits list indices
+	// from field paths and words some syntax errors differently. Use the
+	// field path to choose the exact message for the active decoder.
 	numericCommand := declared(`{"name":"web","command":42,"user":"root"}`)
 	var probe struct {
 		Services []declaredService `json:"services"`
@@ -220,13 +217,18 @@ func TestServicesFileThatIsNotUnderstoodIsRefused(t *testing.T) {
 	const nameType = `the field "name" must be a text in quotes`
 	const commandType = `the field "command" must be a list of texts in quotes: the program and its arguments`
 	for _, tc := range []struct {
-		name      string
-		content   string
-		withIndex string
-		legacy    string
+		name    string
+		content string
+		current string
+		legacy  string
 	}{
+		{"a literal newline inside a string", "{\"serv\nices\":[]}",
+			"not valid JSON in line 1: invalid character '\\n' in string",
+			"not valid JSON in line 1: invalid character '\\n' in string literal"},
 		{"a service that is no object", declared(entry("database") + `,"web-interface"`),
 			"line 1: service 2 must be an object, in { and }", "line 1: each service must be an object, in { and }"},
+		{"a number starting the next line", declared("{\"name\":\n5}"),
+			"line 2: service 1: " + nameType, "line 2: " + nameType},
 		{"a name that is a number", declared(`{"name":5}`),
 			"line 1: service 1: " + nameType, "line 1: " + nameType},
 		{"a command that is one text", "{\"services\":[{\"name\":\"database\",\n\"command\":\"postgres -D /data\"}]}",
@@ -234,7 +236,7 @@ func TestServicesFileThatIsNotUnderstoodIsRefused(t *testing.T) {
 		{"a command that is a number", numericCommand,
 			"line 1: service 1: " + commandType, "line 1: " + commandType},
 	} {
-		want := tc.withIndex
+		want := tc.current
 		if typeError.Field == "services.command" {
 			want = tc.legacy
 		}

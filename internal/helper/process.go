@@ -26,6 +26,35 @@ type started struct {
 	problem *os.File
 }
 
+// preparedProcess holds everything the launcher needs from the account
+// database. It owns no files that need closing if shutdown intervenes.
+type preparedProcess struct {
+	service    declaration
+	account    *user.User
+	credential *syscall.Credential
+}
+
+// prepareProcess can wait on the account database or a mounted file
+// system. It reads only the immutable declaration and runs without the lock.
+func prepareProcess(service declaration, check programCheck) (preparedProcess, error) {
+	account, err := user.Lookup(service.User)
+	var unknown user.UnknownUserError
+	switch {
+	case errors.As(err, &unknown):
+		return preparedProcess{}, fmt.Errorf("the user %q does not exist", service.User)
+	case err != nil:
+		return preparedProcess{}, fmt.Errorf("the user %q could not be looked up: %w", service.User, err)
+	}
+	credential, err := credentialOf(account, os.Geteuid())
+	if err != nil {
+		return preparedProcess{}, err
+	}
+	if err := check(service); err != nil {
+		return preparedProcess{}, err
+	}
+	return preparedProcess{service, account, credential}, nil
+}
+
 // startProcess starts the process of a service.
 //
 // The process runs as the service's user, in the folder "/", with an
@@ -42,22 +71,7 @@ type started struct {
 // session cannot leave its group.
 //
 // The helper starts the process through a launcher; launch.go says why.
-func startProcess(service declaration, output [2]*os.File) (started, error) {
-	account, err := user.Lookup(service.User)
-	var unknown user.UnknownUserError
-	switch {
-	case errors.As(err, &unknown):
-		return started{}, fmt.Errorf("the user %q does not exist", service.User)
-	case err != nil:
-		return started{}, fmt.Errorf("the user %q could not be looked up: %w", service.User, err)
-	}
-	credential, err := credentialOf(account, os.Geteuid())
-	if err != nil {
-		return started{}, err
-	}
-	if err := checkProgram(service.Command[0]); err != nil {
-		return started{}, err
-	}
+func (p preparedProcess) startProcess(output [2]*os.File) (started, error) {
 	nothing, err := os.Open(os.DevNull)
 	if err != nil {
 		return started{}, err
@@ -70,13 +84,13 @@ func startProcess(service declaration, output [2]*os.File) (started, error) {
 	// The launcher holds the writing end from here on; the helper's own
 	// must be closed, or the pipe would never end.
 	defer tell.Close()
-	process, err := os.StartProcess(ownProgram, launcherArguments(service, credential), &os.ProcAttr{
+	process, err := os.StartProcess(ownProgram, launcherArguments(p.service, p.credential), &os.ProcAttr{
 		Dir: "/",
 		Env: []string{
 			"PATH=" + servicePath,
-			"HOME=" + account.HomeDir,
-			"USER=" + account.Username,
-			"LOGNAME=" + account.Username,
+			"HOME=" + p.account.HomeDir,
+			"USER=" + p.account.Username,
+			"LOGNAME=" + p.account.Username,
 		},
 		// The numbers of these files in the new process are their places in
 		// the list: stdin, stdout, stderr, and problemPipe.
@@ -106,11 +120,16 @@ func (s started) launchProblem() string {
 	return string(said)
 }
 
+// programCheck checks a service's executable without starting it. It must
+// be safe to run for different services at the same time.
+type programCheck func(declaration) error
+
 // checkProgram reports what the helper can see is wrong with the program
 // of a service before it starts the launcher. What only shows when the
 // service's user runs the program, such as a folder that user may not
 // enter, is reported by the launcher.
-func checkProgram(program string) error {
+func checkProgram(service declaration) error {
+	program := service.Command[0]
 	info, err := os.Stat(program)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
