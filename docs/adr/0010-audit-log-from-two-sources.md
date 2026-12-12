@@ -25,3 +25,11 @@ Issue #10 adds a stderr fallback for the standalone gateway when it runs without
 - After an audit file write fails, the gateway waits at most one second to report the failure on stderr. This can lose the diagnostic if nobody reads stderr, but an undrained pipe cannot prevent shutdown.
 - With `--audit-events`, the gateway needs read access to check the final byte and write access to append. It refuses to start if a nonempty file lacks a final newline. This preserves a partial record for inspection. For a manually managed file, move it aside and restart the gateway with a new file. Recovery on the gateway-only audit volume belongs to [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 - Each gateway needs its own event file. Otherwise a second writer could append to a partial record after checking the file at startup. On Unix except AIX, the gateway takes an exclusive, nonblocking advisory lock before checking the final byte and holds it until close. Failure to acquire the lock prevents startup. On AIX and non-Unix systems, the operator must enforce single ownership because the gateway skips locking.
+
+## Inbound access
+
+An `egress` event records a permitted outbound attempt by the agent container under [ADR 0002](./0002-dns-steered-egress-filtered-by-host-name.md). A tool request or user-facing SSH connection originates on the workstation. The gateway dials the agent container to serve it, so neither the reverse proxy nor the relay emits an `egress` event, even in `full` mode. This keeps tool names and access credentials out of outbound records.
+
+Individual tool HTTP requests produce no runtime audit event. A single page load can fetch many resources, and recording their URLs could expose private paths and query parameters. The auditable opening is the tool route. [Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14) covers the CLI recording when it opens or closes that route, the gateway recording each user-facing SSH connection as a separate runtime event, and collection on the workstation.
+
+An outbound audit failure still stops the entire gateway and closes inbound connections.

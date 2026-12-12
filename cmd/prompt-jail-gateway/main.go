@@ -4,7 +4,7 @@
 //
 // It is a program of its own, not a command of prompt-jail: it runs for as
 // long as the sandbox does, and people do not start it by hand except to try
-// it out. Package gateway describes what it does.
+// it out. Packages gateway and access describe egress and inbound access.
 package main
 
 import (
@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"strconv"
 	"syscall"
@@ -31,9 +32,9 @@ const stoppedMessage = "The gateway has stopped and forwards nothing."
 
 // help is the help of the program, in the order of the help of prompt-jail.
 // The one %s stands for the list of options.
-const help = `prompt-jail-gateway is the gateway of a sandbox: the one thing the agent
-container of a sandbox can reach on the network. It decides by host name what
-an agent may reach.
+const help = `prompt-jail-gateway controls the agent container's outbound traffic (egress)
+by host name. It can also provide inbound access from the workstation to
+tool web interfaces and user-facing SSH.
 
 This is an early version. No command of prompt-jail starts the gateway yet,
 so today you start it by hand, to try it out. Later versions of prompt-jail
@@ -53,6 +54,16 @@ What the gateway does:
     service. Each port forwards to one destination.
   - It never decrypts TLS: it has no key and no certificate, and passes the
     encrypted bytes on unchanged.
+  - In allowlist and full modes, --access-config serves tool web interfaces
+    and can relay user-facing SSH on one HTTP port.
+    Inbound access is unavailable on Windows.
+    Use a private JSON file with mode 0600. If the file is missing or
+    invalid at startup, egress keeps running with inbound access closed.
+    Send SIGHUP to retry or reload the access policy. A rejected update
+    leaves the previous policy in effect. Keep reading stdout and stderr.
+    With --access-config, writes to either stream have a one-second limit
+    starting with the egress announcements. If those announcements fail,
+    the gateway exits with code 1. See "Inbound access" in the README.
 
 Write the allow-list in a text file with one host name per line, such as
 api.example.com. A name allows that host alone, not the hosts below it:
@@ -64,7 +75,7 @@ Network modes:
   allowlist  Use the allow-list, TCP forwards and workstation services
              (default).
   none       Block outbound access, including TCP forwards and workstation
-             services.
+             services. Keep inbound access closed even with --access-config.
   full       Allow HTTP and TLS to public destinations by host name, plus
              configured TCP forwards and workstation services. Audit each
              permitted outbound attempt. For HTTP or TLS to a non-public
@@ -82,7 +93,7 @@ TLS and HTTP ports (53, 443 and 80 by default) and from each other. Dedicated
 listeners pass bytes to a fixed target without reading a TLS handshake.
 The gateway reserves workstation.internal and its subdomains, along with
 host.containers.internal, gateway.containers.internal, host.docker.internal
-and gateway.docker.internal. It refuses localhost and its subdomains.
+and gateway.docker.internal. Egress refuses localhost and its subdomains.
 
 At startup the gateway describes its outbound access and where it listens.
 With --audit-events, it appends outbound audit events (host names and
@@ -101,6 +112,7 @@ In that case, each write to stderr, including diagnostics, has a one-second
 deadline. If an event write fails or times out, the gateway exits with code 1.
 On Unix, a closed pipe can instead terminate the gateway with SIGPIPE.
 Stop it with Ctrl+C or SIGTERM.
+Without --access-config, SIGHUP ends the process by signal.
 
 Exit codes:
   0  the gateway was stopped
@@ -142,17 +154,28 @@ Examples:
   prompt-jail-gateway --listen 10.89.0.2 \
       --workstation-service model=192.0.2.7:11434
 
+  # Add inbound access on a separate IP address in a Linux gateway container.
+  prompt-jail-gateway --listen 10.89.0.2 --allow-list /etc/allow-list \
+      --access-config /run/prompt-jail/access.json
+
 Options:
 %s
---listen takes an address that the machine or container of the gateway has:
-127.0.0.1 on your workstation, and in a sandbox the address of the gateway
-container on the network it shares with the agent container (10.89.0.2 in
-the container example). Give the option once for every such address.
-The gateway listens on the given addresses and returns them in DNS answers
-for permitted names.
+--listen sets the egress addresses for DNS, TLS, HTTP and dedicated ports.
+Give it once for each gateway IP address shared with the agent container
+(10.89.0.2 in the container examples). For a local test, use 127.0.0.1.
+The gateway returns these addresses in DNS answers for permitted names.
 
-The standard ports are 53 for DNS, 443 for TLS and 80 for plain HTTP. With a
-port of 0 the system chooses a free one, for each address.
+In allowlist and full modes, --access-config enables inbound access.
+The file's listen field sets the inbound IP address and port.
+Use a different IP address from every --listen address.
+Choose a port separate from all egress ports. Keep both inbound addresses
+distinct from workstation service destinations. Inbound requests and
+user-facing SSH connections do not produce outbound audit events.
+Use a fresh tool host name for a different destination. Removing a route
+or rotating the token does not release its name for another destination.
+
+The standard egress ports are 53 for DNS, 443 for TLS and 80 for plain HTTP.
+With a port of 0 the system chooses a free one for each address.
 `
 
 func main() {
@@ -168,6 +191,7 @@ type options struct {
 	auditEvents         string
 	forwards            []string
 	workstationServices []string
+	accessConfig        string
 }
 
 // run executes the command line in args, without the program name, and
@@ -202,12 +226,13 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	flags.Usage = func() {}
 	flags.SortFlags = false
 	// A name in backquotes is the word the help shows for the option's value.
-	flags.Var(&o.listen, "listen", "Listen on `address`, one this machine has (required)")
+	flags.Var(&o.listen, "listen", "Listen for egress on this local `address` (required)")
 	flags.StringVar(&o.allowList, "allow-list", "", "Grant access to the host names in `file`")
 	flags.StringVar(&o.mode, "network-mode", string(gateway.ModeAllowList), "Use network `mode`: allowlist, none or full")
 	flags.StringArrayVar(&o.forwards, "forward", nil, "Add a TCP forward `entry` (repeatable)")
 	flags.StringArrayVar(&o.workstationServices, "workstation-service", nil, "Add a workstation service `entry` (repeatable)")
 	flags.StringVar(&o.auditEvents, "audit-events", "", "Append outbound audit events to `file`")
+	flags.StringVar(&o.accessConfig, "access-config", "", "Read access configuration from a private `file`")
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
 	flags.Var((*port)(&o.ports.TLS), "tls-port", "Accept TLS connections on `port`")
 	flags.Var((*port)(&o.ports.HTTP), "http-port", "Accept plain HTTP connections on `port`")
@@ -233,6 +258,8 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		return commandline.ExitOK
 	case flags.NArg() > 0:
 		return usage("unexpected argument %q: prompt-jail-gateway takes options only", flags.Arg(0))
+	case runtime.GOOS == "windows" && flags.Changed("access-config"):
+		return usage("inbound access is unavailable on Windows. Omit --access-config to run egress")
 	case len(o.listen) == 0:
 		return usage("option --listen is missing: give the address on which the gateway listens, such as 127.0.0.1 on your workstation")
 	case flags.Changed("allow-list") && o.allowList == "":
@@ -241,6 +268,8 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 		return usage("option --network-mode has an empty value: use allowlist, none or full")
 	case flags.Changed("audit-events") && o.auditEvents == "":
 		return usage("option --audit-events has an empty value: give the path of a file")
+	case flags.Changed("access-config") && o.accessConfig == "":
+		return usage("option --access-config has an empty value: give the path of the private configuration file or leave the option out")
 	}
 	if first, second, shared := samePort(o.ports); shared != 0 {
 		return usage("options %s and %s name the same port %d: each service needs a port of its own", first, second, shared)
@@ -279,19 +308,47 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 	} else if cfg.Mode == gateway.ModeFull {
 		// Share the failure with diagnostics so shutdown cannot block
 		// trying to report a timeout on the same stderr pipe.
-		stderr = withStderrDeadline(stderr)
+		stderr = withOutputDeadline(stderr)
 		cfg.EgressAudit = stderr
 	}
 	// Ask for the signals before the ports open, so that none is missed.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(stop)
+	var reload <-chan os.Signal
+	if o.accessConfig != "" {
+		// A reload can print to either stream. Keep shutdown bounded
+		// even if the reader stops draining a pipe.
+		stdout = withOutputDeadline(stdout)
+		stderr = withOutputDeadline(stderr)
+		reloadSignal := make(chan os.Signal, 1)
+		signal.Notify(reloadSignal, syscall.SIGHUP)
+		defer signal.Stop(reloadSignal)
+		reload = reloadSignal
+	}
 	g, err := gateway.Start(cfg)
 	if err != nil {
 		return fail("%s", startProblem(err))
 	}
 	defer g.Close()
 	panicStatus = stoppedMessage
+	var inbound inboundAccess
+	defer inbound.close()
+	loadInbound := func() {
+		if !g.PermitsInbound() {
+			fmt.Fprintln(stderr, "prompt-jail-gateway: network mode none keeps inbound access closed. Restart with --network-mode allowlist or --network-mode full to enable inbound access.")
+			return
+		}
+		problem := inbound.load(o.accessConfig, g, stdout, stderr)
+		if problem == nil {
+			return
+		}
+		if inbound.server == nil {
+			reportInboundClosed(stderr, problem, retryInbound)
+		} else {
+			fmt.Fprintf(stderr, "prompt-jail-gateway: cannot reload inbound access: %s. The previous access policy remains in effect.\n", terminal.Line(problem.Error()))
+		}
+	}
 
 	switch cfg.Mode {
 	case gateway.ModeNone:
@@ -313,17 +370,27 @@ func run(args []string, stdout, stderr io.Writer) (code int) {
 			return fail("%v", err)
 		}
 	}
-	select {
-	case <-stop:
-		return commandline.ExitOK
-	case <-g.Failed():
-		return reportGatewayFailure(stderr, g.Err())
+	if o.accessConfig != "" {
+		loadInbound()
+	}
+	for {
+		select {
+		case <-stop:
+			return commandline.ExitOK
+		case <-reload:
+			loadInbound()
+		case <-inbound.done():
+			inbound.retireStopped(stderr, retryInbound)
+		case <-g.Failed():
+			inbound.close()
+			return reportGatewayFailure(stderr, g.Err())
+		}
 	}
 }
 
 func reportGatewayFailure(stderr io.Writer, err error) int {
 	if _, ok := errors.AsType[*gateway.EgressAuditError](err); ok {
-		stderr = withStderrDeadline(stderr)
+		stderr = withOutputDeadline(stderr)
 		fmt.Fprintf(stderr, "prompt-jail-gateway: %s\n%s\n", terminal.Line(err.Error()), stoppedMessage)
 		return commandline.ExitFailure
 	}

@@ -6,7 +6,7 @@ prompt-jail runs agents in sandboxes. A sandbox isolates an agent: the agent see
 
 > **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. The repository contains the interface for backend adapters.
 >
-> The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach. Both programs can be started by hand. Sandbox creation and automatic startup are planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
+> The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach and provides [inbound access](#inbound-access) to tool web interfaces and user-facing SSH. Both programs can be started by hand. Sandbox creation and automatic startup are planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
 
 ## Build
 
@@ -115,7 +115,7 @@ Run "prompt-jail --help" for usage.
 
 A sandbox runs two containers. The agent runs in the agent container, and its network traffic goes through the gateway beside it. The gateway container runs `prompt-jail-gateway`. For now, running that program directly is the only way to start it. Startup through the `prompt-jail` CLI is planned.
 
-The gateway decides by host name what an agent may reach. In the default `allowlist` mode, it uses an allow-list of host names such as `api.example.com`, read from a file at startup. It also allows configured TCP forwards and workstation services.
+The gateway handles egress (the agent container's outbound traffic) and [inbound access](#inbound-access) from the workstation. In the default `allowlist` mode, it uses an allow-list of host names such as `api.example.com`, read from a file at startup. It also allows configured TCP forwards and workstation services.
 
 | The agent container | What the gateway does |
 | --- | --- |
@@ -126,7 +126,7 @@ The gateway decides by host name what an agent may reach. In the default `allowl
 
 The gateway never decrypts TLS. It holds no key or certificate. Traffic encrypted between the agent container and an allowed host stays unreadable to the gateway.
 
-The gateway serves only DNS, named TLS, plain HTTP and TCP on configured dedicated ports.
+For egress, the gateway serves only DNS, named TLS, plain HTTP and TCP on configured dedicated ports.
 
 ### Try it out
 
@@ -186,20 +186,20 @@ When the gateway cannot reach an allowed host, it gives a reason in the HTTP res
 - **Names, not addresses.** An address such as `192.0.2.1` cannot be on the list.
 - **No ports or paths.** Each entry grants access to the whole host over TLS on port 443 and plain HTTP on port 80. For any other destination port, configure a TCP forward with `--forward`.
 - **Reserved names.** The gateway reserves `workstation.internal` and its subdomains, along with `host.containers.internal`, `gateway.containers.internal`, `host.docker.internal` and `gateway.docker.internal`. A line with any of these names prevents startup. Configure a workstation service to grant access to one workstation port.
-- **Loopback names.** `localhost` and its subdomains refer to loopback. The gateway rejects them in allow-list files, as TCP forward destinations and in requests.
+- **Loopback names.** `localhost` and its subdomains refer to loopback. The gateway rejects them in allow-list files, as TCP forward destinations and in egress requests.
 - **One name per line.** Upper and lower case make no difference. Empty lines and lines that start with `#` are skipped, so a comment goes on a line of its own.
 
 The gateway reads the allow-list once, when it starts. If a line holds no host name, the gateway does not start, and names the line and what is wrong with it.
 
 ### Network modes and dedicated TCP ports
 
-Set `--network-mode` at startup.
+Set `--network-mode` at startup. In `none` mode the gateway also keeps [inbound access](#inbound-access) closed, even after a reload.
 
 | Mode | Outbound access |
 | --- | --- |
 | `allowlist` (default) | HTTP and TLS to listed host names, plus configured TCP forwards and workstation services. |
 | `none` | DNS says the name does not exist (NXDOMAIN). HTTP, TLS, TCP forwards and workstation services are blocked. |
-| `full` | HTTP and TLS to public addresses by host name. Allow-list entries can also grant access to non-public addresses. Configured TCP forwards and workstation services are available. Permitted outbound attempts are audited. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#what-the-gateway-cannot-do). |
+| `full` | HTTP and TLS to public addresses by host name. Allow-list entries can also grant access to non-public addresses. Configured TCP forwards and workstation services are available. Permitted outbound attempts are audited. TLS still refuses ECH and GREASE ECH, so Chrome and Chromium need the [ECH browser policy](#egress-limits). |
 
 In `full`, DNS answers valid host names with the gateway's address, except for loopback names and the reserved aliases listed above. Names under `workstation.internal` resolve only for configured workstation services. When an agent connects by name, the gateway looks up the destination and checks the address before dialing. Unlisted names need a public destination. The gateway filters out private and special-use ranges, known IPv6 transition ranges and Azure's WireServer platform address. It limits public IPv6 destinations to the global unicast range `2000::/3`. Add a name to the file passed to `--allow-list` to grant HTTP or TLS access to a destination outside the automatic public-address filter. Connect to configured TCP forwards on their dedicated ports. [IANA IPv6 address space](https://www.iana.org/assignments/ipv6-address-space) · [Azure WireServer](https://learn.microsoft.com/en-us/azure/virtual-network/what-is-ip-address-168-63-129-16)
 
@@ -258,7 +258,7 @@ On one machine, run `go test ./internal/gateway -run '^TestWorkstationServiceUse
 
 TCP forwards and workstation services send bytes to a destination fixed at startup. All dedicated ports share one connection limit, so a busy TCP forward can make a connection to a workstation service wait. These listeners pass TLS bytes through unchanged, so ECH does not affect the choice of destination.
 
-### What the gateway cannot do
+### Egress limits
 
 - **It sees the host name a connection begins with, and nothing after it.** A later request on the same connection, or the encrypted request inside a TLS connection, can ask the reached host for the content of another host. On a host that serves many names, such as a content-delivery network, that stays possible. Allow only hosts you trust.
 - **The gateway refuses Encrypted Client Hello (ECH).** ECH can hide the host name the client wants. If the first TLS message carries the `encrypted_client_hello` extension, the gateway closes the connection even if the visible name is allowed. Some browsers send a look-alike called GREASE ECH even when they have no encrypted name to send. The gateway cannot reliably tell the two apart and closes both. Its DNS answers carry no ECH configuration.
@@ -270,6 +270,151 @@ TCP forwards and workstation services send bytes to a destination fixed at start
 - **Forwarding requires a host on another machine.** The gateway refuses connections to its own addresses, including when an allowed name resolves to one of them.
 - **DNS isolation depends on the network blocking forged sender addresses.** The gateway sends an answer to the address the query claims as its sender. Because the answer repeats the question, a forged address can send that question outside the sandbox. The DNS isolation for client queries relies on the surrounding network stopping that traffic. In `full`, host names from permitted connection attempts can still reach the gateway's upstream resolver. [ADR 0002](docs/adr/0002-dns-steered-egress-filtered-by-host-name.md)
 
+### Inbound access
+
+In `allowlist` or `full` mode, start `prompt-jail-gateway` with `--access-config <file>` to serve tool web interfaces and optionally relay user-facing SSH. In `none` mode the gateway skips the file at startup and on `SIGHUP`. Restart in `allowlist` or `full` mode to open inbound access.
+
+Inbound requests and user-facing SSH connections produce no `egress` events. The gateway does not log individual tool HTTP requests. [ADR 0010](docs/adr/0010-audit-log-from-two-sources.md#inbound-access) assigns user-facing SSH connections their own runtime events in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14). An egress audit failure stops the whole gateway, including inbound access.
+
+Keep reading stdout and stderr. With `--access-config`, the gateway waits at most one second per write to either stream, starting with the egress announcements. If it cannot print those startup lines, it exits with code 1. This limit also keeps a blocked reader from stalling shutdown during a reload. After a timeout, later writes to that stream fail immediately. A diagnostic or listener announcement can be lost. If stderr carries audit events, a failed event write stops the gateway.
+
+Inbound access requires Unix file permissions and uses `SIGHUP` for reloads. On Windows, omit `--access-config` to run egress.
+
+The configuration is a JSON object in a regular file accessible only by its owner. In a sandbox, put the file on a memory-backed file system (tmpfs) mounted only into the gateway container. The backend must keep the access listener unreachable from the agent container and publish it on the workstation's loopback address (`127.0.0.1` or `::1`). The gateway also rejects connections directly from the configured agent container IP.
+
+```json
+{
+  "listen": "10.89.1.2:7000",
+  "agent_container": "10.89.0.3",
+  "token": "<replace with a random per-sandbox token>",
+  "routes": {"editor.sandbox.localhost": 8080},
+  "user_facing_ssh_port": 22,
+  "user_facing_ssh": false
+}
+```
+
+| Field | When it can change | Value |
+| --- | --- | --- |
+| `listen` | When the access listener opens | The gateway's access listener IP address and port. |
+| `agent_container` | When the access listener opens | The agent container's IP address on its internal network. |
+| `user_facing_ssh_port` | When the access listener opens | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable user-facing SSH. |
+| `token` | Reload | The per-sandbox token for inbound requests. |
+| `routes` | Reload | A map from each tool's `.localhost` host name to its service port in the agent container. Use a new name to change the destination. |
+| `user_facing_ssh` | Reload | Whether the user-facing SSH relay is enabled. Defaults to `false`. |
+
+Each complete access configuration requires `listen`, `agent_container` and `token`. Keep the following addresses and ports separate.
+
+- Use different IP addresses for `listen` and `agent_container`. Both must be distinct from every `--listen` address and every reserved workstation service address.
+- Choose a `listen` port different from all gateway DNS, TLS, HTTP, TCP forward and workstation service ports. With port 0 the gateway selects an available port outside that set.
+- In the agent container, reserve `user_facing_ssh_port` for user-facing SSH even when the relay is off. Tool routes use other ports. Agent container ports are independent of gateway listener ports.
+
+While the access listener is open, repeat the same values for `listen`, `agent_container` and `user_facing_ssh_port` on every reload. Restart the gateway to change those settings.
+
+Generate a different token per sandbox using at least 32 random bytes encoded as unpadded base64url. The gateway accepts 32 to 256 base64url characters.
+
+Open a configured tool's host name on the published port. Enter `prompt-jail` as the HTTP Basic username and the token as the password when the browser prompts. Other HTTP clients can send the same credentials directly. Every request needs the token, including on an existing HTTP connection.
+
+The gateway removes `Authorization` and `Proxy-Authorization` before forwarding and replaces the tool's cache policy with `Cache-Control: no-store`. It issues the Basic challenge itself and suppresses authentication challenges from the tool. A tool can use its own session cookies for authentication.
+
+Route names must end in `.localhost`. They match exactly, ignoring case and a trailing dot. A request to a `.localhost` name with no configured route gets 404 after authentication. Requests to other names get 400 before any sign-in challenge. Each tool's service must listen on the agent container's internal address. Use a distinct host name for each sandbox, such as `editor.<sandbox-name>.localhost`. Browsers can share cookies across ports that use the same host name.
+
+#### Try inbound access directly on Linux
+
+This example uses Python 3, OpenSSL, curl and jq. Use separate loopback addresses for egress, access and the service. In one terminal, start a sample service that serves only a disposable directory.
+
+```sh
+demo_site=$(mktemp -d)
+printf 'Editor demo\n' > "$demo_site/index.html"
+python3 -m http.server 8080 --bind 127.0.0.3 --directory "$demo_site"
+```
+
+In a second terminal, create an owner-only access configuration and start the gateway in the background. Keep the printed path for the next terminal.
+
+```sh
+demo_access=$(mktemp -d)
+(
+  umask 077
+  token=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
+  cat > "$demo_access/access.json" <<EOF
+{"listen":"127.0.0.1:7000","agent_container":"127.0.0.3",
+ "token":"$token","routes":{"editor.sandbox.localhost":8080}}
+EOF
+)
+printf 'Demo access file: %s\n' "$demo_access/access.json"
+bin/prompt-jail-gateway --listen 127.0.0.4 --dns-port 0 --tls-port 0 \
+  --http-port 0 --access-config "$demo_access/access.json" &
+gateway_pid=$!
+```
+
+Startup prints `Allowing 0 host names.` and the egress listener addresses with their assigned ports. The access listener is the last line.
+
+```text
+Listening for access on 127.0.0.1:7000
+```
+
+In a third terminal, open the private access configuration at the printed path and read its `token` field. The first request returns 401. Enter the demo token when the second request prompts for a password. It returns `Editor demo`. You can also open `http://editor.sandbox.localhost:7000/` directly in a browser and enter `prompt-jail` and the token at the login prompt.
+
+```sh
+curl --noproxy '*' -i http://editor.sandbox.localhost:7000/
+curl --noproxy '*' -i \
+  --user prompt-jail http://editor.sandbox.localhost:7000/
+```
+
+In the second terminal, replace the route and reload the running gateway. The temporary file is readable only by its owner and is moved over the old file before the signal is sent.
+
+```sh
+(
+  umask 077
+  jq '.routes = {"editor-next.sandbox.localhost": 8080}' \
+    "$demo_access/access.json" > "$demo_access/access.next" &&
+  mv "$demo_access/access.next" "$demo_access/access.json" &&
+  kill -HUP "$gateway_pid"
+)
+```
+
+In the third terminal, use the same token for both requests. After the reload, the old address returns 404 and the new address returns `Editor demo` with status 200. If the gateway is still applying the update, retry the requests.
+
+```sh
+curl --noproxy '*' -i --user prompt-jail http://editor.sandbox.localhost:7000/
+curl --noproxy '*' -i --user prompt-jail http://editor-next.sandbox.localhost:7000/
+```
+
+In the second terminal, run `kill -TERM "$gateway_pid"` and `wait "$gateway_pid"`, then remove the private access configuration with `rm -r -- "$demo_access"`. In the first terminal, stop the sample service with Ctrl+C and run `rm -r -- "$demo_site"`.
+
+#### User-facing SSH
+
+User-facing SSH uses the same published port. OpenSSH can use a `ProxyCommand` client that speaks HTTP CONNECT. The client always sends `CONNECT prompt-jail-ssh:22` over HTTP/1.x, using that exact case-sensitive authority regardless of the configured target port. It supplies the same Basic credentials in `Proxy-Authorization`. A missing or invalid token yields a `407 Proxy Authentication Required` challenge. OpenSSH's user-facing SSH configuration is part of the [user-facing SSH commands](https://github.com/grauzone-labs/prompt-jail/issues/32).
+
+The gateway returns `200 Connection Established` when the relay is enabled and its target is reachable. A valid token with the relay disabled gets 404. An unreachable target gets 502. Set `user_facing_ssh_port` to the port of the user-facing SSH server, which authenticates the connecting user. Keep the [helper's management endpoint](docs/helper.md#the-management-endpoint) on a separate port.
+
+#### Changing the access configuration
+
+To add or remove a route, rotate the token, or switch user-facing SSH on or off, write a new mode-0600 file in the same directory and move it over the old file. Send the gateway `SIGHUP` after startup prints the egress listeners. A successful reload is silent when the access listener is already open. Rejected updates leave the last access policy in effect and print a diagnostic. In route names, diagnostics mask runs of 32 or more letters, digits, hyphens or underscores as `<possible access token>`. This can hide long labels even when they contain no token. Removing a route closes its active requests, including upgrades. Rotating the token closes all active requests, including user-facing SSH tunnels. Disabling user-facing SSH closes its tunnels.
+
+To move a tool to a different port, remove its old route and add a fresh host name for the new port in the same file. Each gateway process remembers the first agent container IP address and port for each host name, ignoring case and a trailing dot. It rejects the whole update if a name changes destination, even after route removal or token rotation. You can restore the same name at its original destination. The process remembers up to 4096 distinct names and refuses additional names without forgetting earlier ones.
+
+If you reopen a failed listener with a different `agent_container` IP address in the same process, use fresh names for routes to the new address. The listener stays closed if the replacement file includes a name bound to the old address. Removed names that are absent from the file do not prevent reopening.
+
+Give a different service a fresh host name, even if it takes over the same IP address and port. The gateway cannot detect that replacement, whether it happens while the gateway runs or across a restart. A new gateway process starts with no remembered names. Reuse an old name only for the same service in the same sandbox.
+
+Reloading or restarting does not clear browser data. Tool authors should use host-only cookies because cookies scoped to a parent domain can reach sibling tool names.
+
+In `allowlist` and `full` modes, a missing or invalid access file leaves egress running, including any dedicated ports. A failure of the access listener while running also leaves egress available. Supply a valid file and send `SIGHUP` to open inbound access. The gateway prints `Listening for access on …` when it opens that listener. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
+
+#### Browser and local access limits
+
+The access listener uses plain HTTP on the published loopback port. For remote use, carry that port inside an encrypted tunnel and keep the browser URL on `http://`. An HTTPS front end needs its own origin handling. The gateway refuses cross-origin and same-site browser requests identified by `Origin` or `Sec-Fetch-Site`, including requests between two tool host names. Clicking a tool link on another web page can return 403. Open the tool directly by entering its address in your browser or using a bookmark. The gateway requires `.localhost` route names so browsers that treat them as trustworthy can send fetch metadata over HTTP. Use a browser that sends these headers. [Secure Contexts](https://www.w3.org/TR/secure-contexts/#is-origin-trustworthy) · [Fetch Metadata](https://www.w3.org/TR/fetch-metadata/#sec-fetch-site-header)
+
+Tools serve content from the agent container. The gateway removes the tool's browser reporting headers (`Reporting-Endpoints`, `Report-To`, `NEL` and `Content-Security-Policy-Report-Only`) and the `report-uri` and `report-to` directives from its [Content Security Policy](https://www.w3.org/TR/CSP3/). This keeps the tool's restrictions in place without letting it choose where the browser sends reports through those headers. The gateway drops Early Hints and adds its own Content Security Policy that limits resource loads, WebSockets and form submissions to the tool's origin, with allowances for embedded data, blob URLs for tool resources and inline or dynamically evaluated scripts. Tools that load assets from a CDN need to serve those assets from their own origin.
+
+The gateway refuses service worker script requests with 403 when it sees `Service-Worker` or `Sec-Fetch-Dest: serviceworker`. Its [worker policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/worker-src) allows dedicated and shared workers only from `blob:` URLs. Browsers that enforce this policy block `data:` workers and even same-origin worker scripts such as `new Worker('/worker.js')`. Tools that require these workers or service workers may lose features. The gateway still allows ordinary page scripts and WebSockets from the tool's own origin.
+
+A service worker already registered on the tool's origin can answer requests even after route removal, token rotation or gateway shutdown. An earlier build or another server on the workstation could have registered that worker under the same scheme, host name and port. If a registration might already exist, use a fresh tool host name or close the tool's tabs and clear that site's data, including service workers, in the browser before opening the tool.
+
+Browser navigation uses the workstation's network outside the sandbox's allow-list. WebRTC and DNS prefetch can also use that network in browsers that ignore the gateway's WebRTC and DNS-prefetch controls. [Content Security Policy](https://www.w3.org/TR/CSP3/#directive-webrtc) · [DNS prefetch control](https://secure-headers-project.owasp.org/response-headers/)
+
+A local program can temporarily exhaust all 512 inbound connection slots. Each request has a 10-second deadline for its headers, and the gateway closes refused requests without waiting for the rest of their bodies. Repeated connection attempts can still keep the listener busy. Once the gateway has sent a request to a tool, the tool has 10 seconds to send its response headers. A timeout returns 502.
+
 ## Test
 
 ```sh
@@ -279,7 +424,7 @@ go test ./...
 
 The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go and loopback networking on machines without a container runtime or an internet connection.
 
-The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, and connection refusals.
+The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, and connection refusals. They also cover inbound authentication, live route updates and the user-facing SSH tunnel.
 
 The tests in `internal/cli` use test commands to cover CLI rules such as dry runs of commands that change state and the behaviour of nested commands. They exercise `doctor` and `setup` with example prerequisite checks, including checks that use temporary folders. Some preview tests construct definitions that the parser would reject and check that the preview escapes their values.
 
@@ -289,9 +434,13 @@ The tests in and below `internal/backend` need none of the real backends. They r
 
 The tests in `internal/gateway` send DNS queries, TLS handshakes and HTTP requests to a gateway listening on loopback with ports chosen by the system. The DNS and forwarding tests use local fakes to record lookups and connection attempts. A loopback DNS server also exercises the gateway's default resolver.
 
+The tests in `internal/gateway/access` check the access listener, resource limits, HTTP proxy and user-facing SSH relay against local fakes.
+
 The tests in `internal/helper` start the helper as a process of its own, with small test programs as its services, and a few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
 
 Three tests in `internal/gateway` are fuzz tests of the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, let Go search for new inputs that break it, until you stop it with Ctrl+C.
+
+Two fuzz tests in `internal/gateway/access` cover requests from the workstation. Run `go test -run '^$' -fuzz '^FuzzAccessRequestTarget$' ./internal/gateway/access` for request targets, or replace `FuzzAccessRequestTarget` with `FuzzAccessBrowserOrigin` for browser origins.
 
 Go reuses the result of an earlier run when nothing has changed, and marks it `(cached)`. The tests in `test/e2e` register every file of the repository with Go, so after a change `go test` runs them again instead of reusing the result. One test checks exactly that by running `go test` itself, which takes about two seconds; `go test -short ./...` skips it.
 
@@ -302,7 +451,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | Path | Content |
 | --- | --- |
 | `cmd/prompt-jail` | The program of the command-line interface; it only starts it. Its alias `pjail` is a link to it, not a program of its own. |
-| `cmd/prompt-jail-gateway` | The gateway program: its command line, and nothing else. |
+| `cmd/prompt-jail-gateway` | The gateway program's command line, startup and access policy reload. |
 | `cmd/prompt-jail-helper` | The helper program, built for Linux `amd64` and `arm64`. It only starts the helper. |
 | `internal/backend` | The backend interface: what prompt-jail asks of a technology that runs sandboxes, and the capabilities a backend declares. Its package comment in `backend.go` describes the interface and lists the steps to add an adapter, the code that drives one backend. |
 | `internal/backend/backendtest` | The contract suite: the rules of the backend interface as tests that every adapter must pass. |
@@ -311,6 +460,9 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `internal/commandline` | Exit codes and command-line diagnostics shared by `prompt-jail` and `prompt-jail-gateway`. |
 | `internal/definition` | Definitions: reads one from YAML, checks it against the schema and derives the hosts it needs. |
 | `internal/gateway` | Gateway DNS, network modes, HTTP and TLS forwarding, dedicated TCP ports and outbound audit events. See its package comment in `doc.go`. |
+| `internal/gateway/access` | Inbound access: the token-gated HTTP reverse proxy and opt-in user-facing SSH tunnel. |
+| `internal/gateway/hostname` | Host name validation and normalization shared by inbound access and egress. |
+| `internal/gateway/relay` | Stream copying shared by egress and user-facing SSH. |
 | `internal/helper` | The helper: it supervises services, acts as the first process of the agent container and serves the management endpoint. |
 | `internal/terminal` | Escaping for text shown in a terminal. |
 | `internal/version` | The version of the running build. |

@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"time"
+
+	streamrelay "github.com/grauzone-labs/prompt-jail/internal/gateway/relay"
 )
 
 // A protocol is one of the two kinds of connection the gateway forwards. In
@@ -148,16 +150,11 @@ func (g *Gateway) refuse(conn net.Conn, write refusalWriter, r refusal) {
 	// reset it, and the reset can overtake the answer. So say that the
 	// gateway is done sending, and take what the client still sends for a
 	// moment.
-	sending, ok := conn.(halfCloser)
-	if !ok || sending.CloseWrite() != nil || conn.SetReadDeadline(time.Now().Add(g.limits.farewell)) != nil {
+	if streamrelay.CloseWrite(conn) != nil || conn.SetReadDeadline(time.Now().Add(g.limits.farewell)) != nil {
 		return
 	}
 	_, _ = io.CopyN(io.Discard, conn, maxFarewell)
 }
-
-// A halfCloser is a connection on which one side can say that it has
-// finished sending while it goes on receiving, as a TCP connection can.
-type halfCloser interface{ CloseWrite() error }
 
 // maxFarewell is how many bytes the gateway takes from a client it has
 // refused, so that its answer arrives.
@@ -169,25 +166,10 @@ func (g *Gateway) relay(a, b net.Conn) {
 	done := make(chan struct{})
 	g.run(func() {
 		defer close(done)
-		pass(a, b)
+		streamrelay.CopyDirection(a, b)
 	})
-	pass(b, a)
+	streamrelay.CopyDirection(b, a)
 	<-done
-}
-
-// pass copies what from sends to to. When from has finished sending, it
-// tells to so and leaves the other direction open: a program may send its
-// request, say that it is done, and then read the reply. After any other end
-// it closes both connections, which also ends the other direction.
-func pass(to, from net.Conn) {
-	_, err := io.Copy(to, from)
-	if sending, ok := to.(halfCloser); ok && err == nil {
-		if sending.CloseWrite() == nil {
-			return
-		}
-	}
-	to.Close()
-	from.Close()
 }
 
 // accept takes connections from listener and runs handle for each. A service

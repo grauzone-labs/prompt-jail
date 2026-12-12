@@ -71,7 +71,8 @@ type runningGateway struct {
 	targets   map[string]string
 	stderr    *strings.Builder
 	// rest reads what the program prints after that.
-	rest *bufio.Reader
+	rest       *bufio.Reader
+	stderrPath string
 }
 
 // startGateway starts prompt-jail-gateway on the loopback address, on ports
@@ -82,10 +83,23 @@ func startGateway(t *testing.T, allowed []string, options ...string) *runningGat
 	return startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", allowed: allowed}, options...)
 }
 
+func startGatewayWithAccess(t *testing.T, allowed []string, waitAccess bool, extra ...string) *runningGateway {
+	t.Helper()
+	stderr, err := os.Create(filepath.Join(t.TempDir(), "gateway.stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stderr.Close() })
+	g := startGatewayWith(t, gatewayLaunch{address: "127.0.0.1", allowed: allowed, waitAccess: waitAccess, stderr: stderr}, extra...)
+	g.stderrPath = stderr.Name()
+	return g
+}
+
 type gatewayLaunch struct {
-	address string
-	allowed []string
-	stderr  *os.File
+	waitAccess bool
+	address    string
+	allowed    []string
+	stderr     *os.File
 }
 
 func startGatewayWith(t *testing.T, launch gatewayLaunch, options ...string) *runningGateway {
@@ -133,7 +147,7 @@ func startGatewayWith(t *testing.T, launch gatewayLaunch, options ...string) *ru
 	go func() {
 		line, err := g.rest.ReadString('\n')
 		g.firstLine = line
-		for err == nil && (g.endpoints["DNS"] == "" || g.endpoints["TLS"] == "" || g.endpoints["HTTP"] == "") {
+		for err == nil && (g.endpoints["DNS"] == "" || g.endpoints["TLS"] == "" || g.endpoints["HTTP"] == "" || launch.waitAccess && g.endpoints["access"] == "") {
 			if line, err = g.rest.ReadString('\n'); err == nil {
 				description, announcement := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "Listening for ")
 				service, where, found := strings.Cut(description, " on ")
@@ -225,6 +239,16 @@ func TestGatewayProgramRefusesLoopbackForwardTargets(t *testing.T) {
 			t.Errorf("prompt-jail-gateway %q = %v, want exit 1 and %q", args, got, want)
 		}
 	}
+}
+
+// diagnostics reads a snapshot of stderr while the gateway runs.
+func (g *runningGateway) diagnostics(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(g.stderrPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 // resolver returns a resolver that asks the gateway, as the resolver of a
@@ -497,6 +521,11 @@ func TestGatewayProgramShowsHelpWithExamples(t *testing.T) {
 		"--forward entry ",
 		"--workstation-service entry ",
 		"--audit-events file ",
+		"Inbound access is unavailable on Windows.",
+		"--listen sets the egress addresses",
+		"The file's listen field sets the inbound IP address and port.",
+		"Use a different IP address from every --listen address.",
+		"--access-config /run/prompt-jail/access.json",
 		"SIGTERM",
 		"--allow-list bin/allow-list.txt",
 		"  prompt-jail-gateway --listen 127.0.0.1 --dns-port 0 --tls-port 0 --http-port 0\n",
@@ -579,6 +608,20 @@ func TestGatewayProgramRefusesACommandLineItDoesNotUnderstand(t *testing.T) {
 				t.Errorf("prompt-jail-gateway %q = %v, want %v", tc.args, got, want)
 			}
 		})
+	}
+}
+
+func TestGatewayProgramRefusesAccessConfigurationOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("checks the Windows-only refusal of --access-config")
+	}
+	got := gatewayProgram(t, "--listen", "127.0.0.1", "--access-config", "access.json")
+	want := invocation{
+		stderr:   "prompt-jail-gateway: inbound access is unavailable on Windows. Omit --access-config to run egress\n" + `Run "prompt-jail-gateway --help" for usage.` + "\n",
+		exitCode: 2,
+	}
+	if got != want {
+		t.Errorf("--access-config on Windows = %v, want %v", got, want)
 	}
 }
 

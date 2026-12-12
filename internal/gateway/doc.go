@@ -38,7 +38,8 @@
 //     The destination of a dedicated listener is fixed at startup, and
 //     ECH does not affect it.
 //
-// The gateway serves only DNS, named TLS, plain HTTP and dedicated TCP ports.
+// Egress serves DNS, named TLS, plain HTTP and dedicated TCP ports.
+// The separate access package handles inbound connections from the workstation.
 //
 // The allowlist mode permits HTTP and TLS to listed names. Full mode
 // also permits unlisted names that resolve to public addresses and
