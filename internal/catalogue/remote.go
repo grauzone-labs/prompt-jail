@@ -29,6 +29,8 @@ var ErrCertificate = errors.New("could not verify the TLS certificate for the ca
 // ErrUnavailable means no reply arrived and the caller can use the embedded baseline.
 var ErrUnavailable = errors.New("could not get a reply from the catalogue server or proxy")
 
+var errInsecureProxy = errors.New("proxy credentials require an HTTPS proxy")
+
 func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, error) {
 	download, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -88,6 +90,9 @@ func (r progressReader) Read(p []byte) (int, error) {
 // connectionError reports a failure before headers arrive without exposing
 // the server URL or proxy credentials.
 func connectionError(err error) error {
+	if errors.Is(err, errInsecureProxy) {
+		return errInsecureProxy
+	}
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 		return ErrCertificate
 	}
@@ -124,7 +129,7 @@ func newTransport(resolver *net.Resolver) *http.Transport {
 	// net/http may let a pending dial outlive the request.
 	dialer := net.Dialer{Timeout: phaseTimeout, Resolver: resolver}
 	return &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
+		Proxy: catalogueProxy,
 		// Mark failed DNS lookups and TCP connections to either the server
 		// or its proxy here, before TLS or any HTTP exchange takes place.
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -141,6 +146,27 @@ func newTransport(resolver *net.Resolver) *http.Transport {
 		ForceAttemptHTTP2:      true,
 		OnProxyConnectResponse: checkProxyConnection,
 	}
+}
+
+// catalogueProxy checks only the proxy selected for this request.
+func catalogueProxy(request *http.Request) (*url.URL, error) {
+	proxy, err := http.ProxyFromEnvironment(request)
+	if err != nil || proxy == nil {
+		return nil, err
+	}
+	if err := checkProxyCredentials(proxy); err != nil {
+		return nil, err
+	}
+	return proxy, nil
+}
+
+// checkProxyCredentials runs before dialing. CONNECT can send credentials
+// before the TLS handshake with the catalogue server.
+func checkProxyCredentials(proxy *url.URL) error {
+	if proxy.User != nil && proxy.Scheme != "https" {
+		return errInsecureProxy
+	}
+	return nil
 }
 
 type proxyStatusError int

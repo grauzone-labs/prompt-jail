@@ -47,6 +47,7 @@ Find the message after `catalogue download failed:` in the table. Retry later fo
 | Message | What to do |
 | --- | --- |
 | `could not verify the TLS certificate for the catalogue connection` | Sign in to your network if required. If the error persists, ask network support (whoever manages your network) to check the certificate. |
+| `proxy credentials require an HTTPS proxy` | Use an [HTTPS proxy](#proxy-settings-and-time-limits) or remove the credentials if the proxy allows anonymous access. |
 | `proxy returned HTTP` | For 407, check [proxy sign-in](#proxy-settings-and-time-limits). For 403, ask network support whether the proxy allows HTTPS to the server. |
 | `catalogue server returned HTTP` | For redirects, 401, 403 or 404, ask the [publisher](#rejected-catalogues) to check the URL and allow direct, anonymous downloads. |
 | `could not finish the request to the catalogue server or proxy` | Check your network and proxy settings. If the error persists, ask network support, then the [publisher](#rejected-catalogues). |
@@ -83,9 +84,13 @@ If you see any of these messages, request a corrected build through the support 
 
 ### Proxy settings and time limits
 
-The CLI reads the proxy URL from `HTTPS_PROXY`. For an HTTP proxy without sign-in, a typical value is `http://proxy.example:8080`. Use `NO_PROXY` for exceptions. Lowercase forms also work. Windows system proxy settings are ignored.
+The CLI uses the first nonempty value of `HTTPS_PROXY` and `https_proxy`. For an HTTP proxy without sign-in, a typical value is `http://proxy.example:8080`. The CLI connects directly if the catalogue server matches `NO_PROXY` (or `no_proxy` when `NO_PROXY` is empty). Windows system proxy settings are ignored.
 
-**HTTP 407** means the proxy requires sign-in. For HTTP and HTTPS proxies, the CLI supports only Basic authentication. Use a secure connection to the proxy for credentials, for example `https://user:password@proxy.example:8443`.
+Proxy credentials require `https://`. The CLI refuses credentials on `http://`, `socks5://` and `socks5h://` proxies before connecting. Omitting the scheme defaults to HTTP. If you need to sign in, ask network support for an HTTPS proxy address.
+
+Even an empty username counts as credentials. For anonymous access, remove the entire sign-in part, including the `@`. For example, change `http://@proxy.example:8080` to `http://proxy.example:8080`.
+
+**HTTP 407** means the proxy requires sign-in. The CLI supports Basic authentication over HTTPS, for example `https://user:password@proxy.example:8443`.
 
 When building the URL, percent-encode special characters in the username and password. For example, use `%23` for `#`, `%2F` for `/`, `%40` for `@` and `%25` for `%`. An unescaped `#` or `/` can cause a hostname lookup warning even if the proxy is reachable.
 

@@ -552,6 +552,28 @@ func TestCatalogueRejectsRedirectsAndHTTPFailures(t *testing.T) {
 	}
 }
 
+func TestProxyCredentialsRequireHTTPS(t *testing.T) {
+	for _, tc := range []struct {
+		name, scheme string
+		user         *url.Userinfo
+		want         error
+	}{
+		{"HTTP with credentials", "http", url.UserPassword("user", "password"), errInsecureProxy},
+		{"HTTP with empty username", "http", url.User(""), errInsecureProxy},
+		{"SOCKS5 with username", "socks5", url.User("user"), errInsecureProxy},
+		{"SOCKS5H with credentials", "socks5h", url.UserPassword("user", "password"), errInsecureProxy},
+		{"anonymous HTTP", "http", nil, nil},
+		{"HTTPS with credentials", "https", url.UserPassword("user", "password"), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy := &url.URL{Scheme: tc.scheme, Host: "proxy.invalid", User: tc.user}
+			if err := checkProxyCredentials(proxy); !errors.Is(err, tc.want) {
+				t.Errorf("checkProxyCredentials = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestCatalogueFallsBackOnlyWhenTheProxyCannotBeReached(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -574,6 +596,7 @@ func TestCatalogueFallsBackOnlyWhenTheProxyCannotBeReached(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.status == 0 {
+				proxyURL.Scheme = "https"
 				proxyURL.User = url.UserPassword("test-user", "test-password")
 				proxy.Close()
 			}

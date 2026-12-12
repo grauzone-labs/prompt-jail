@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"encoding/pem"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -208,8 +209,84 @@ func newCatalogueFixture(t *testing.T, embedded []byte) *catalogueFixture {
 	}))
 	t.Cleanup(fixture.server.Close)
 
+	fixture.buildDir = buildCatalogueCLI(t, fixture.server.URL+"/catalogue.json", fixture.server.Certificate(), fixture.key, embedded)
+	return fixture
+}
+
+func TestCatalogueRefusesProxyCredentialsWithoutHTTPS(t *testing.T) {
+	var connections atomic.Int32
+	var plainCredentials, secureCredentials atomic.Bool
+	handler := func(received *atomic.Bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Proxy-Authorization") != "" {
+				received.Store(true)
+			}
+			w.WriteHeader(http.StatusProxyAuthRequired)
+		}
+	}
+	plain := httptest.NewUnstartedServer(handler(&plainCredentials))
+	plain.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	plain.Start()
+	t.Cleanup(plain.Close)
+	secure := httptest.NewTLSServer(handler(&secureCredentials))
+	t.Cleanup(secure.Close)
+
+	// Go bypasses proxies for loopback destinations. Both proxies answer
+	// CONNECT locally without resolving or contacting the destination.
+	embedded := []byte(`{"purpose":"prompt-jail/catalogue","schema":1,"version":1,"definitions":[]}`)
+	dir := buildCatalogueCLI(t, "https://catalogue.invalid/", secure.Certificate(), fixtureSigningKey(t), embedded)
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
+	for _, tc := range []struct {
+		name, variable, prefix string
+	}{
+		{"HTTP", "HTTPS_PROXY", "http://test-user:test-password@"},
+		{"username only", "HTTPS_PROXY", "http://test-user@"},
+		{"empty username", "HTTPS_PROXY", "http://@"},
+		{"implicit HTTP", "HTTPS_PROXY", "test-user:test-password@"},
+		{"lowercase variable", "https_proxy", "http://test-user:test-password@"},
+		{"SOCKS5", "HTTPS_PROXY", "socks5://test-user:test-password@"},
+		{"SOCKS5H", "HTTPS_PROXY", "socks5h://test-user:test-password@"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HTTPS_PROXY", "")
+			t.Setenv("https_proxy", "")
+			t.Setenv(tc.variable, tc.prefix+plain.Listener.Addr().String())
+			got := run(t, dir, "prompt-jail", "module", "list")
+			if connections.Load() != 0 || plainCredentials.Load() || got.exitCode != 1 || got.stdout != "" ||
+				!strings.Contains(got.stderr, "proxy credentials require an HTTPS proxy") ||
+				strings.Contains(got.stderr, "test-") || strings.Contains(got.stderr, plain.Listener.Addr().String()) {
+				t.Fatalf("got %v, %d connections, credentials sent: %t, want a safe error before dialing", got, connections.Load(), plainCredentials.Load())
+			}
+		})
+	}
+
+	t.Setenv("HTTPS_PROXY", "http://test-user:test-password@"+plain.Listener.Addr().String())
+	got := run(t, dir, "prompt-jail", "module", "list", "--offline")
+	if got.exitCode != 0 || got.stderr != "" || connections.Load() != 0 {
+		t.Fatalf("offline list = %v, want the baseline without contacting the proxy", got)
+	}
+
+	t.Setenv("HTTPS_PROXY", plain.URL)
+	got = run(t, dir, "prompt-jail", "module", "list")
+	if got.exitCode != 1 || !strings.Contains(got.stderr, "proxy returned HTTP 407") || plainCredentials.Load() {
+		t.Fatalf("anonymous HTTP proxy = %v, want 407 without credentials", got)
+	}
+	t.Setenv("HTTPS_PROXY", "https://test-user:test-password@"+secure.Listener.Addr().String())
+	got = run(t, dir, "prompt-jail", "module", "list")
+	if got.exitCode != 1 || !strings.Contains(got.stderr, "proxy returned HTTP 407") || !secureCredentials.Load() {
+		t.Fatalf("authenticated HTTPS proxy = %v, want 407 after sending credentials over TLS", got)
+	}
+}
+
+func buildCatalogueCLI(t *testing.T, endpoint string, certRoot *x509.Certificate, key *ecdsa.PrivateKey, embedded []byte) string {
+	t.Helper()
 	certPath := filepath.Join(t.TempDir(), "loopback.pem")
-	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: fixture.server.Certificate().Raw})
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certRoot.Raw})
 	if err := os.WriteFile(certPath, cert, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -219,12 +296,12 @@ func newCatalogueFixture(t *testing.T, embedded []byte) *catalogueFixture {
 	t.Setenv("PROMPT_JAIL_TEST_CA", certPath)
 	t.Setenv("GOPROXY", "off")
 
-	publicKey, err := x509.MarshalPKIXPublicKey(&fixture.key.PublicKey)
+	publicKey, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	settings, err := json.Marshal(map[string]string{
-		"url":        fixture.server.URL + "/catalogue.json",
+		"url":        endpoint,
 		"public_key": base64.StdEncoding.EncodeToString(publicKey),
 	})
 	if err != nil {
@@ -236,7 +313,7 @@ func newCatalogueFixture(t *testing.T, embedded []byte) *catalogueFixture {
 		t.Fatal(err)
 	}
 	baseline := filepath.Join(dir, "baseline.json")
-	if err := os.WriteFile(baseline, signedResponse(t, embedded, embedded, fixture.key), 0o600); err != nil {
+	if err := os.WriteFile(baseline, signedResponse(t, embedded, embedded, key), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	roots, err := filepath.Abs(filepath.Join("testdata", "catalogue_roots.go"))
@@ -255,11 +332,11 @@ func newCatalogueFixture(t *testing.T, embedded []byte) *catalogueFixture {
 	if err := os.WriteFile(overlayPath, overlay, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture.buildDir = t.TempDir()
-	if err := buildPrograms(fixture.buildDir, nil, "-overlay", overlayPath); err != nil {
+	buildDir := t.TempDir()
+	if err := buildPrograms(buildDir, nil, "-overlay", overlayPath); err != nil {
 		t.Fatal(err)
 	}
-	return fixture
+	return buildDir
 }
 
 func fixtureSigningKey(t *testing.T) *ecdsa.PrivateKey {
