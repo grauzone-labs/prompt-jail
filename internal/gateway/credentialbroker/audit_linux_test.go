@@ -2,6 +2,7 @@ package credentialbroker
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -267,4 +268,72 @@ func TestAuditFileDetectsMovedActiveFile(t *testing.T) {
 	if _, err := audit.rotate(); err == nil || !strings.Contains(err.Error(), "restart the gateway if the file is gone") {
 		t.Fatalf("rotation did not explain recovery after deletion: %v", err)
 	}
+}
+
+func TestAuditRotationPreservesBoundedCapacitySummary(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	audit, err := OpenAudit(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer audit.Close()
+	audit.usage.DestinationRefusals.Limit = auditMarkerReserve
+	refuse := func(repo string) {
+		t.Helper()
+		err := audit.record(auditEvent{Event: auditDestinationRefusal, Destination: "https://github.com/other/" + repo})
+		if !errors.Is(err, errAuditAllowanceFull) {
+			t.Fatalf("refusal at capacity: %v", err)
+		}
+	}
+	for _, repo := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "d", "i"} {
+		refuse(repo)
+	}
+	before := audit.status()
+	recent := before.DestinationRefusals.RecentDestinations
+	if len(recent) != 8 || recent[0].Destination != "https://github.com/other/i" || recent[0].Count != 2 || recent[1].Count != 2 {
+		t.Fatalf("unexpected recent destinations: %+v", recent)
+	}
+	refuse("j")
+	if recent[0].Destination != "https://github.com/other/i" {
+		t.Fatal("later request changed an existing status snapshot")
+	}
+	if err := os.WriteFile(path+".previous", []byte("occupied"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := audit.rotate(); !errors.Is(err, errAuditArchiveExists) || audit.status().DestinationRefusals.BlockedRequests != 12 {
+		t.Fatal("failed rotation lost the blocked requests")
+	}
+	if err := os.Remove(path + ".previous"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := audit.rotate(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summary auditEvent
+	if err := json.Unmarshal(data, &summary); err != nil || summary.Event != "git-audit-capacity-summary" ||
+		summary.Allowance != destinationRefusals || summary.BlockedRequests != 12 || len(summary.RecentDestinations) != 8 ||
+		summary.RecentDestinations[0].Destination != "https://github.com/other/j" {
+		t.Fatalf("invalid summary: %s (%v)", data, err)
+	}
+	checkFresh := func(a *AuditFile) {
+		t.Helper()
+		usage := a.status().DestinationRefusals
+		if usage.Bytes != int64(len(data)) || usage.BlockedRequests != 0 || usage.Exhausted || len(usage.RecentDestinations) != 0 {
+			t.Fatalf("incorrect usage after rotation: %+v", usage)
+		}
+	}
+	checkFresh(audit)
+	if err := audit.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenAudit(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	checkFresh(reopened)
 }

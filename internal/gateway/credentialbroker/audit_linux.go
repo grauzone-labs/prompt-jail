@@ -58,7 +58,7 @@ func OpenAudit(path string, warnings io.Writer) (*AuditFile, error) {
 	return audit, nil
 }
 
-func rotateAuditFile(current *os.File, path string) (_ *os.File, _ string, rotationErr error) {
+func rotateAuditFile(current *os.File, path string, summary []byte) (_ *os.File, _ string, rotationErr error) {
 	defer func() {
 		if errors.Is(rotationErr, os.ErrPermission) || errors.Is(rotationErr, unix.EROFS) {
 			rotationErr = errAuditDirectoryReadOnly
@@ -95,6 +95,17 @@ func rotateAuditFile(current *os.File, path string) (_ *os.File, _ string, rotat
 		return nil, "", err
 	}
 	if err := unix.Flock(int(next.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return nil, "", err
+	}
+
+	// Prepare the summary before publishing either name. If writing fails,
+	// the active file and its in-memory counters are still authoritative.
+	if len(summary) != 0 {
+		if _, err := next.Write(summary); err != nil {
+			return nil, "", err
+		}
+	}
+	if err := next.Sync(); err != nil {
 		return nil, "", err
 	}
 

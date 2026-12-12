@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,7 @@ const (
 	auditInvalidRequest     = "git-refused-invalid"
 	auditMissingToken       = "git-refused-missing-token"
 	auditAllowanceFull      = "git-audit-allowance-full"
+	auditCapacitySummary    = "git-audit-capacity-summary"
 
 	credentialUse       = "credential-use"
 	destinationRefusals = "destination-refusals"
@@ -60,6 +62,7 @@ type auditEvent struct {
 	Host        string    `json:"host,omitempty"`
 	Destination string    `json:"destination,omitempty"`
 	Operation   string    `json:"operation,omitempty"`
+	blockedAudit
 }
 
 // AuditFile appends Git events to a gateway-owned file. Manual rotation
@@ -90,8 +93,7 @@ type AuditAllowanceStatus struct {
 	Bytes     int64 `json:"bytes"`
 	Limit     int64 `json:"limit"`
 	Exhausted bool  `json:"exhausted"`
-	// BlockedRequests counts capacity failures since startup or rotation.
-	BlockedRequests uint64 `json:"blockedRequests,omitempty"`
+	blockedAudit
 }
 
 type auditCapacity uint8
@@ -176,7 +178,7 @@ func (a *AuditFile) allowance(event auditEvent) (auditAllowance, bool) {
 		name = destinationRefusals
 	case auditInvalidRequest, auditMissingToken:
 		name = otherRefusals
-	case auditAllowanceFull:
+	case auditAllowanceFull, auditCapacitySummary:
 		name = event.Allowance
 	}
 	for _, allowance := range a.usage.allowances() {
@@ -199,6 +201,9 @@ func (a *AuditFile) status() AuditStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	status := a.usage
+	for _, allowance := range status.allowances() {
+		allowance.RecentDestinations = slices.Clone(allowance.RecentDestinations)
+	}
 	status.DirectorySyncPending = a.directorySyncPending
 	status.Moved = a.file != nil && !auditPathMatches(a.file, a.path)
 	if a.problem != nil {
@@ -258,7 +263,7 @@ func (a *AuditFile) record(event auditEvent) error {
 		return errors.New("unrecognised credential broker audit event")
 	}
 	if allowance.Exhausted {
-		allowance.BlockedRequests++
+		allowance.blockedAudit.add(event)
 		return errAuditAllowanceFull
 	}
 	if a.warnings != nil {
@@ -281,7 +286,7 @@ func (a *AuditFile) record(event auditEvent) error {
 	}
 
 	allowance.Exhausted = true
-	allowance.BlockedRequests++
+	allowance.blockedAudit.add(event)
 	marker, err := auditLine(auditEvent{
 		Version: auditVersion, At: event.At, Event: auditAllowanceFull, Allowance: allowance.name,
 	})
@@ -297,7 +302,11 @@ func (a *AuditFile) rotate() (string, error) {
 	if a.file == nil {
 		return "", os.ErrClosed
 	}
-	next, archive, err := rotateAuditFile(a.file, a.path)
+	summary, usage, err := a.rotationSummary()
+	if err != nil {
+		return "", err
+	}
+	next, archive, err := rotateAuditFile(a.file, a.path, summary)
 	if next == nil {
 		return "", err
 	}
@@ -305,7 +314,7 @@ func (a *AuditFile) rotate() (string, error) {
 	a.file = next
 	a.problem = nil
 	a.directorySyncPending = err != nil
-	a.usage = newAuditUsage()
+	a.usage = usage
 	return archive, err
 }
 

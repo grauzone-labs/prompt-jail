@@ -162,10 +162,15 @@ The gateway appends Git events as JSON lines. Each event has a schema `version` 
 | `git-refused-missing-token` | Connected provider has no token | `provider`, `destination`, `operation` |
 | `git-refused-invalid` | Request does not match the Git endpoint | `host`, if the host name could be validated |
 | `git-audit-allowance-full` | The broker must return 503 because an event will not fit in its allowance | `allowance` |
+| `git-audit-capacity-summary` | Rotation starts a new file after requests failed for lack of audit space | `allowance`, `blockedRequests`, `recentDestinations` when known |
 
 The audit file contains no authorization headers or request bodies. Out-of-scope destinations have a 3 MiB allowance (`destination-refusals`). Malformed requests and requests for a Git provider with no token have a separate 1 MiB allowance (`other-refusals`). Credential use has a 12 MiB allowance (`credential-use`). When an event cannot fit, the gateway uses reserved space to record the full allowance and returns 503 for affected requests until rotation. Other allowances can continue to record events. Restarting the gateway preserves usage and recorded exhaustion.
 
-A full allowance leaves no room for individual events. For each exhausted allowance, `broker status` reports `blockedRequests` when at least one request has failed for lack of space in the current run. The count includes the request that first failed to fit. It resets on rotation or restart. The marker on disk records when the allowance filled. It cannot identify subsequent destinations.
+An agent can deliberately fill an allowance. Repeated requests within scope can stop Git access for every connected provider. Repeated out-of-scope requests can exhaust individual refusal logging. The gateway still refuses those requests and never forwards a request without first recording credential use.
+
+Once an allowance fills, `broker status` reports `blockedRequests` for that allowance, including the first request that failed to fit. The total includes requests with no identifiable destination. Where available, `recentDestinations` counts requests for the eight most recent distinct repository URLs or validated host names, most recent first. A destination's count starts again if it drops off the list and returns.
+
+Rotate before restarting to preserve these counts. On rotation the gateway syncs a summary for each affected allowance to the new file before installing it and clearing the counts. A failed rotation that leaves the old file in place keeps the counts. Restarting without rotation loses the in-memory counts. The exhaustion marker remains on disk.
 
 Each file holds up to 16 MiB in total. The gateway syncs audit records to disk before contacting a provider. If a sync fails, the gateway tries to undo the append and refuses the request. If Git reports a 503 for an audit write failure, check `broker status` for an exhausted allowance, `moved: true`, or an audit `problem` message. An audit problem blocks Git while DNS and forwarding continue.
 
@@ -184,7 +189,7 @@ The command prints the previous file's path, with `.previous` appended. Before r
 
 If rotation fails before it prints an archive path, first check for an uncollected `.previous` file and for `moved: true` in status. Then check the volume's free space and look for filesystem I/O errors. Verify that the gateway user can write to the audit directory and that the filesystem supports hard links and directory sync. Retry rotation after fixing the volume.
 
-The audit volume uses a separate file for each runtime event source. The workstation CLI will collect from those files into its audit log and record operator actions, including token handover, replacement, withdrawal and audit rotation. Archive acknowledgement through the management channel belongs to that collection work. [Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14) · [ADR 0010](adr/0010-audit-log-from-two-sources.md)
+The audit volume uses a separate file for each runtime event source. The workstation CLI will collect from those files into its audit log and record operator actions, including token handover, replacement, withdrawal and audit rotation. Today the gateway does not record manual `put`, `delete` or `rotate-audit` commands as operator actions. Archive acknowledgement through the management channel belongs to that collection work. [Issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14) · [ADR 0010](adr/0010-audit-log-from-two-sources.md)
 
 At 200 bytes per event, the 12 MiB credential-use allowance holds about 62,000 requests. Actual capacity depends on the lengths of repository addresses, and a single Git command can make several requests.
 
