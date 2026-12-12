@@ -80,14 +80,6 @@ func (e *noChecksError) confirmationFailure() error {
 		e.helpHint())
 }
 
-func noChecksGuidance(command string) string {
-	return fmt.Sprintf("For help with prerequisites, run %q.", helpCommand(command))
-}
-
-func noChecksForBackend(name string) string {
-	return fmt.Sprintf("No prerequisite checks for %s.", name)
-}
-
 // hasChecks reports whether the selection includes any checks, without
 // running them. Workstation checks apply to every selection.
 func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) bool {
@@ -114,15 +106,10 @@ func noChecksHelp(registry prerequisiteRegistry) (explanation, installation stri
 The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.
 ` + noChecksReadiness
-	guides := map[string]string{
-		"podman":  "https://podman.io/docs/installation",
-		"wslc":    "https://learn.microsoft.com/en-us/windows/wsl/wsl-container",
-		"proxmox": "https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements",
-	}
 	var links strings.Builder
 	for _, b := range registry.backends {
-		if url := guides[b.Name]; url != "" {
-			fmt.Fprintf(&links, "\n  %s\n    %s", terminal.Line(b.Description), url)
+		if b.InstallationGuide != "" {
+			fmt.Fprintf(&links, "\n  %s\n    %s", terminal.Line(b.Description), terminal.Line(b.InstallationGuide))
 		}
 	}
 	if links.Len() > 0 {

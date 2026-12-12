@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `For help with prerequisites, run "prompt-jail doctor --help".
+const noDoctorChecksHint = `No prerequisite checks yet. Add --help to "prompt-jail doctor".
 `
 
 // These backends are made up, so that the list also shows what the
@@ -53,7 +53,6 @@ there    Containers on a server         no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This version has no prerequisite checks, so readiness is unknown.
 ` + noDoctorChecksHint,
 			json: `{"backends":[{"name":"here","description":"Containers on the workstation","capabilities":["shared-folders"],"readiness":"unknown"},` +
 				`{"name":"there","description":"Containers on a server","capabilities":[],"readiness":"unknown"}]}` + "\n",
@@ -65,7 +64,6 @@ This version has no prerequisite checks, so readiness is unknown.
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This version has no prerequisite checks, so readiness is unknown.
 ` + noDoctorChecksHint,
 			json: `{"backends":[]}` + "\n",
 		},
@@ -80,7 +78,6 @@ odd      Something odd  yes             unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This version has no prerequisite checks, so readiness is unknown.
 ` + noDoctorChecksHint,
 			json: `{"backends":[{"name":"odd","description":"Something odd","capabilities":["shared-folders"],"readiness":"unknown"}]}` + "\n",
 		},
@@ -116,7 +113,6 @@ evil\x1b[2J  Nothing\nproxmox  LXC containers  yes\u202e\x7f  yes             un
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This version has no prerequisite checks, so readiness is unknown.
 ` + noDoctorChecksHint
 	if got := printed(t, formatText, result); got != wantText {
 		t.Errorf("as text:\n%q\nwant:\n%q", got, wantText)
@@ -241,7 +237,7 @@ func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
 	b[0].DefaultSetupOn.goos = runtime.GOOS
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
 	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
-	if got.exitCode != 0 || !strings.Contains(got.stdout, "No prerequisite checks for podman.") || !strings.HasSuffix(got.stdout, "For help with prerequisites, run \"prompt-jail setup --backend podman --help\".\n") {
+	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "No checks for podman. Add --help to \"prompt-jail setup --backend podman\".\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 }
@@ -266,17 +262,18 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 func TestBackendListChoosesHelpForEachOperatingSystem(t *testing.T) {
 	registry := prerequisiteRegistry{backends: knownBackends()}
 	for _, tc := range []struct{ system, command string }{
-		{"linux", "prompt-jail setup --backend podman --help"},
-		{"windows", "prompt-jail setup --backend wslc --help"},
-		{"darwin", "prompt-jail doctor --help"},
+		{"linux", "prompt-jail setup --backend podman"},
+		{"windows", "prompt-jail setup --backend wslc"},
+		{"darwin", "prompt-jail doctor"},
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `For help with prerequisites, run "` + tc.command + `".`
-			if !strings.HasSuffix(result.text(), "\n"+hint) || len(hint) > 80 {
+			hint := `No prerequisite checks yet. Add --help to "` + tc.command + `".`
+			parts := strings.Split(result.text(), "\n\n")
+			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, result.hint)
 			}
-			if raw := printed(t, formatJSON, result); strings.Contains(raw, "prompt-jail") || strings.Contains(raw, "no prerequisite checks") {
+			if raw := printed(t, formatJSON, result); strings.Contains(raw, "prompt-jail") || strings.Contains(raw, "No prerequisite checks") {
 				t.Errorf("JSON included human guidance: %s", raw)
 			}
 		})

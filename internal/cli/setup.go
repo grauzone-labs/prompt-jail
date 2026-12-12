@@ -44,8 +44,8 @@ Exit codes:
 
 JSON fields for scripts:
   A preview includes "backend", "plan" and "backend_checks_available".
-  If the last field is false, only shared checks ran. Initial check errors
-  appear in "check_errors" when present.
+  If "backend_checks_available" is false, only shared workstation checks
+  ran. Initial check errors appear in "check_errors" when present.
 
   The final report also includes "shared", "checks" and "restart_required".
   When automatic fixes run, each plan step records its "outcome".

@@ -21,10 +21,10 @@ func newDoctorCommand(options *globalOptions, registry prerequisiteRegistry) *co
 		Short: "Check what you need before using a backend",
 		Long: `Check what you need before using a backend to run sandboxes. A backend is
 a technology that runs sandboxes, such as Podman on Linux. Prerequisites
-include installed programs and system settings the backend needs.` + explanation + `
+include installed programs and system settings the backend needs.
 
 Doctor runs the workstation checks that apply to every backend, plus the
-checks available for each backend. Use --backend to select one backend.
+checks available for each backend. Use --backend to select one backend.` + explanation + `
 
 Each check reports OK, MISSING or OUTDATED, with a reason and guidance on
 what to fix. ERROR means a check could not determine the status. Use

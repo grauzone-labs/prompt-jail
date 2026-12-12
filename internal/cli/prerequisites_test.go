@@ -834,3 +834,24 @@ func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpExplainsSharedChecksBeforeUsingThem(t *testing.T) {
+	doctor := execute([]string{"doctor", "--help"}).stdout
+	before, _, found := strings.Cut(doctor, "The readiness column")
+	if !found || !strings.Contains(before, "Doctor runs the workstation checks") {
+		t.Error("describe what doctor checks before explaining backend list")
+	}
+	setup := execute([]string{"setup", "--help"}).stdout
+	if !strings.Contains(strings.Join(strings.Fields(setup), " "), "only shared workstation checks ran") {
+		t.Error("explain shared workstation checks in the setup field reference")
+	}
+}
+
+func TestEveryBackendHasAnInstallationGuide(t *testing.T) {
+	for _, b := range knownBackends() {
+		_, guides := noChecksHelp(prerequisiteRegistry{backends: []backendRegistration{b}})
+		if !strings.Contains(guides, b.Description+"\n    https://") {
+			t.Errorf("missing installation guide for %s", b.Name)
+		}
+	}
+}

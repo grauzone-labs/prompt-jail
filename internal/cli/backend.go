@@ -16,10 +16,12 @@ import (
 
 // backendRegistration puts the adapter's checks alongside its declaration.
 // DefaultSetupOn is the operating system where setup selects it by default.
+// InstallationGuide links to the vendor's instructions in doctor and setup help.
 type backendRegistration struct {
 	backend.Declaration
-	Prerequisites  []backend.PrerequisiteCheck
-	DefaultSetupOn setupDefault
+	Prerequisites     []backend.PrerequisiteCheck
+	DefaultSetupOn    setupDefault
+	InstallationGuide string
 }
 
 type setupDefault struct {
@@ -48,7 +50,8 @@ func knownBackends() []backendRegistration {
 				Description:  "Podman on Linux",
 				Capabilities: []backend.Capability{backend.CanShareFolders},
 			},
-			DefaultSetupOn: setupDefault{goos: "linux", label: "Linux"},
+			InstallationGuide: "https://podman.io/docs/installation",
+			DefaultSetupOn:    setupDefault{goos: "linux", label: "Linux"},
 		},
 		{
 			Declaration: backend.Declaration{
@@ -56,13 +59,15 @@ func knownBackends() []backendRegistration {
 				Description:  "WSL Containers on Windows 11",
 				Capabilities: []backend.Capability{backend.CanShareFolders},
 			},
-			DefaultSetupOn: setupDefault{goos: "windows", label: "Windows"},
+			InstallationGuide: "https://learn.microsoft.com/en-us/windows/wsl/wsl-container",
+			DefaultSetupOn:    setupDefault{goos: "windows", label: "Windows"},
 		},
 		{
 			Declaration: backend.Declaration{
 				Name:        "proxmox",
 				Description: "LXC containers on a Proxmox VE server",
 			},
+			InstallationGuide: "https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements",
 		},
 	}
 }
@@ -140,7 +145,7 @@ An ERROR result takes precedence over missing or outdated prerequisites.
 The command exits 0 for all three results. When no backend is ready,
 the last line in text mode points to setup for the default backend, or
 to doctor on systems without a default. When the suggested command
-has no checks to run, the line points to its help.
+has no checks to run, the line explains how to open its help.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -158,9 +163,8 @@ With --output json, "backends" lists each backend's "name", "description",
 
 // backendListResult reports the backends that prompt-jail knows.
 type backendListResult struct {
-	Backends      []listedBackend `json:"backends"`
-	readinessNote string
-	hint          string
+	Backends []listedBackend `json:"backends"`
+	hint     string
 }
 
 // listedBackend is one backend in a backendListResult.
@@ -223,30 +227,29 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
-		result.readinessNote, result.hint = readinessHint(registry, operatingSystem)
+		result.hint = readinessHint(registry, operatingSystem)
 	}
 	return result
 }
 
 // readinessHint gives the last line to show when no backend is ready.
-// If the suggested command has no checks, also explain the missing checks
-// just before the hint and point the user to the command's help.
-func readinessHint(registry prerequisiteRegistry, operatingSystem string) (note, hint string) {
+// If the suggested command has no checks, point to its help.
+func readinessHint(registry prerequisiteRegistry, operatingSystem string) string {
 	selected, hasDefault := defaultSetupBackend(registry.backends, operatingSystem)
 	command := "prompt-jail doctor"
 	if hasDefault {
 		command = backendCommand("setup", selected.Name)
 	}
 	if !registry.hasChecks(registry.backends...) {
-		return noChecksReadiness, noChecksGuidance(command)
+		return fmt.Sprintf("No prerequisite checks yet. Add --help to %q.", command)
 	}
 	if !hasDefault {
-		return "", fmt.Sprintf("Run %q to check prerequisites.", command)
+		return fmt.Sprintf("Run %q to check prerequisites.", command)
 	}
 	if !registry.hasChecks(selected) {
-		return noChecksForBackend(selected.Name), noChecksGuidance(command)
+		return fmt.Sprintf("No checks for %s. Add --help to %q.", selected.Name, command)
 	}
-	return "", fmt.Sprintf("Run %q to review available fixes.", command)
+	return fmt.Sprintf("Run %q to review available fixes.", command)
 }
 
 // text lays out a table with one line for every backend and one column for
@@ -280,11 +283,7 @@ func (r backendListResult) text() string {
 	meanings.Flush()
 
 	if r.hint != "" {
-		b.WriteByte('\n')
-		if r.readinessNote != "" {
-			b.WriteString(terminal.Line(r.readinessNote) + "\n")
-		}
-		b.WriteString(terminal.Line(r.hint))
+		b.WriteString("\n" + terminal.Line(r.hint))
 	}
 	return b.String()
 }
