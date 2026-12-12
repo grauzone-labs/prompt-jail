@@ -4,7 +4,7 @@ AI coding agents, such as Claude Code or Codex CLI, run commands, install packag
 
 prompt-jail runs agents in sandboxes. A sandbox isolates an agent: the agent sees only the files, network addresses and secrets you opened for it. Everything else is closed by default. prompt-jail creates and manages sandboxes with the same commands on Linux, on Windows and on Proxmox VE, a server system that runs containers and virtual machines. You need no container knowledge to use it. The [glossary](CONTEXT.md) defines "sandbox" and the other words the project uses.
 
-> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The `agent list --available` and `module list` commands show what the [catalogue](docs/catalogue.md) offers. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. The repository contains the interface for backend adapters.
+> **Status: early development.** The `prompt-jail` CLI and its alias `pjail` show help and version information. The `backend list` command shows the backends the CLI knows and their capabilities. The `agent list --available` and `module list` commands list entries from the [catalogue](docs/catalogue.md). The default source build has an empty catalogue, so both lists are empty. The `definition preview` command shows what a module, an agent or a tool would install. The `doctor` and `setup` commands are available and have no prerequisite checks to run in this version. The repository contains the interface for backend adapters.
 >
 > The [helper](docs/helper.md) supervises services in the agent container. The [gateway](#the-gateway) controls which hosts an agent may reach and provides [inbound access](#inbound-access) to tool web interfaces and user-facing SSH. Both programs can be started by hand. Sandbox creation and automatic startup are planned. The [concept document](docs/concept/prompt-jail-initial-concept.md) describes what the project is building.
 
@@ -21,7 +21,7 @@ The first line writes `prompt-jail`, the command-line interface, and `prompt-jai
 
 The second line creates `pjail`, an alias for `prompt-jail`: a symbolic link in the same folder that points to the program. The link holds the bare name `prompt-jail`, because a link looks for its target from its own folder. Create the link once; it stays valid when you build again.
 
-This source build uses an empty signed catalogue and makes no catalogue requests. You can [try a verified download locally with Go](docs/catalogue.md#try-a-download-with-go) or [build a configured CLI](docs/catalogue.md#sign-a-catalogue-and-build-the-cli) with your own catalogue.
+This source build uses an empty signed catalogue and makes no catalogue requests. You can [try a verified download locally with Go](docs/catalogue-build.md#try-a-download-with-go) or [build a configured CLI](docs/catalogue-build.md#sign-a-catalogue-and-build-the-cli) with your own catalogue.
 
 `prompt-jail` and `pjail` start the same program, so every command works with either. Under both names the program calls itself `prompt-jail` in help, version and error messages.
 
@@ -460,28 +460,6 @@ Go reuses the result of an earlier run when nothing has changed, and marks it `(
 
 Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux runner hosted by GitHub; see [.github/workflows/ci.yml](.github/workflows/ci.yml). `-count=1` makes Go run every test, whatever it has cached.
 
-### Replace the source baseline
-
-To change the catalogue in the repository, follow the [signing procedure](docs/catalogue.md#sign-a-catalogue-and-build-the-cli) through [Sign a new revision](docs/catalogue.md#sign-a-new-revision), then return here. You need the signed `catalogue.json` and independently trusted `cosign.pub` in `catalogue_dir`. Run the commands below from the repository root.
-
-Leave `internal/catalogue/server.json` set to `null`. Copy the signed `catalogue.json` to `internal/catalogue/baseline.json`. To change keys, print the independently trusted public key as base64-encoded DER.
-
-```bash
-(
-  set -eo pipefail
-  openssl pkey -pubin -in "${catalogue_dir:?}/cosign.pub" -outform DER | openssl base64 -A
-  echo
-)
-```
-
-Paste the output into `sourcePublicKey` in `internal/catalogue/client.go`. Keep that value for revisions signed with the same key. After each replacement, verify the source baseline without an overlay.
-
-```bash
-go test -count=1 -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalogue
-```
-
-Update the [build notes](#build), [catalogue guide and JSON example](docs/catalogue.md#reading-json-output) and [source build tests](test/e2e/catalogue_test.go) (`TestCatalogueExplainsEmptySourceBuild`, `TestCatalogueListsEmbeddedBaseline`). `TestCatalogueGuideMatchesJSONOutput` checks the example.
-
 ## Layout
 
 | Path | Content |
@@ -506,7 +484,8 @@ Update the [build notes](#build), [catalogue guide and JSON example](docs/catalo
 | `test/e2e` | End-to-end tests of the built programs and of the alias. |
 | `CONTEXT.md` | The glossary: the words the project uses for its parts. |
 | `docs/adr` | Architecture decision records. |
-| `docs/catalogue.md` | List components, troubleshoot downloads, sign a catalogue and build a configured CLI. |
+| `docs/catalogue.md` | List components and troubleshoot downloads. |
+| `docs/catalogue-build.md` | Sign a catalogue, replace the source baseline and build a configured CLI. |
 | `docs/concept` | The concept document. |
 | `docs/definitions.md` | The format of a definition and its preview. |
 | `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |

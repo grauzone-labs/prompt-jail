@@ -20,17 +20,17 @@ import (
 	"testing"
 )
 
-func catalogueExamples(t *testing.T) (output, document string) {
+func catalogueExample(t *testing.T, guide string) string {
 	t.Helper()
-	blocks := guideBlocks(t, filepath.Join(repositoryRoot, "docs", "catalogue.md"), "json")
-	if len(blocks) != 2 {
-		t.Fatalf("got %d JSON examples, want the list output and catalogue document", len(blocks))
+	blocks := guideBlocks(t, filepath.Join(repositoryRoot, "docs", guide), "json")
+	if len(blocks) != 1 {
+		t.Fatalf("got %d JSON examples in %s, want one", len(blocks), guide)
 	}
-	return blocks[0], blocks[1]
+	return blocks[0]
 }
 
 func TestCatalogueGuideMatchesJSONOutput(t *testing.T) {
-	output, _ := catalogueExamples(t)
+	output := catalogueExample(t, "catalogue.md")
 	got := promptJail(t, "module", "list", "--offline", "--output", "json")
 	printed, shown := jsontext.Value(got.stdout), jsontext.Value(output)
 	if err := shown.Canonicalize(); err != nil {
@@ -95,7 +95,7 @@ func TestAgentListRequiresAvailable(t *testing.T) {
 }
 
 func TestCatalogueBuildGuideVerifiesOffline(t *testing.T) {
-	_, document := catalogueExamples(t)
+	document := catalogueExample(t, "catalogue-build.md")
 	fixture := newCatalogueFixture(t, []byte(document))
 	out := run(t, fixture.buildDir, "prompt-jail", "module", "list", "--offline")
 	if out.exitCode != 0 || out.stderr != "" {
