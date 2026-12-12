@@ -460,6 +460,28 @@ Go reuses the result of an earlier run when nothing has changed, and marks it `(
 
 Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux runner hosted by GitHub; see [.github/workflows/ci.yml](.github/workflows/ci.yml). `-count=1` makes Go run every test, whatever it has cached.
 
+### Replace the source baseline
+
+Contributors changing the catalogue in the repository need the signed `catalogue.json` and independently trusted `cosign.pub` from the [signing procedure](docs/catalogue.md#sign-a-catalogue-and-build-the-cli). Use its `catalogue_dir` and run the commands below from the repository root.
+
+Leave `internal/catalogue/server.json` set to `null`. Copy the signed `catalogue.json` to `internal/catalogue/baseline.json`. To change keys, print the independently trusted public key as base64-encoded DER.
+
+```bash
+(
+  set -eo pipefail
+  openssl pkey -pubin -in "${catalogue_dir:?}/cosign.pub" -outform DER | openssl base64 -A
+  echo
+)
+```
+
+Paste the output into `sourcePublicKey` in `internal/catalogue/client.go`. Keep that value for revisions signed with the same key. After each replacement, verify the source baseline without an overlay.
+
+```bash
+go test -count=1 -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalogue
+```
+
+Update the [build notes](#build), [catalogue guide and JSON example](docs/catalogue.md#reading-json-output) and [source build tests](test/e2e/catalogue_test.go) (`TestCatalogueExplainsEmptySourceBuild`, `TestCatalogueListsEmbeddedBaseline`). `TestCatalogueGuideMatchesJSONOutput` checks the example.
+
 ## Layout
 
 | Path | Content |

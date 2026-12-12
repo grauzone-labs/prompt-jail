@@ -40,7 +40,7 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 - `could not connect to the catalogue server or proxy`
 - `could not get a reply from the catalogue server or proxy`
 
-**Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors). Ask whoever supplied your CLI for the catalogue publisher's contact details.
+**Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors). The publisher supplies signed catalogues. If you don't know the publisher, use the support channel for the CLI you installed. If you configured the build yourself, [check the download](#check-the-download).
 
 For network errors, look up the words after `catalogue download failed`. For example, look up `proxy returned HTTP 407` under `proxy returned HTTP`. Retry later for HTTP 5xx from the server or proxy.
 
@@ -88,7 +88,7 @@ Changing the trusted key requires [a new build with a matching baseline](#sign-a
 
 ## For maintainers
 
-The steps below test downloads locally or [build a CLI with a catalogue server](#sign-a-catalogue-and-build-the-cli). You can skip them if you only want to browse the catalogue.
+The steps below test downloads locally or [build a CLI with a catalogue server](#sign-a-catalogue-and-build-the-cli). For changes to the repository copy, see [Replace the source baseline](../README.md#replace-the-source-baseline).
 
 ### Try a download with Go
 
@@ -106,7 +106,9 @@ go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$'
 
 ### Sign a catalogue and build the CLI
 
-Maintainers need Bash on Linux with Go, jq 1.7 (decimal support), OpenSSL 3 and Cosign 3.1.6. Run commands from the repository root and stop on failure.
+Maintainers need Bash on Linux with Go, jq 1.7, OpenSSL 3 and Cosign 3.1.6. Run commands from the repository root and stop on failure.
+
+Check that jq can compare large version numbers without rounding them. Run `jq -en '9007199254740993 > 9007199254740992'`. If it fails or prints `false`, use a build of jq that prints `true` before signing or checking versions.
 
 #### Catalogue document
 
@@ -228,23 +230,3 @@ Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build
       '.source == "remote" and .fallback == false and .catalogue_version == $doc[0].version'
 )
 ```
-
-#### Replace the source baseline
-
-For a source build, leave `internal/catalogue/server.json` set to `null`. Copy the signed `catalogue.json` to `internal/catalogue/baseline.json`. To change keys, print the independently trusted public key as base64-encoded DER.
-
-```bash
-(
-  set -eo pipefail
-  openssl pkey -pubin -in "${catalogue_dir:?}/cosign.pub" -outform DER | openssl base64 -A
-  echo
-)
-```
-
-Paste the output into `sourcePublicKey` in `internal/catalogue/client.go`. Keep that value for revisions signed with the same key. After each replacement, verify the source baseline without an overlay.
-
-```bash
-go test -count=1 -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalogue
-```
-
-Update the [README](../README.md#build), [JSON example](#reading-json-output) and [source build tests](../test/e2e/catalogue_test.go) (`TestCatalogueExplainsEmptySourceBuild`, `TestCatalogueListsEmbeddedBaseline`). `TestCatalogueGuideMatchesJSONOutput` checks the example.
