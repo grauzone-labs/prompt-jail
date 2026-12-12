@@ -24,6 +24,8 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# "Protect main" identifies both checks by job name. Coordinate any
+# rename with the ruleset change described in docs/ci-settings.md.
 jobs:
   test:
     name: Go tests on Linux
@@ -55,9 +57,10 @@ jobs:
       - name: Check the code with go vet
         run: go vet ./...
 
-      # Keep these two steps together. The helper needs a user namespace to
-      # run as process 1. Allow it on this disposable VM before requiring it
-      # in the tests, so a namespace refusal fails the job instead of skipping.
+      # Keep these steps together. Without this sysctl on the disposable
+      # Ubuntu runner, AppArmor can deny the user namespace the helper needs
+      # to run as process 1. PROMPT_JAIL_TEST_REQUIRE_PROCESS_1=1 makes that
+      # refusal fail the job instead of skipping the test.
       - name: Allow user namespaces for the helper tests
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
@@ -72,7 +75,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      # Reuse the pinned checkout and Go setup steps from the test job.
       - *checkout
       - *setup-go
+      # Dependabot cannot update this shell command. When updating Go,
+      # maintainers should check for new golang.org/x/vuln releases, bump
+      # the version after @ by hand and run the command locally.
       - name: Check for calls to vulnerable Go code
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
