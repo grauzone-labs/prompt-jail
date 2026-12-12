@@ -131,6 +131,9 @@ func TestJSONFailures(t *testing.T) {
 		if fields[0] == "confirmation_required" && !strings.Contains(line, "cannot ask for confirmation") {
 			t.Errorf("the failure to ask does not imply a plan exists: %s", line)
 		}
+		if fields[0] == "cancelled" && !strings.Contains(line, "Reserved") {
+			t.Errorf("explain why the code for an interactive answer is listed: %s", line)
+		}
 		listed = append(listed, fields[0])
 	}
 	slices.Sort(listed)
@@ -549,5 +552,60 @@ func TestJSONDetailsMatchRecordedDetailLines(t *testing.T) {
 		if doc.Details == nil || !slices.Equal(doc.Details, detail.details) {
 			t.Errorf("%s: got %q, want exactly %q", doc.Code, doc.Details, detail.details)
 		}
+	}
+}
+
+func TestReportGuidanceKeepsExistingPunctuation(t *testing.T) {
+	for _, summary := range []string{"check failed", "check failed.", "check failed!"} {
+		cause := withCode(codeCheckFailed, errors.New(summary))
+		err := &failedReport{error: cause, report: doctorResult{}}
+		text, _ := describeFailure(formatText, err)
+		want := "check failed. See the details above"
+		if strings.HasSuffix(summary, "!") {
+			want = "check failed! See the details above"
+		}
+		if text.Message != want {
+			t.Errorf("got %q, want %q", text.Message, want)
+		}
+	}
+}
+
+func TestJSONResultReservesOnlyTheExactTopLevelErrorKey(t *testing.T) {
+	type resultWithSimilarNames struct {
+		outsideText
+		Other  string            `json:"Error"`
+		Nested map[string]string `json:"nested"`
+	}
+	encoded, err := encodeResult(resultWithSimilarNames{Other: "OK", Nested: map[string]string{"error": "inside"}})
+	if err != nil || !bytes.Contains(encoded, []byte(`"Error":"OK"`)) || !bytes.Contains(encoded, []byte(`"nested":{"error":"inside"}`)) {
+		t.Errorf("unrelated field disappeared: %s (%v)", encoded, err)
+	}
+}
+
+// A value that looks like an option can fool the raw scan. Both an
+// argument error before the pre-run hook and a panic during the action
+// must use the format that Cobra actually parsed.
+func TestParsedFormatWinsBeforeAndDuringExecution(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		extra      []string
+		status     int
+	}{
+		{"argument error", "usage", []string{"extra"}, 2},
+		{"panic", "internal", nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newRootCommand()
+			root.PersistentFlags().String("label", "", "label")
+			cmd := readOnly(&cobra.Command{Use: "sample", Args: noArguments, Run: func(*cobra.Command, []string) {
+				panic("private data")
+			}})
+			args := append([]string{"sample", "--output=json", "--label", "--output=text"}, tc.extra...)
+			got := executeOn(root, args, cmd)
+			requireFailure(t, got, tc.code, tc.status)
+			if strings.Contains(got.stdout, "private data") {
+				t.Fatal("JSON panic exposed its payload")
+			}
+		})
 	}
 }

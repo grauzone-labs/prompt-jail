@@ -8,7 +8,7 @@ Scripts that pass `--output json` must tell a missing prerequisite from a failed
 
 A failure document is an object with a top-level `"error"` key holding `"code"`, `"message"` and `"details"` (an array with one string per detail line, or an empty array if there are none). A command whose failure comes with a report, such as `doctor` or `setup`, puts the report's usual fields beside `"error"`. Success documents keep their shapes and never carry `"error"`, so a script can test for that key or the exit code.
 
-The code is one of a closed, documented set, each naming what a script would do differently: `usage`, `check_failed`, `no_checks`, `repair_failed`, `prerequisites_unmet`, `confirmation_required`, `cancelled`, `interrupted`, `definition_invalid`, `file_unreadable`, `dry_run_unsupported`, `internal`. Adding a code is compatible; renaming or removing one is breaking. The exit code for `usage` is 2. For `interrupted` it is 130 after SIGINT (Ctrl-C) or 143 after SIGTERM. On Windows, Ctrl-Break also gives 130. Every other failure exits with 1.
+Each release has a closed set of documented codes. The current codes are `usage`, `check_failed`, `no_checks`, `repair_failed`, `prerequisites_unmet`, `confirmation_required`, `cancelled`, `interrupted`, `definition_invalid`, `file_unreadable`, `dry_run_unsupported`, `internal`. Scripts should treat an unrecognized code as a failure and show the message and details. A later release can add a code without breaking that fallback. Renaming or removing a code is a breaking change. The exit code for `usage` is 2. For `interrupted` it is 130 after SIGINT (Ctrl-C) or 143 after SIGTERM. On Windows, Ctrl-Break also gives 130. Every other failure exits with 1.
 
 ## Considered options
 
@@ -22,7 +22,7 @@ The code is one of a closed, documented set, each naming what a script would do 
 ## Consequences
 
 - The root help's "error messages go to stderr" holds for text mode only and must say so.
-- The root help documents the failure shape and every code with a one-line meaning, and a test keeps that list equal to the code set; the README's rules table summarises it. Commands' own help does not list codes, so the list cannot drift per command.
+- The root help documents the failure shape and every code with a one-line meaning, and a test keeps that list equal to the code set; the README's rules table summarizes it. Commands' own help does not list codes, so the list cannot drift per command.
 - With `--output json`, `setup` never asks a question and prints no plan before applying it: it needs `--yes` or `--dry-run`, and without either it fails with `confirmation_required` and changes nothing. A person or script can review the plan with `--dry-run` first. The final document carries the plan.
 - A command line that fails before cobra reads `--output` is still reported as JSON when the last `--output` before `--` is `--output json` or `--output=json`. This scan decides only the format of the error, never what runs; `--output` with any other value, such as `yaml`, gives the usual plain-text usage error.
 - A programming error can produce a report that cannot be encoded as a JSON object or that uses the reserved `"error"` field. The CLI omits the invalid report and explains why in `error.details`. It preserves the original failure code, message and exit status. If the command would otherwise have succeeded, it fails with `internal` and exit code 1.

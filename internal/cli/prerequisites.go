@@ -78,17 +78,17 @@ func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) 
 	return false
 }
 
+const readinessHelp = `
+
+The readiness column in "prompt-jail backend list" shows whether this
+workstation meets each backend's prerequisites.`
+
 // checkGuidance explains missing checks in the list and command help.
 // Only a completely empty registry makes every example fail.
 func (registry prerequisiteRegistry) checkGuidance() (listNote, help string) {
 	if !registry.hasChecks(registry.backends...) {
 		listNote = capitalised(noChecksMessage) + ", so readiness is unknown."
-		return listNote, `
-
-The readiness column in "prompt-jail backend list" shows whether this
-workstation meets each backend's prerequisites.
-
-` + listNote + `
+		return listNote, "\n\n" + listNote + `
 The examples below exit 1 without running checks or making changes.`
 	}
 	var unavailable []string

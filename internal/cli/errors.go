@@ -159,7 +159,7 @@ var errorCodes = [errorCodeCount]struct {
 	codeRepairFailed:         {name: "repair_failed", meaning: "An automatic fix failed."},
 	codePrerequisitesUnmet:   {name: "prerequisites_unmet", meaning: "A prerequisite still needs attention after setup."},
 	codeConfirmationRequired: {name: "confirmation_required", meaning: "Setup cannot ask for confirmation."},
-	codeCancelled:            {name: "cancelled", meaning: "Setup was declined or the answer was unusable."},
+	codeCancelled:            {name: "cancelled", meaning: "Reserved for a refusal or unusable reply at a prompt."},
 	codeInterrupted:          {name: "interrupted", meaning: "A signal stopped the command."},
 	codeDefinitionInvalid:    {name: "definition_invalid", meaning: "The definition has errors."},
 	codeFileUnreadable:       {name: "file_unreadable", meaning: "The definition could not be read."},
@@ -253,11 +253,24 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 	} else if usage := failure.usage; usage != nil && format == formatText {
 		problem.usage = fmt.Sprintf("Run %q for usage.", usage.helpCommand)
 	}
-	if format == formatText && guidance.textReference != "" {
-		problem.Message += ". " + guidance.textReference
+	if format == formatText {
+		problem.addSentence(guidance.textReference)
 	}
-	if guidance.nextStep != "" {
-		problem.Message += ". " + guidance.nextStep
-	}
+	problem.addSentence(guidance.nextStep)
 	return problem, failure.status
+}
+
+// addSentence separates guidance from the preceding message without
+// changing punctuation that came from the underlying error.
+func (d *diagnostic) addSentence(sentence string) {
+	if sentence == "" {
+		return
+	}
+	if d.Message != "" {
+		if strings.IndexByte(".!?:", d.Message[len(d.Message)-1]) < 0 {
+			d.Message += "."
+		}
+		d.Message += " "
+	}
+	d.Message += sentence
 }

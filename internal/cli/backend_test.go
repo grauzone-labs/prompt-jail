@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `For "prompt-jail doctor", check prerequisites by hand.
+const noDoctorChecksHint = `Check the vendor's requirements. "prompt-jail doctor" exits 1.
 `
 
 // These backends are made up, so that the list also shows what the
@@ -255,7 +255,7 @@ func TestGuidanceTracksAvailableChecks(t *testing.T) {
 	got := run("backend", "list")
 	if got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") ||
 		!strings.Contains(got.stdout, "No prerequisite checks are available for podman, proxmox.") ||
-		!strings.HasSuffix(got.stdout, "For \"prompt-jail setup --backend podman\", check prerequisites by hand.\n") {
+		!strings.HasSuffix(got.stdout, "Check the vendor's requirements. \"prompt-jail setup --backend podman\" exits 1.\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 	help := run("setup", "--help")
@@ -309,7 +309,7 @@ func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `For "` + tc.command + `", check prerequisites by hand.`
+			hint := `Check the vendor's requirements. "` + tc.command + `" exits 1.`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])

@@ -10,9 +10,11 @@ const usageAndSignalExits = `    2  the command line was not understood, and not
   130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
   143  interrupted by SIGTERM`
 
+const firstSignalExit = "The first signal determines the exit code."
+
 const forcedExitHelp = `A second signal, such as another Ctrl-C, forces immediate exit. Output may
-be empty or incomplete. The first signal determines the exit code in both
-modes. In text mode, a forced exit prints one final line on stderr.`
+be empty or incomplete. ` + firstSignalExit + `
+In text mode, a forced exit prints one final line on stderr.`
 
 func helpCommand(command string) string { return command + " --help" }
 

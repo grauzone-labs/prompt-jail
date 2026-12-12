@@ -241,7 +241,7 @@ func readinessHint(registry prerequisiteRegistry, operatingSystem string) string
 	}
 	command := backendCommand(subcommand, backendName)
 	if !registry.hasChecks(backends...) {
-		return fmt.Sprintf("For %q, check prerequisites by hand.", command)
+		return fmt.Sprintf("Check the vendor's requirements. %q exits 1.", command)
 	}
 	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }

@@ -18,7 +18,7 @@ _Avoid_: Sandbox container, workload container, main container
 
 **Peer**:
 A participant on one of a sandbox's networks. The agent container and the gateway are peers. Anything outside the sandbox on that network, such as another container or the workstation, is a foreign peer. Only the gateway may share a network with the agent container.
-_Avoid_: Neighbour
+_Avoid_: Neighbor
 
 **Internal network**:
 The network shared only by a sandbox's agent container and gateway. It has no route to other networks.

@@ -69,12 +69,12 @@ This version has no prerequisite checks, so readiness is unknown.
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-For "prompt-jail setup --backend podman", check prerequisites by hand.
+Check the vendor's requirements. "prompt-jail setup --backend podman" exits 1.
 ```
 
-In general, readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if all shared checks pass. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results.
+Readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if a shared prerequisite is missing. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results.
 
-When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. If no checks apply to that selection, check prerequisites by hand. Look up the requirements in the software vendor's documentation for Podman, WSL Containers or Proxmox VE. Compare the supported operating systems, software versions and required settings with your own.
+When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. If no checks apply to that selection, the named command exits 1. Check the requirements by hand using the vendor's documentation for Podman, WSL Containers or Proxmox VE. Compare the supported operating systems, software versions and required settings with your own.
 
 Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 
@@ -86,7 +86,7 @@ Use `--dry-run` to preview fixes without applying them. When applying fixes inte
 
 Ctrl-C during the initial checks or confirmation stops setup before it applies any fixes. During an automatic fix, Ctrl-C asks it to stop. Setup skips later automatic fixes and reports each step's outcome without checking again. If a recheck is already running, setup discards its partial results.
 
-An interrupted fix may have made changes. Pressing Ctrl-C again forces prompt-jail to exit and can cut off the report. An installer may keep running. Wait for it to finish, then run `prompt-jail setup --backend <name> --dry-run` to see what remains. Replace `<name>` with the backend you were setting up.
+An interrupted fix may have made changes or left an installer running. Wait for any installer to finish, then run `prompt-jail setup --backend <name> --dry-run` to see what remains. Replace `<name>` with the backend you were setting up.
 
 The examples below exit with code 1 in this early version because prerequisite checks are unavailable.
 
@@ -111,7 +111,7 @@ Every command follows the same rules:
 | --- | --- |
 | `--dry-run` | The command shows what it would do and changes nothing. A command that only reads, such as `version`, prints the same with and without it. |
 | `--output json` | For scripts, success and failure both print one JSON object on one line on stdout and leave stderr empty. The default is plain text (`--output text`). |
-| Options starting with `-test.` | The CLI rejects words such as `-test.v` anywhere before the `--` separator so a copied or mistyped option cannot go unnoticed. For a file whose name starts with `-test.`, prefix it with `./` or use the separator, as in `prompt-jail definition preview -- -test.yaml`. |
+| Options starting with `-test.` | The CLI rejects arguments such as `-test.v` anywhere before the `--` separator so a copied or mistyped option cannot go unnoticed. For a file whose name starts with `-test.`, prefix it with `./` or use the separator, as in `prompt-jail definition preview -- -test.yaml`. |
 | Help with examples | `prompt-jail help [command]` and `prompt-jail [command] --help` show what a command does, examples and its options. Help is always plain text. |
 | Errors | In text mode, errors and failure reports go to stderr and stdout stays empty. An error explains what went wrong and names a command that can fix it when one is available. An invalid command line points to the relevant help. JSON failures include an `error` object alongside any report fields, with a stable `code`, a `message` and a `details` array of strings (empty if none). See `prompt-jail --help` for all codes. |
 | Ctrl-C | Press Ctrl-C to stop the command. In JSON mode, the error code is `interrupted`. Press Ctrl-C again to force an immediate exit, which can leave output empty or incomplete in either mode. SIGTERM works the same way, as does Ctrl-Break on Windows. |

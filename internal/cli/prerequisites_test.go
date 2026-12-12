@@ -710,6 +710,9 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		if !strings.HasSuffix(available.stdout, "\n") {
 			t.Errorf("%s help must end on a complete line when checks are available", command)
 		}
+		if !strings.Contains(available.stdout, `"prompt-jail backend list"`) {
+			t.Errorf("%s help must point to readiness when checks are available", command)
+		}
 		if available.exitCode != 0 || strings.Contains(available.stdout, unavailable) {
 			t.Errorf("%s help claims no checks when a check is registered", command)
 		}

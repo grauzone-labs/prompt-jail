@@ -80,12 +80,16 @@ type reportGuidance struct {
 // encodeResult accepts only objects that leave the error field free.
 // Keep the original bytes so a failure preserves field order and numbers.
 func encodeResult(r result) ([]byte, error) {
-	var fields map[string]json.RawMessage
+	// Decode just the reserved key. An optional field can appear only on
+	// some runs, and even an explicit null would collide with a failure.
+	var fields *struct {
+		Error json.RawMessage `json:"error,case:strict"`
+	}
 	encoded, err := encodeJSON(r)
 	if err != nil || json.Unmarshal(encoded, &fields) != nil || fields == nil {
 		return nil, errors.New("report omitted because it could not be encoded as a JSON object. " + commandline.BugReport)
 	}
-	if _, found := fields["error"]; found {
+	if fields.Error != nil {
 		return nil, errors.New(`report omitted because it uses the reserved "error" field. ` + commandline.BugReport)
 	}
 	return encoded, nil

@@ -19,14 +19,15 @@ const setupReference = `Confirmation, failures and interrupts:
   If an automatic fix fails, setup skips later automatic fixes and rechecks
   the workstation.
 
-  Ctrl-C during the initial checks or at the prompt prevents all fixes.
-  During a fix, Ctrl-C asks it to stop. Setup skips later automatic fixes
-  and reports each step without rechecking. If a recheck is already in
-  progress, setup discards its partial results.
+  Ctrl-C asks any running fix to stop. Setup skips later automatic fixes
+  and reports each step without rechecking. It discards partial results
+  if you interrupt a recheck.
 
-  A second signal forces exit and may cut off the report. The first signal
-  determines the exit code. An interrupted fix may have started an installer.
-  Wait for it to finish, then run setup with --dry-run for the same backend.
+  A second signal forces exit and may cut off the report.
+  ` + firstSignalExit + `
+
+  An interrupted fix may have started an installer. Wait for it to finish,
+  then run setup with --dry-run for the same backend.
 
 Exit codes:
     0  all checks pass, only a restart remains, or a dry run finds
@@ -70,7 +71,7 @@ shows which fixes need administrator rights or a restart.
 
 Preview the plan with --dry-run. Once you have reviewed it, run setup and
 answer the question or use --yes to apply fixes without a prompt.
-JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + checkHelp + backendNamesHelp(registry.backends),
+JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + readinessHelp + checkHelp + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
