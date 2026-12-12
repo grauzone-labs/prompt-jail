@@ -1,6 +1,6 @@
 # Catalogue
 
-Run `prompt-jail agent list --available` for available agents or `prompt-jail module list` for modules. Both show the catalogue version and source. You need no sandbox. Maintainers can [sign a catalogue and build the CLI](#sign-a-catalogue-and-build-the-cli).
+Run `prompt-jail agent list --available` or `prompt-jail module list` without a sandbox. Both show the catalogue version and source. Maintainers can [sign a catalogue and build the CLI](#sign-a-catalogue-and-build-the-cli).
 
 Neither command lists tools. If you have a tool's local YAML file, [preview its definition](definitions.md#preview-a-definition).
 
@@ -29,17 +29,23 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 
 ## Troubleshooting downloads
 
-**Warning with a list (exit 0).** If the server or proxy is unreachable or sends no reply, the CLI warns on standard error and shows the baseline. It may be out of date. Check DNS, your connection and [proxy settings](#proxy-settings-and-time-limits), then retry.
+**Warning with a list (exit 0).** If no reply arrives, the CLI shows the possibly outdated baseline. For these warnings on standard error, check DNS, your connection and [proxy settings](#proxy-settings-and-time-limits) before retrying.
+
+- `hostname lookup failed for the catalogue server or proxy`
+- `could not connect to the catalogue server or proxy`
+- `could not get a reply from the catalogue server or proxy`
 
 **Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors). Ask whoever supplied your CLI for the catalogue publisher's contact details.
 
-| Problem | What to do |
+Search for the text after `catalogue download failed`, omitting any HTTP code. Retry later for HTTP 5xx from the server or proxy.
+
+| Message | What to do |
 | --- | --- |
-| TLS certificate failure | Sign in to your network if required. If the error persists, ask network support to check the certificate. |
-| Proxy error | Check credentials for HTTP 407 or ask network support whether the proxy allows HTTPS to the server. |
-| Server redirect or HTTP 401, 403 or 404 | Ask the publisher to check the URL and allow direct, anonymous downloads. |
-| Server or proxy HTTP 5xx | Retry later. Even a proxy reporting an upstream outage stops the command. |
-| Other HTTP errors, unexpected replies or incomplete data | Retry on a stable connection. Report proxy errors to network support and server errors to the publisher. |
+| `could not verify the TLS certificate for the catalogue connection` | Sign in to your network if required. If the error persists, ask network support to check the certificate. |
+| `proxy returned HTTP` | Check credentials for 407. For 403, ask network support whether the proxy allows HTTPS to the server. |
+| `catalogue server returned HTTP` | For redirects, 401, 403 or 404, ask the publisher to check the URL and allow direct, anonymous downloads. |
+| `could not complete the exchange with the catalogue server or proxy` | Check with network support, then the publisher. |
+| `could not read the complete catalogue response` | Retry on a stable connection. |
 
 ### Rejected catalogues
 
@@ -47,15 +53,15 @@ For `invalid embedded baseline`, see [build errors](#build-errors). For a reject
 
 - `catalogue must use schema 1` means the publisher needs to correct the schema.
 - For `unsupported catalogue schema`, request a compatible CLI or ask the publisher to keep serving schema 1.
-- The CLI also rejects invalid signatures, malformed documents, missing or extra files, conflicting versions and responses over 16 MiB after decompression.
+- Other rejections include `catalogue signature rejected`, `signed catalogue is missing or malformed`, missing or extra files, conflicting versions and `signed catalogue exceeds the 16 MiB limit` after decompression.
 
 ### Build errors
 
-A broken build fails even offline. Request a corrected CLI. If you built it, check `server.json` for a direct HTTPS URL without credentials or a fragment and a base64-encoded DER public key. For `invalid embedded baseline`, check the document and its signing key. [Verify the configured build inputs](#check-the-signed-catalogue-offline) before rebuilding.
+If you see `invalid embedded baseline` or an error about the catalogue server settings, URL or public key, request a corrected CLI from your supplier. Offline mode still checks the built-in settings and baseline. [Maintainer troubleshooting](#check-the-signed-catalogue-offline).
 
 ### Proxy settings and time limits
 
-Set `HTTPS_PROXY` and `NO_PROXY` or their lowercase forms in the CLI's shell. Windows system proxy settings are ignored. Connection, TLS and headers each have a five-second limit. The full request, including the proxy tunnel and response body, has one minute.
+If you need a proxy, set `HTTPS_PROXY` in your shell. Use `NO_PROXY` for exceptions. Lowercase forms also work. Windows system proxy settings are ignored. Connection, TLS and headers each have a five-second limit. The full request, including the proxy tunnel and response body, has one minute.
 
 ## Limits of verification
 
@@ -85,7 +91,7 @@ Maintainers need Bash on Linux with Go, jq 1.7 (decimal support), OpenSSL 3 and 
 
 Use UTF-8 JSON with the purpose and schema shown below, a positive integer version and a definitions array. The CLI rejects unknown fields, duplicate keys and repeated kind/name pairs.
 
-This CLI's `agent list --available` and `module list` reject newer schemas. When publishing a new schema, keep serving schema 1 at the existing URL. One option is a separate URL per schema. Changing the built-in URL requires a new CLI build.
+This CLI rejects newer schemas. Keep serving schema 1 at the existing URL when introducing a new schema. Changing the URL requires a new CLI build.
 
 ```json
 {
@@ -156,11 +162,13 @@ Check size and signature. The Go overlay (`overlay.json`) substitutes your basel
 )
 ```
 
-After the offline check passes, continue for a first configured build or a change to the embedded URL, key or baseline. To publish for an existing CLI, skip to [Check the download](#check-the-download).
+If the check fails, inspect `server.json` for a direct HTTPS URL without credentials or a fragment and a base64-encoded DER public key. For `invalid embedded baseline`, check the document and its signing key.
+
+Build the CLI once and whenever the embedded URL, key or baseline changes. For routine publication, skip to [Check the download](#check-the-download).
 
 ### Build a new CLI
 
-Choose one command at the repository root. Stop on failure. See [Build](../README.md#build) for the `pjail` alias.
+Choose one build command. See [Build](../README.md#build) for the `pjail` alias.
 
 **Local build**
 
