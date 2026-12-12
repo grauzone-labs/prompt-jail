@@ -170,6 +170,30 @@ func TestCredentialBrokerReportsMissingTokenAfterRestart(t *testing.T) {
 	}
 }
 
+func TestCredentialBrokerWarnsAtStartupBeforeAnyGitRequest(t *testing.T) {
+	for _, tc := range []struct{ name, record, warning string }{
+		{"unreadable", "{damaged record}", "audit file cannot be read"},
+		{"exhausted", `{"version":1,"event":"git-audit-allowance-full","allowance":"destination-refusals"}`, "destination refusals is full"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			options, audit, socket := brokerOptions(t)
+			if err := os.WriteFile(audit, []byte(tc.record+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			g := startGateway(t, nil, options...)
+			status := gatewayProgram(t, "broker", "status", socket)
+			if err := g.process.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			_ = g.process.Wait() // Wait for the stderr copy to finish.
+			startup := g.process.Stderr.(*strings.Builder).String()
+			if !strings.Contains(startup, tc.warning) || startup != status.stderr || strings.Contains(startup, tc.record) {
+				t.Errorf("startup warning %q, want the same guidance as status %q", startup, status.stderr)
+			}
+		})
+	}
+}
+
 func TestCredentialBrokerStatusWarnsAboutFullRefusalAllowance(t *testing.T) {
 	options, audit, socket := brokerOptions(t)
 	if err := os.WriteFile(audit, []byte("{\"version\":1,\"event\":\"git-audit-allowance-full\",\"allowance\":\"other-refusals\"}\n"), 0o600); err != nil {

@@ -15,7 +15,16 @@ func OpenAudit(path string, warnings io.Writer) (*AuditFile, error) {
 	flags := unix.O_RDWR | unix.O_APPEND | unix.O_CREAT | unix.O_CLOEXEC | unix.O_NOFOLLOW | unix.O_NONBLOCK
 	fd, err := unix.Open(path, flags, 0o600)
 	if err != nil {
-		return nil, errors.New("cannot open the credential broker audit file")
+		switch {
+		case errors.Is(err, unix.ELOOP):
+			return nil, errors.New("the credential broker audit path must not be a symbolic link")
+		case errors.Is(err, os.ErrNotExist):
+			return nil, errors.New("the credential broker audit directory does not exist")
+		case errors.Is(err, os.ErrPermission), errors.Is(err, unix.EROFS):
+			return nil, errors.New("the gateway user needs read and write access to the credential broker audit file and its directory")
+		default:
+			return nil, errors.New("cannot open the credential broker audit file. Check the file type and available disk space")
+		}
 	}
 	file := os.NewFile(uintptr(fd), path)
 	info, err := file.Stat()
@@ -25,7 +34,7 @@ func OpenAudit(path string, warnings io.Writer) (*AuditFile, error) {
 	}
 	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		file.Close()
-		return nil, errors.New("cannot lock the credential broker audit file")
+		return nil, errors.New("cannot lock the credential broker audit file. Check whether another gateway is using it")
 	}
 	info, err = file.Stat()
 	if err != nil {
@@ -42,6 +51,9 @@ func OpenAudit(path string, warnings io.Writer) (*AuditFile, error) {
 		audit.problem = errAuditUnreadable
 	} else if err := syncAuditDirectory(path); err != nil {
 		audit.directorySyncPending = true
+	}
+	if warnings != nil {
+		audit.status().WriteWarnings(warnings)
 	}
 	return audit, nil
 }

@@ -134,15 +134,25 @@ func (s *AuditStatus) allowances() [3]auditAllowance {
 	}
 }
 
-// Warnings returns capacity warnings in the same order as the status fields.
-func (s AuditStatus) Warnings() []string {
-	var warnings []string
+// WriteWarnings gives the same recovery guidance at startup and on status.
+func (s AuditStatus) WriteWarnings(w io.Writer) {
+	warn := func(message string) {
+		fmt.Fprintf(w, "prompt-jail-gateway: warning: %s\n", message)
+	}
+	if s.Problem != "" {
+		warn(s.Problem + ". Run broker rotate-audit to preserve the file and resume.")
+	}
+	if s.DirectorySyncPending {
+		warn("Git is unavailable until the audit directory can be synced to disk.")
+	}
+	if s.Moved {
+		warn("the Git audit file was moved or deleted. Restore the original file to its configured path. If it is gone, restart the gateway and hand the tokens over again.")
+	}
 	for _, allowance := range s.allowances() {
 		if warning := allowance.warning(); warning != "" {
-			warnings = append(warnings, warning)
+			warn(warning)
 		}
 	}
-	return warnings
 }
 
 func (a auditAllowance) warning() string {
@@ -205,7 +215,10 @@ func (a *AuditFile) readUsage() error {
 		line, err := reader.ReadBytes('\n')
 		if errors.Is(err, io.EOF) {
 			if len(line) != 0 {
-				return a.file.Truncate(a.size())
+				if err := a.file.Truncate(a.size()); err != nil {
+					return err
+				}
+				return a.file.Sync()
 			}
 			return nil
 		}

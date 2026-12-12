@@ -46,7 +46,7 @@ func (o brokerOptions) validate(flags *pflag.FlagSet) error {
 func readProviders(path string) (*credentialbroker.Providers, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, errors.New("cannot read the credential broker provider file")
+		return nil, errors.New("cannot read the credential broker provider file. Check that it exists and the gateway user can read it")
 	}
 	defer file.Close()
 	reader := &io.LimitedReader{R: file, N: 1<<20 + 1}
@@ -98,18 +98,7 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 		if err := json.NewEncoder(stdout).Encode(status); err != nil {
 			return commandline.ExitFailure, errors.New("cannot write credential broker status")
 		}
-		if status.Audit.Problem != "" {
-			fmt.Fprintf(stderr, "prompt-jail-gateway: warning: %s. Run broker rotate-audit to preserve the file and resume.\n", status.Audit.Problem)
-		}
-		if status.Audit.DirectorySyncPending {
-			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: Git is unavailable until the audit directory can be synced to disk.")
-		}
-		if status.Audit.Moved {
-			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the Git audit file was moved or deleted. Restore the original file to its configured path. If it is gone, restart the gateway and hand the tokens over again.")
-		}
-		for _, warning := range status.Audit.Warnings() {
-			fmt.Fprintf(stderr, "prompt-jail-gateway: warning: %s\n", warning)
-		}
+		status.Audit.WriteWarnings(stderr)
 	case len(args) == 2 && args[0] == "rotate-audit":
 		rotation, err := client.RotateAudit(context.Background())
 		if err != nil {

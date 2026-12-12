@@ -18,7 +18,7 @@ func openManagementDirectory(socket string) (*os.File, error) {
 	}
 	dir, err := os.Open(filepath.Dir(socket))
 	if err != nil {
-		return nil, errors.New("cannot open the credential broker management directory")
+		return nil, errors.New("cannot open the credential broker management directory. Check that it exists and the gateway user can access it")
 	}
 	info, err := dir.Stat()
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 ||
@@ -57,14 +57,14 @@ func listenManagement(socket string) (net.Listener, func(), error) {
 		}
 	}()
 	if err := unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return nil, nil, errors.New("cannot lock the credential broker management directory")
+		return nil, nil, errors.New("cannot lock the credential broker management directory. Check whether another gateway is using it")
 	}
 	if err := removeStaleSocket(socket); err != nil {
 		return nil, nil, err
 	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	if err != nil {
-		return nil, nil, errors.New("cannot open the credential broker management socket")
+		return nil, nil, errors.New("cannot open the credential broker management socket. Check the path length and directory write permissions")
 	}
 	if err := os.Chmod(socket, 0o600); err != nil {
 		listener.Close()

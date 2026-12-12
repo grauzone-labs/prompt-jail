@@ -189,6 +189,8 @@ func TestAuditFileRefusesLinksAndConcurrentWriters(t *testing.T) {
 	if second, err := OpenAudit(path, nil); err == nil {
 		second.Close()
 		t.Fatal("opened a concurrent writer")
+	} else if !strings.Contains(err.Error(), "another gateway") {
+		t.Errorf("lock error gives no recovery hint: %v", err)
 	}
 	if err := audit.Close(); err != nil {
 		t.Fatal(err)
@@ -201,6 +203,14 @@ func TestAuditFileRefusesLinksAndConcurrentWriters(t *testing.T) {
 	if second, err := OpenAudit(alias, nil); err == nil {
 		second.Close()
 		t.Fatal("opened a writer through a symbolic link")
+	} else if !strings.Contains(err.Error(), "symbolic link") {
+		t.Errorf("unexpected link diagnostic: %v", err)
+	}
+	if missing, err := OpenAudit(filepath.Join(dir, "absent", "audit.jsonl"), nil); err == nil {
+		missing.Close()
+		t.Fatal("opened a file in a missing directory")
+	} else if !strings.Contains(err.Error(), "directory does not exist") {
+		t.Errorf("unexpected missing directory diagnostic: %v", err)
 	}
 }
 

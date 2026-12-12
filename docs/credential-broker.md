@@ -16,6 +16,12 @@ Keep the provider file, management socket and audit file in gateway-owned paths 
 
 Give the gateway user write access to the audit file's parent directory. Use a filesystem that supports syncing directories to disk. Live rotation also needs hard links so the gateway can preserve the previous file while it installs the replacement.
 
+If the gateway fails to start, check the following.
+
+- The gateway user can read the provider file and access the management directory.
+- The audit directory exists and the audit path points directly to a regular file or is unused. The gateway refuses symbolic links at the file path.
+- Each gateway has its own management directory and audit file. A second gateway cannot lock either one while the first is running.
+
 The provider file holds a nonempty JSON array of up to 1 MiB. Give each connection a unique ID and each host and organisation pair a single entry. The gateway connects to providers on HTTPS port 443.
 
 ```json
@@ -182,6 +188,6 @@ The audit volume uses a separate file for each runtime event source. The worksta
 
 At 200 bytes per event, the 12 MiB credential-use allowance holds about 62,000 requests. Actual capacity depends on the lengths of repository addresses, and a single Git command can make several requests.
 
-The running gateway warns on standard error when a new event takes an allowance to 80% and when a request first exhausts it. These warnings name only the allowance. Use `broker status` to see current usage after a restart.
+At startup, the gateway prints the same audit warnings as `broker status` on standard error. A listening Git endpoint can still return 503 if the audit file cannot be read or the gateway cannot sync its directory. Check for malformed records, unsupported versions or events, or a file over 16 MiB. The gateway trims an incomplete final line on startup. While running, the gateway warns when a new event takes an allowance to 80% and when a request first exhausts it. Capacity warnings name only the allowance.
 
 Unattended operation when the sandbox lifecycle starts the broker ([#22](https://github.com/grauzone-labs/prompt-jail/issues/22)) depends on [#14](https://github.com/grauzone-labs/prompt-jail/issues/14) for audit recovery. The collector needs to use the per-allowance `exhausted` flags in `broker status`, collect and acknowledge any existing `.previous` archive, and rotate before affected Git operations can resume. Until then, clearing the archive slot requires an administrator with access to the gateway's audit volume. On Proxmox that is the server administrator.
