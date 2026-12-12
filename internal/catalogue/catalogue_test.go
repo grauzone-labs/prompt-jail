@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"reflect"
 	"strings"
 	"syscall"
@@ -24,6 +25,16 @@ import (
 
 	"github.com/grauzone-labs/prompt-jail/internal/definition"
 )
+
+func TestEmbeddedCatalogueVerifiesOffline(t *testing.T) {
+	revision, err := Load(t.Context(), Options{Offline: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER") == "1" && revision.Source() != Offline {
+		t.Fatal("release build requires a configured catalogue server")
+	}
+}
 
 func TestCatalogueEntryPreservesDefinitionAndCompanionBytes(t *testing.T) {
 	const yaml = "schema: 1\r\nkind: module\r\nname: test-module\r\nversion: '1'\r\n" +
