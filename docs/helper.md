@@ -104,7 +104,7 @@ Some problems appear only when the program runs as the service's user. For examp
 
 ### How a service ends
 
-To stop a service, the helper sends its process the signal SIGTERM, which asks a program to end. If the process still runs when the stop timeout is over, the helper sends SIGKILL to the service's process group. A program cannot ignore SIGKILL, but a process waiting for a disk operation can take time to disappear.
+To stop a service, the helper sends its process the signal SIGTERM, which asks a program to end. If the process still runs after the time set by `--stop-timeout`, the helper sends SIGKILL to the service's process group. A program cannot ignore SIGKILL, but a process waiting for a disk operation can take time to disappear.
 
 When the process of a service has ended, whether on request or by itself, the service has ended. The helper then sends SIGKILL to whatever is left of the service's process group. At this point `service stop` answers and `service list` shows `stopped` or `exited` with the original exit code or signal. During shutdown the helper waits for each service's own process to end. It can then exit even if other members of the group remain.
 
@@ -174,11 +174,11 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 | --- | --- | --- |
 | `service list` | Reports every declared service, in the order of the services file. | `{"services":[<service>,...]}` |
 | `service start <name>` | Starts the service unless it already runs. See [When a start waits](#when-a-start-waits). | `<service>`, as it is after the start |
-| `service stop <name>` | Stops a running service and answers when its process ends. If a start is in progress, see [Stopping during a start](#stopping-during-a-start). Otherwise an idle service keeps its state. | `<service>`, as the stop left it |
+| `service stop <name>` | Stops a running service and answers when its process ends. If a start is in progress, see [Stopping during a start](#stopping-during-a-start). A service that is neither running nor starting keeps its state. | `<service>`, as the stop left it |
 
 #### When a start waits
 
-If the service is still stopping, `service start` first waits for the service's process to end. The stop timeout determines when the helper sends SIGKILL. Linux may take longer to end the process, so this first wait has no fixed deadline.
+If the service is still stopping, `service start` first waits for the service's process to end. The `--stop-timeout` option determines when the helper sends SIGKILL. Linux may take longer to end the process, so this first wait has no fixed deadline.
 
 After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise the **restart wait** begins. The helper waits up to `--stop-timeout` for the group to empty, regardless of how long the stop took.
 
@@ -379,7 +379,7 @@ go test ./internal/helper
 
 Most tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
 
-To simulate a delay during the account and program checks, the tests pause the helper while it checks the program. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To check the four restart cases, run the focused test.
+The tests hold the program check open to verify that the helper still handles signals, collects ended processes and answers `service list`. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To check the four restart cases, run the focused test.
 
 ```sh
 go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup

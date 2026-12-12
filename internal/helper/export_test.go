@@ -132,3 +132,11 @@ func (s *services) rememberGroupForTest(owner *service, id int) <-chan struct{} 
 	s.draining.remember(owner, id)
 	return owner.previous.empty
 }
+
+// RunWithBrokenCheck simulates an internal bug during the first launch.
+func RunWithBrokenCheck(file string, stderr io.Writer) error {
+	config := serviceConfig{stopTimeout: time.Second, log: testLog(io.Discard), check: func(declaration) error {
+		panic("made-up bug")
+	}}
+	return runHelper(options{servicesFile: file}, [2]*sink{newSink(io.Discard), newSink(stderr)}, config)
+}

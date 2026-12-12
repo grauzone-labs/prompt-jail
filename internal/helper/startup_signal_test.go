@@ -60,3 +60,15 @@ func TestStopDuringStartupSkipsRemainingServices(t *testing.T) {
 		}
 	})
 }
+
+func TestStartupReportsAPanicInTheLaunchGoroutine(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		file := servicesFile(t, t.TempDir(), service(t, "database", "exit", "0"))
+		var output strings.Builder
+		err := helper.RunWithBrokenCheck(file, &output)
+		if err == nil || !strings.Contains(output.String(), "internal error: made-up bug") ||
+			!strings.Contains(output.String(), "Please report it") || !strings.Contains(output.String(), "prepareProcess") {
+			t.Fatalf("startup error = %v, output = %q", err, output.String())
+		}
+	})
+}

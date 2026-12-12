@@ -77,3 +77,50 @@ func TestJoinedStartsKeepTheirResultAcrossShutdown(t *testing.T) {
 		}
 	}
 }
+
+// An endpoint session recovers a panic and drops the connection. Other
+// callers must still get an answer and a later start must be able to retry.
+func TestProgramCheckPanicReleasesThePendingStart(t *testing.T) {
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		s := oneService(t, declaration{Name: "database", User: account.Username})
+		blocked, release := make(chan struct{}), make(chan struct{})
+		s.check = func(declaration) error {
+			close(blocked)
+			<-release
+			panic("made-up bug")
+		}
+		caught := make(chan any, 1)
+		go func() {
+			defer func() { caught <- recover() }()
+			s.start("database")
+		}()
+		<-blocked
+		joined := make(chan answer, 1)
+		go func() { joined <- s.answerRequest("service start database") }()
+		synctest.Wait()
+		close(release)
+		if got := <-caught; got != "made-up bug" {
+			t.Fatalf("panic = %v", got)
+		}
+		synctest.Wait()
+		select {
+		case got := <-joined:
+			if got.exitStatus != requestFailed || !strings.Contains(got.stderr, "internal error") {
+				t.Fatalf("joined start = %+v", got)
+			}
+		default:
+			t.Fatal("joined start still waiting after panic")
+		}
+		if got := s.list()[0]; got.State != stateFailed || !strings.Contains(got.Error, "internal error") {
+			t.Fatalf("state after panic = %+v", got)
+		}
+		s.check = func(declaration) error { return os.ErrNotExist }
+		if got := s.answerRequest("service start database"); !strings.Contains(got.stderr, os.ErrNotExist.Error()) {
+			t.Fatalf("retry = %+v", got)
+		}
+	})
+}

@@ -70,8 +70,7 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 		// A Go program that panics ends with exit code 2, which here means a
 		// command line that was not understood. A panic is a failure.
 		if cause := recover(); cause != nil {
-			fmt.Fprintf(stderr, "prompt-jail-helper: internal error: %s\nThis is a bug in prompt-jail. Please report it at %s with the lines below.\n%s",
-				harmlessLine(fmt.Sprint(cause)), issueTracker, debug.Stack())
+			reportBug(stderr, cause)
 			code = exitFailure
 		}
 	}()
@@ -98,6 +97,12 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 		code = exitFailure
 	}
 	return code
+}
+
+// reportBug records the stack in the goroutine where the panic occurred.
+func reportBug(stderr io.Writer, cause any) {
+	fmt.Fprintf(stderr, "prompt-jail-helper: internal error: %s\nThis is a bug in prompt-jail. Please report it at %s with the lines below.\n%s",
+		harmlessLine(fmt.Sprint(cause)), issueTracker, debug.Stack())
 }
 
 // exitCodeOfWrite returns the exit code for help or version: whether it
@@ -208,8 +213,9 @@ func runHelper(parsed options, output [2]*sink, config serviceConfig) (runErr er
 	// One slot keeps launches in order while this loop handles signals.
 	// The first launch can start now. Each launch returns the slot for
 	// the next step. The buffer lets it finish even after shutdown.
-	launchSlot := make(chan struct{}, 1)
-	launchSlot <- struct{}{}
+	// A nil result allows the next step. Only a bug ends startup.
+	launchSlot := make(chan error, 1)
+	launchSlot <- nil
 	remaining := supervised.declared
 	var stopping os.Signal
 	for stopping == nil {
@@ -220,7 +226,10 @@ func runHelper(parsed options, output [2]*sink, config serviceConfig) (runErr er
 			if sig != syscall.SIGPIPE {
 				supervised.passOn(sig.(syscall.Signal))
 			}
-		case <-launchSlot:
+		case err := <-launchSlot:
+			if err != nil {
+				return err
+			}
 			// Prefer a stop already queued when the last step finished.
 			select {
 			case stopping = <-stop:
@@ -231,8 +240,7 @@ func runHelper(parsed options, output [2]*sink, config serviceConfig) (runErr er
 				service := remaining[0]
 				remaining = remaining[1:]
 				go func() {
-					supervised.startService(service)
-					launchSlot <- struct{}{}
+					launchSlot <- launchAtStartup(supervised, service, output[1])
 				}()
 			} else if listener != nil {
 				go management.serve(listener)
@@ -243,6 +251,20 @@ func runHelper(parsed options, output [2]*sink, config serviceConfig) (runErr er
 	// Only the services get time to end. When the first process exits,
 	// Linux kills all processes left in the agent container.
 	supervised.shutDown(stopping.(syscall.Signal))
+	return nil
+}
+
+// launchAtStartup runs outside Main's panic handler. Preserve its bug
+// report and failure exit code. An ordinary failure to start one service
+// is already recorded by startService and does not stop other launches.
+func launchAtStartup(s *services, service *service, stderr io.Writer) (err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			reportBug(stderr, cause)
+			err = fmt.Errorf("startup aborted while starting service %q", service.Name)
+		}
+	}()
+	s.startService(service)
 	return nil
 }
 

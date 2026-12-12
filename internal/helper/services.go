@@ -233,17 +233,16 @@ func (s *services) startService(service *service) (status, error) {
 
 	attempt := &startAttempt{done: make(chan struct{})}
 	service.pendingStart = attempt
+	defer s.mu.Unlock()
+	defer service.finishStart(attempt)
 	s.waitForPreviousGroup(service)
 
 	var prepared preparedProcess
 	var err error
 	if service.previous == nil && !s.shuttingDown() {
-		s.mu.Unlock()
-		prepared, err = prepareProcess(service.declaration, s.check)
-		s.mu.Lock()
+		prepared, err = s.checkWithoutLock(service.declaration)
 	}
 
-	defer s.mu.Unlock()
 	switch {
 	case s.shuttingDown():
 		attempt.err = errShuttingDown
@@ -255,9 +254,30 @@ func (s *services) startService(service *service) (status, error) {
 	default:
 		attempt.result, attempt.err = s.startLocked(service, prepared)
 	}
-	service.pendingStart = nil
-	close(attempt.done)
 	return attempt.result, attempt.err
+}
+
+// finishStart publishes the result under mu, even on panic. A bug must
+// reach the endpoint or startup handler without stranding joined callers
+// or preventing a later retry.
+func (service *service) finishStart(attempt *startAttempt) {
+	service.pendingStart = nil
+	defer close(attempt.done)
+	if cause := recover(); cause != nil {
+		attempt.err = errors.New("internal error starting the service")
+		if service.run == nil {
+			service.status = status{Name: service.Name, State: stateFailed, Error: attempt.err.Error()}
+		}
+		panic(cause)
+	}
+}
+
+// checkWithoutLock enters and returns with mu held. Reacquire it even
+// on panic so the deferred cleanup can safely release the reservation.
+func (s *services) checkWithoutLock(d declaration) (preparedProcess, error) {
+	s.mu.Unlock()
+	defer s.mu.Lock()
+	return prepareProcess(d, s.check)
 }
 
 // waitForStoppingRun enters and returns with mu held. It releases mu
@@ -324,7 +344,7 @@ func (s *services) startLocked(service *service, prepared preparedProcess) (stat
 
 // stop stops a running service and returns its final state. A stop during
 // the account and program checks waits for that start. During the restart
-// wait or when no start is pending, an idle service keeps its state.
+// wait, a stop reports the previous state without cancelling the start.
 func (s *services) stop(name string) (status, error) {
 	s.mu.Lock()
 	service, err := s.find(name)
