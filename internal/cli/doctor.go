@@ -8,12 +8,13 @@ import (
 
 func newDoctorCommand(options *globalOptions, registry prerequisiteRegistry) *cobra.Command {
 	var name string
+	explanation, installation := registry.noChecksHelp()
 	cmd := readOnly(&cobra.Command{
 		Use:   "doctor [options]",
 		Short: "Check what you need before using a backend",
 		Long: `Check what you need before using a backend to run sandboxes. A backend is
 a technology that runs sandboxes, such as Podman on Linux. Prerequisites
-include installed programs and system settings the backend needs.` + registry.noChecksHelp() + `
+include installed programs and system settings the backend needs.` + explanation + installation + `
 
 Doctor runs the workstation checks that apply to every backend, plus the
 checks available for each backend. Use --backend to select one backend.
@@ -46,7 +47,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 				selected = []backendRegistration{registered}
 			}
 			if !registry.hasChecks(selected...) {
-				return noPrerequisiteChecks(cmd.Name(), name)
+				return noChecksError(cmd.Name(), name)
 			}
 			report := doctorResult{registry.inspect(cmd.Context(), selected)}
 			if err := report.findings().inspectionFailure(); err != nil {

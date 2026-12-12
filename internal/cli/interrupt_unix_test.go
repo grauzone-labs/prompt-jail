@@ -118,7 +118,7 @@ func TestInterrupt(t *testing.T) {
 				if tc.point == duringFailureRecheck {
 					outcome = "Fix failed for second"
 				}
-				for _, part := range []string{"Applied fix for first", outcome, "Skipped fix for third", "Settings still needs a manual fix.", "restart may be needed", "partial installation", preview} {
+				for _, part := range []string{"Applied fix for first", outcome, "Skipped fix for third", "Settings still needs a manual fix.", "restart may be needed", `The fix for "second" reported: partial installation`, preview} {
 					if !strings.Contains(stderr.String(), part) {
 						t.Errorf("missing %q: %s", part, &stderr)
 					}

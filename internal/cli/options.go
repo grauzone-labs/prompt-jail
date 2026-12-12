@@ -100,14 +100,14 @@ func beforeSeparator(root *cobra.Command, args []string) []string {
 // recordParsedOutput replaces the raw guess only after cobra has parsed
 // the options. Call before the action for a forced exit, and after ExecuteC
 // for argument errors that bypass the pre-run hook. Both use the same flag.
-func recordParsedOutput(cmd *cobra.Command, err error) {
+func (state *interruptState) recordParsedOutput(cmd *cobra.Command, err error) {
 	var parseErr *optionParseError
 	if cmd.DisableFlagParsing || errors.As(err, &parseErr) {
 		return
 	}
 	root := cmd.Root()
 	format := outputFormat(root.Flag(outputOption).Value.String())
-	interruptStateFrom(root.Context()).recordOutput(format)
+	state.recordOutput(format)
 }
 
 // A parse error can stop cobra before it reaches --output. This fallback

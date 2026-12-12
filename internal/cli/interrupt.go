@@ -34,18 +34,15 @@ func interruptStateFrom(ctx context.Context) *interruptState {
 }
 
 // recordOutput publishes the selected mode to the signal listener.
-// A command executed outside run has no listener to update.
 func (state *interruptState) recordOutput(format outputFormat) {
-	if state != nil {
-		state.jsonOutput.Store(format == formatJSON)
-	}
+	state.jsonOutput.Store(format == formatJSON)
 }
 
 // trackChanges records one account for the whole command. A second
 // registration must fail before it can start any further changes.
 func (state *interruptState) trackChanges(reporter interruptReporter) error {
 	if state == nil {
-		return nil // No signal listener outside run.
+		return withCode(codeInternal, fmt.Errorf("cannot track changes without an interrupt handler. %s", commandline.BugReport))
 	}
 	if state.reporter != nil {
 		return withCode(codeInternal, fmt.Errorf("a command tried to replace its interrupt report. %s", commandline.BugReport))
@@ -56,10 +53,8 @@ func (state *interruptState) trackChanges(reporter interruptReporter) error {
 
 // The signal goroutine reads only immutable advice and the atomic format.
 // It never reads the live report.
-func setForcedExitAdvice(ctx context.Context, advice string) {
-	if state := interruptStateFrom(ctx); state != nil {
-		state.forcedAdvice.Store(&advice)
-	}
+func (state *interruptState) setForcedExitAdvice(advice string) {
+	state.forcedAdvice.Store(&advice)
 }
 
 // resolveInterrupt runs on return from executeCommand. It preserves the

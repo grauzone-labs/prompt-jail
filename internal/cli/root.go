@@ -72,7 +72,9 @@ Exit codes:
 		// cobra runs this before the action of every command, the root
 		// command included.
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			recordParsedOutput(cmd, nil)
+			if state := interruptStateFrom(cmd.Root().Context()); state != nil {
+				state.recordParsedOutput(cmd, nil)
+			}
 			if err := checkOrder(cmd); err != nil {
 				return err
 			}

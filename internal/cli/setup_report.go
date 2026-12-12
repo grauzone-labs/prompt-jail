@@ -39,8 +39,8 @@ func (r *setupRun) interruptFailure(cause error) error {
 	report := interruptedSetupReport{setupPlan: *p, Shared: nil, Checks: nil, restartStatus: p.restarts()}
 	diagnostic := fmt.Errorf("%w. %s", cause, remainingFixes(p.Backend))
 	var details []string
-	if err := r.repairDiagnostic; err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, cause) {
-		details = append(details, err.Error())
+	if err := r.failedRepair.err; err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, cause) {
+		details = append(details, fmt.Sprintf("The fix for %q reported: %s", r.failedRepair.check, err))
 	}
 	if report.restartUncertain && !report.RestartRequired {
 		details = append(details, "A restart may be needed if a failed or interrupted fix changed the workstation.")

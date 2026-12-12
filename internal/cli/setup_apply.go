@@ -23,10 +23,15 @@ func (outcome fixOutcome) changeUncertain() bool {
 // setupRun keeps executable repairs and their errors out of the report.
 // Steps are appended in plan order and never reordered after approval.
 type setupRun struct {
-	plan             setupPlan
-	repairs          []plannedRepair
-	repairDiagnostic error
-	applyStarted     bool
+	plan         setupPlan
+	repairs      []plannedRepair
+	failedRepair repairFailure
+	applyStarted bool
+}
+
+type repairFailure struct {
+	check string
+	err   error
 }
 
 type plannedRepair struct {
@@ -38,10 +43,10 @@ func newSetupRun(name string) *setupRun {
 	return &setupRun{plan: setupPlan{Backend: name, Steps: []setupStep{}}}
 }
 
-func (r *setupRun) apply(ctx context.Context) error {
+func (r *setupRun) apply(ctx context.Context, state *interruptState) error {
 	p := &r.plan
 	advice := "A fix may be incomplete. Wait for any installer to finish before retrying. " + remainingFixes(p.Backend)
-	setForcedExitAdvice(ctx, advice)
+	state.setForcedExitAdvice(advice)
 	r.applyStarted = true
 	for i := range p.Steps {
 		if p.Steps[i].Automatic {
@@ -60,7 +65,7 @@ func (r *setupRun) apply(ctx context.Context) error {
 		step.Outcome = fixInterrupted
 		err := repair.apply(ctx)
 		if err != nil {
-			r.repairDiagnostic = fmt.Errorf("the fix for %q reported: %w", step.Check, err)
+			r.failedRepair = repairFailure{check: step.Check, err: err}
 		}
 		if cause := context.Cause(ctx); cause != nil {
 			return cause

@@ -36,10 +36,11 @@ func newUsageError(cmd *cobra.Command, format string, args ...any) *usageError {
 // every detail. JSON can also include a hint for scripts without changing
 // an existing text diagnostic.
 type detailedError struct {
-	summary  string
-	details  []string
-	jsonHint string
-	cause    error
+	summary        string
+	details        []string
+	introducesList bool // Print a colon before a list of details in text mode.
+	jsonHint       string
+	cause          error
 }
 
 func (e *detailedError) Error() string { return e.summary }
@@ -139,9 +140,12 @@ func printError(stderr io.Writer, err error) int {
 	}
 	_, status := classifyFailure(err)
 	message := failureMessage(formatText, err)
-	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(message))
 	var detailed *detailedError
-	if errors.As(err, &detailed) {
+	if errors.As(err, &detailed) && detailed.introducesList && len(detailed.details) > 0 {
+		message += ":"
+	}
+	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(message))
+	if detailed != nil {
 		for _, detail := range detailed.details {
 			fmt.Fprintf(stderr, "  %s\n", terminal.Line(detail))
 		}
@@ -240,10 +244,6 @@ func describeFailure(code errorCode, err error) jsonFailure {
 	var detailed *detailedError
 	problem := jsonFailure{Code: errorCodes[code].name, Message: failureMessage(formatJSON, err), Details: []string{}}
 	if errors.As(err, &detailed) {
-		// In text, a colon can introduce the lines that follow the summary.
-		if len(detailed.details) > 0 {
-			problem.Message = strings.TrimSuffix(problem.Message, ":")
-		}
 		problem.Details = append(problem.Details, detailed.details...)
 		if detailed.jsonHint != "" {
 			problem.Details = append(problem.Details, detailed.jsonHint)

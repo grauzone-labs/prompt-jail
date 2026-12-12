@@ -284,7 +284,7 @@ func TestJSONSetupExplainsWhenNoPlanCanBePreviewed(t *testing.T) {
 	if err := json.Unmarshal(doc["error"], &problem); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(problem.Message, "confirmation in JSON mode") || !strings.Contains(problem.Message, "no prerequisite checks for podman") ||
+	if !strings.Contains(problem.Message, "confirmation in JSON mode") || !strings.HasPrefix(problem.Message, "this version has no prerequisite checks for podman") ||
 		len(problem.Details) != 2 || !strings.Contains(problem.Details[0], "no plan to preview with --dry-run or apply with --yes") ||
 		!strings.Contains(problem.Details[1], "prompt-jail setup --backend podman --help") {
 		t.Errorf("want a short refusal with the reason and next step in details: %s", got.stdout)
@@ -336,5 +336,29 @@ func TestSetupWithoutChecksDoesNotSuggestAPreviewOnInterrupt(t *testing.T) {
 	err := executeCommand(root, args, state)
 	if code, status := classifyFailure(err); code != codeInterrupted || status != 130 || strings.Contains(err.Error(), "--dry-run") {
 		t.Errorf("want an interrupt without a preview suggestion, got %v (exit %d)", err, status)
+	}
+}
+
+func TestJSONPreservesPunctuationInDetailedMessages(t *testing.T) {
+	err := &detailedError{summary: "invalid path C:", details: []string{"drive unavailable"}}
+	if got := describeFailure(codeInternal, err); got.Message != err.Error() {
+		t.Errorf("got %q, want %q", got.Message, err.Error())
+	}
+}
+
+func TestSetupRefusesAnUntrackedRepair(t *testing.T) {
+	checks := prerequisiteChecks{"podman": {filePrerequisite("Install", filepath.Join(t.TempDir(), "absent"), func() error {
+		t.Fatal("repair ran without an interrupt report")
+		return nil
+	})}}
+	root := newRootCommandWithChecks(checks, prepareSetupPrompt)
+	args := []string{"setup", "--backend", "podman", "--yes", "--output=json"}
+	root.SetContext(withTypedWords(context.Background(), args))
+	root.SetArgs(args)
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	err := root.Execute()
+	if err == nil || !strings.Contains(err.Error(), "interrupt") {
+		t.Errorf("want an explicit failure when setup runs outside run, got %v", err)
 	}
 }

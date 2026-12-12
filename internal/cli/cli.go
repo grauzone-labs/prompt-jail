@@ -23,11 +23,14 @@
 //   - Return newUsageError for a command line that was not understood
 //     (exit 2). For other failures use withCode and a code documented in
 //     the root help (exit 1). Uncoded errors such as output failures map
-//     to internal. A detailedError adds one line per detail.
+//     to internal. A detailedError adds one line per detail in both
+//     formats. Its optional jsonHint adds guidance only to error.details
+//     in JSON, preserving existing text diagnostics.
 //     Explain what went wrong and name a command that can fix it.
 //   - Honor cancellation of cmd.Context(). An interrupt exits with 130
 //     or 143 and supersedes the command's result (ADR 0025). A command
-//     that makes changes registers its run with trackChanges at creation.
+//     that makes changes must register with trackChanges before applying
+//     any fix. Registration fails outside run or if already registered.
 //   - Results and error messages are escaped through terminal.Text,
 //     terminal.Line and harmlessJSON so control characters cannot alter
 //     what the terminal displays. terminal.Text keeps line breaks.
@@ -178,7 +181,7 @@ func executeCommand(root *cobra.Command, words []string, state *interruptState) 
 	}
 	cmd, runErr := root.ExecuteC()
 	err = rootOptionError(root, runErr)
-	recordParsedOutput(cmd, err)
+	state.recordParsedOutput(cmd, err)
 	return err
 }
 

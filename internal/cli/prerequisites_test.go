@@ -639,6 +639,12 @@ func TestSetupHelpExplainsWhatTheUserApproves(t *testing.T) {
 func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 	got := execute([]string{"setup", "--help"})
 	usage, fields, found := strings.Cut(got.stdout, "JSON fields for scripts")
+	beforeUsage, reference, hasUsage := strings.Cut(usage, "Usage:")
+	if !hasUsage || strings.Contains(beforeUsage, "https://") || !strings.Contains(reference, "podman.io/docs/installation") ||
+		strings.Contains(beforeUsage, "Setup exits") || !strings.Contains(reference, "Setup exits") ||
+		!strings.Contains(reference, "Ctrl-C") {
+		t.Errorf("want installation links, exit codes and interrupts after usage: %s", got.stdout)
+	}
 	if got.exitCode != 0 || !found || !strings.Contains(usage, "Options for every command") ||
 		!strings.Contains(fields, "backend_checks_available") {
 		t.Errorf("want the JSON field reference after setup usage and options: %s", got.stdout)

@@ -35,13 +35,13 @@ func backendCommand(command, name string) string {
 	return line
 }
 
-func noChecksGuidance(command, name string) string {
+func noChecksHelpHint(command, name string) string {
 	return fmt.Sprintf("See %q.", helpCommand(backendCommand(command, name)))
 }
 
-// noPrerequisiteChecks keeps the existing one-line text diagnostic.
+// noChecksError keeps the existing one-line text diagnostic.
 // Scripts get a separate help command in the JSON details.
-func noPrerequisiteChecks(command, name string) error {
+func noChecksError(command, name string) error {
 	err := errNoPrerequisiteChecks
 	if name != "" {
 		err = fmt.Errorf("%w for %s", err, name)
@@ -49,7 +49,7 @@ func noPrerequisiteChecks(command, name string) error {
 	return &detailedError{
 		summary:  err.Error(),
 		cause:    err,
-		jsonHint: noChecksGuidance(command, name),
+		jsonHint: noChecksHelpHint(command, name),
 	}
 }
 
@@ -68,23 +68,25 @@ func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) 
 }
 
 // noChecksHelp explains the no-checks hint without running checks for help.
-func (registry prerequisiteRegistry) noChecksHelp() string {
+func (registry prerequisiteRegistry) noChecksHelp() (explanation, installation string) {
 	if registry.hasChecks(registry.backends...) {
-		return ""
+		return "", ""
 	}
-	var help strings.Builder
-	help.WriteString(`
+	explanation = `
 
 Readiness tells you whether your workstation meets the prerequisites for
 a backend. This version has no prerequisite checks, so readiness is unknown
-for every backend. "prompt-jail backend list" shows each backend's readiness.
-For installation help, see the official documentation below.`)
+for every backend. "prompt-jail backend list" shows each backend's readiness.`
+	var links strings.Builder
 	for _, b := range registry.backends {
 		if b.DocumentationURL != "" {
-			fmt.Fprintf(&help, "\n  %s\n    %s", terminal.Line(b.Description), terminal.Line(b.DocumentationURL))
+			fmt.Fprintf(&links, "\n  %s\n    %s", terminal.Line(b.Description), terminal.Line(b.DocumentationURL))
 		}
 	}
-	return help.String()
+	if links.Len() > 0 {
+		installation = "\n\nFor installation help, see the official documentation below." + links.String()
+	}
+	return explanation, installation
 }
 
 // inspect returns one backend report per selection, in the same order,

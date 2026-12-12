@@ -8,7 +8,7 @@ Scripts that pass `--output json` must tell a missing prerequisite from a failed
 
 A failure document is an object with a top-level `"error"` key holding `"code"`, `"message"` and `"details"` (a list of strings, one per detail line). A command whose failure comes with a report, such as `doctor` or `setup`, puts the report's usual fields beside `"error"`. Success documents keep their shapes and never carry `"error"`, so a script can test for that key or the exit code.
 
-The code is one of a closed, documented set, each naming what a script would do differently: `usage`, `check_failed`, `no_checks`, `repair_failed`, `prerequisites_unmet`, `confirmation_required`, `cancelled`, `interrupted`, `definition_invalid`, `file_unreadable`, `dry_run_unsupported`, `internal`. Adding a code is compatible; renaming or removing one is breaking. `usage` always pairs with exit code 2, `interrupted` with 130 after SIGINT (and Ctrl-C or Ctrl-Break on Windows) or 143 after SIGTERM, every other code with exit code 1.
+The code is one of a closed, documented set, each naming what a script would do differently: `usage`, `check_failed`, `no_checks`, `repair_failed`, `prerequisites_unmet`, `confirmation_required`, `cancelled`, `interrupted`, `definition_invalid`, `file_unreadable`, `dry_run_unsupported`, `internal`. Adding a code is compatible; renaming or removing one is breaking. The exit code for `usage` is 2. For `interrupted` it is 130 after SIGINT (Ctrl-C) or 143 after SIGTERM. On Windows, Ctrl-Break also gives 130. Every other failure exits with 1.
 
 ## Considered options
 
