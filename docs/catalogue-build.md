@@ -7,10 +7,9 @@ the [catalogue guide](catalogue.md).
 
 ## Catalogue document
 
-To prepare a build, set `catalogue_dir` to the absolute path of a private
-directory outside the repository. Save the UTF-8 JSON there as `document.json`.
-Use schema 1, a positive integer version and a definitions array. The CLI
-rejects unknown fields, duplicate keys and repeated pairs of kind and name.
+Write the catalogue as UTF-8 JSON with schema 1, a positive integer version
+and a definitions array. The CLI rejects unknown fields, duplicate keys
+and repeated pairs of kind and name.
 
 ```json
 {
@@ -35,8 +34,12 @@ those relative paths, matching case. Encode each file in standard base64
 ## Sign a catalogue and build the CLI
 
 These manual build steps use Bash on Linux, Go, OpenSSL 3 and jq. The signing
-example uses Cosign 3.1.6. Set `catalogue_url` to the direct HTTPS URL for
-`catalogue.json`. The CLI requires HTTP 200 and refuses redirects.
+example uses Cosign 3.1.6.
+
+Set `catalogue_dir` to the absolute path of a private directory outside the
+repository. Save the [catalogue document](#catalogue-document) there as
+`document.json`. Set `catalogue_url` to the direct HTTPS URL for `catalogue.json`.
+The CLI requires HTTP 200 and refuses redirects.
 
 ### Choose the signing key
 
@@ -63,7 +66,7 @@ This configuration signs locally. Cosign sends no signing record to a
 transparency log and requests no timestamp from a timestamp authority.
 The last command packages the exact document bytes with the keyed
 Cosign v0.3 blob bundle described in
-[proposed ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
+[ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
 ```sh
 (
@@ -152,10 +155,16 @@ when a mistyped host looks like an outage.
 
 ## Replace the source baseline
 
-The source build has `null` in `server.json`. To change its baseline,
-sign with a fresh disposable key, then discard the private key. Replace
-`internal/catalogue/baseline.json` and `sourcePublicKey` in
-`internal/catalogue/client.go` together using the formats above.
+Configured builds replace the repository defaults through the overlay.
+Publishing a revision does not require changing the source build.
+
+To update the source build, leave `server.json` set to `null`. Copy the
+signed `catalogue.json` to `internal/catalogue/baseline.json`. The first
+time you switch from the empty baseline to a publisher's catalogue, set
+`sourcePublicKey` in `internal/catalogue/client.go` to the publisher's
+independently trusted public key (base64-encoded DER). Later revisions
+signed with the same key need only a new `baseline.json`. Update the
+source build examples and tests to match the new contents.
 
 ## Build errors
 

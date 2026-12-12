@@ -52,7 +52,7 @@ the baseline. If that fails too, [check your build](#build-errors).
 | --- | --- |
 | `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. Report persistent errors to the server or proxy administrator. |
 | `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask your network administrator to check the certificate. |
-| `catalogue server returned HTTP 302` | The CLI refuses redirects, including 301, 302, 303, 307 and 308. Ask the catalogue publisher to serve the file at the configured URL. |
+| `catalogue server returned HTTP 301`, `catalogue server returned HTTP 302`, `catalogue server returned HTTP 303`, `catalogue server returned HTTP 307` or `catalogue server returned HTTP 308` | The CLI refuses redirects. Ask the catalogue publisher to serve the file at the configured URL. |
 | `proxy returned HTTP 502`, `proxy returned HTTP 503`, `proxy returned HTTP 504` or `catalogue server returned HTTP 503` | The proxy or server could not complete the request. Retry later or use `--offline` to see the baseline now. |
 | `proxy returned HTTP 407` | Check your proxy sign-in details and retry. |
 | `proxy returned HTTP 403` or `catalogue server returned HTTP 403` | Access was denied. Check that you have permission to use the service. |
