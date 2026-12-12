@@ -253,7 +253,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `CONTEXT.md` | The glossary: the words the project uses for its parts. |
 | `docs/adr` | Architecture decision records. |
 | `docs/concept` | The concept document. |
-| `docs/credential-broker.md` | Provider configuration, Git remote URLs, and live token management. |
+| `docs/credential-broker.md` | Git provider configuration, remote URLs, live token management and audit file rotation. |
 | `docs/definitions.md` | The format of a definition and its preview. |
 | `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |
 

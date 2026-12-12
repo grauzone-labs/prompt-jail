@@ -2,9 +2,8 @@
 // runs in the gateway container, beside the agent container, as the agent
 // container's only network peer.
 //
-// It is a program of its own, not a command of prompt-jail: it runs for as
-// long as the sandbox does, and people do not start it by hand except to try
-// it out. Package gateway describes what it does.
+// The gateway runs for the lifetime of the sandbox. Its broker commands
+// manage tokens and audit files through the running gateway's private socket.
 package main
 
 import (
@@ -34,8 +33,8 @@ const stoppedMessage = "The gateway has stopped and forwards nothing."
 // help is the help of the program, in the order of the help of prompt-jail.
 // The one %s stands for the list of options.
 const help = `prompt-jail-gateway is the gateway of a sandbox: the one thing the agent
-container of a sandbox can reach on the network. It decides by host name what
-an agent may reach.
+container can reach on the network. It checks host names for forwarding and
+checks both host and organisation for Git through the credential broker.
 
 This is an early version. No command of prompt-jail starts the gateway yet,
 so today you start it by hand, to try it out. Later versions of prompt-jail
@@ -100,13 +99,14 @@ the container example). Give the option once for every such address.
 The gateway listens on the given addresses and returns them in DNS answers
 for allowed names.
 
-The standard ports are 53 for DNS, 443 for TLS and 80 for plain HTTP. With a
-port of 0 the system chooses a free one, for each address.
+The default ports are 53 for DNS, 443 for TLS, 80 for plain HTTP and 8081 for
+the optional Git endpoint. With a port of 0 the system chooses a free one for
+each address.
 
 On Linux, enable the credential broker with --broker-providers, --broker-socket,
-and --broker-audit together. See docs/credential-broker.md for the provider
-file format and management commands. Run "prompt-jail-gateway broker --help"
-for management usage.
+and --broker-audit together. Run "prompt-jail-gateway broker --help" for
+management usage. For the provider file format and examples, see
+https://github.com/grauzone-labs/prompt-jail/blob/main/docs/credential-broker.md
 `
 
 func main() {
