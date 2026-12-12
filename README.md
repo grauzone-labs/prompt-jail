@@ -101,7 +101,7 @@ Both commands show the catalogue version and where it came from. A regular sourc
 
 A configured build includes a catalogue server URL and a public key for verifying downloads. Run `prompt-jail module list --offline --output json` and check `server_configured` to see whether your build has a server.
 
-By default, a configured build fetches and verifies the catalogue. If the connection fails or times out before a reply, the command warns you and uses the baseline. HTTP errors, protocol errors and failed security checks stop the command. Add `--offline` to skip the download. See the [catalogue guide](docs/catalogue.md) for [download outcomes](docs/catalogue.md#troubleshooting-downloads), JSON output and build instructions.
+By default, a configured build fetches and verifies the catalogue. If the connection fails or times out before a reply, the command warns you and uses the baseline. HTTP errors, protocol errors and failed security checks stop the command. Add `--offline` to skip the download. See the [catalogue guide](docs/catalogue.md) for [download outcomes](docs/catalogue.md#troubleshooting-downloads) and JSON output. The [build guide](docs/catalogue-build.md) includes a local trial.
 
 Every command follows the same rules:
 
@@ -110,6 +110,7 @@ Every command follows the same rules:
 | `--dry-run` | The command shows what it would do and changes nothing. A command that only reads, such as `version`, prints the same with and without it. |
 | `--output json` | The command prints its result as one JSON object on one line, for scripts. Without the option, or with `--output text`, the result is plain text. |
 | Help with examples | `prompt-jail help [command]` and `prompt-jail [command] --help` show what a command does, examples and its options. Help is always plain text. |
+| Warnings | A successful command can warn on stderr while printing its result on stdout. |
 | Errors | An error goes to stderr as plain text, explains what went wrong, and names a command that can fix it when one is available. Stdout stays empty. An invalid command line points to the relevant help. A failed inspection or repair can show a report on stderr. |
 | Exit codes | `0`: the command succeeded. `1`: the command failed. `2`: the command line was not understood, and nothing ran. |
 
@@ -485,7 +486,8 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `test/e2e` | End-to-end tests of the built programs and of the alias. |
 | `CONTEXT.md` | The glossary: the words the project uses for its parts. |
 | `docs/adr` | Architecture decision records. |
-| `docs/catalogue.md` | How to list components, sign a catalogue and build the CLI with it. |
+| `docs/catalogue.md` | How to list components and troubleshoot downloads. |
+| `docs/catalogue-build.md` | How to sign the catalogue and build and test a configured CLI. |
 | `docs/concept` | The concept document. |
 | `docs/definitions.md` | The format of a definition and its preview. |
 | `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |
