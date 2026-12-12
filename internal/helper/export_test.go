@@ -102,8 +102,8 @@ func (h *ServiceHarness) ShutDown() { h.s.shutDown(syscall.SIGTERM) }
 // WatchChildren lets SIGCHLD drive reaping instead of the test.
 func (h *ServiceHarness) WatchChildren() { h.s.watchChildren() }
 
-// ReapChild waits for one exit and lets the helper collect it.
-func (h *ServiceHarness) ReapChild(t *testing.T) {
+// WaitForChild leaves the process and its group intact for the helper.
+func (h *ServiceHarness) WaitForChild(t *testing.T) {
 	t.Helper()
 	// Wait without collecting. The helper must still see the child in
 	// its own non-blocking check, just as it would after SIGCHLD.
@@ -116,8 +116,14 @@ func (h *ServiceHarness) ReapChild(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		break
+		return
 	}
+}
+
+// ReapChild waits for one exit and lets the helper collect it.
+func (h *ServiceHarness) ReapChild(t *testing.T) {
+	t.Helper()
+	h.WaitForChild(t)
 	if !h.s.cleanUpOne() {
 		t.Fatal("the helper did not collect the child")
 	}

@@ -102,7 +102,7 @@ Some problems appear only when the program runs as the service's user. For examp
 | State | Meaning |
 | --- | --- |
 | `running` | The service's process runs. |
-| `stopped` | The helper stopped the service on request. |
+| `stopped` | The helper stopped the service or [cancelled a pending restart](#stopping-during-a-start) on request. |
 | `exited` | The service's process ended although nobody asked for it. The helper does not start it again by itself. |
 | `failed` | The service could not start. The user or program may be missing, the program may have failed to run, or processes from the previous run may remain after the [restart wait](#when-a-start-waits) reaches `--stop-timeout`. See [Investigate a restart timeout](#investigate-a-restart-timeout). |
 
@@ -114,7 +114,7 @@ Linux keeps an ended process's exit code or signal until its parent collects it.
 
 At that point `service stop` answers and `service list` shows `stopped` or `exited` with the original exit code or signal. During shutdown the helper waits for each service's own process to end. It can then exit even if other members of the group remain.
 
-A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only when that group is empty. If the [restart wait](#when-a-start-waits) times out, the start fails.
+A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only when that group is empty. If the [restart wait](#when-a-start-waits) times out, the start fails. A [stop during that wait](#stopping-during-a-start) cancels the start.
 
 A descendant that has left the service's process group, for example by starting a session of its own, can keep running after the service ends, including after a successful `service stop`. When the helper runs as the first process of the container, Linux ends any such processes that are still running when the helper exits.
 
@@ -197,13 +197,15 @@ If you send one request at a time and the helper stays up, you can skip to [Requ
 
 #### Stopping during a start
 
-To make sure you stop the new run, wait for `service start` to succeed and then send `service stop`. If you send the stop earlier, the result depends on how far the start has progressed.
+If you send `service stop` while a start is in progress, the result depends on which step the helper has reached.
 
 | When the stop arrives | What happens |
 | --- | --- |
 | While the previous service process is still stopping | The stop waits for that process to end and reports its result. The pending start can still go ahead. |
-| During the restart wait | The stop reports the same state as `service list` and does not cancel the start. The state is `stopped` or `exited` with the previous exit code or signal, or `failed` with the error from the previous failed start. |
+| During the restart wait | The stop cancels the pending start and immediately returns `stopped` with exit status `0`. The service stays stopped when the group empties. |
 | During the account and program checks | The stop waits for the start to finish and stops the new run if it started. |
+
+On cancellation, the waiting `service start` and any starts that joined it return exit status `1` with `cancelled by service stop` on stderr. The stop reply and `service list` both show `stopped`. They keep the previous exit code or signal if present and clear any earlier timeout error. A new `service start` still has to wait for the old group to empty.
 
 If a check hangs, a stop for that service waits without a deadline until the check returns or [shutdown begins](#during-shutdown). You can still use `service list` and stop other services.
 
@@ -243,7 +245,7 @@ The exit status tells a program what happened, without reading the message:
 | Exit status | Meaning |
 | --- | --- |
 | `0` | The request was carried out. The result is on stdout. For `service start` this means that the process of the service exists, not that its program runs: a program that cannot be run leaves the service `failed` a moment later; see [How a service runs](#how-a-service-runs). |
-| `1` | The service could not be started. One line on stderr says why; the service is in the state `failed`. |
+| `1` | The service could not be started. One line on stderr says why. The state is `failed` unless a [stop cancelled the start](#stopping-during-a-start), in which case it is `stopped`. |
 | `2` | The request was not understood. Nothing changed. |
 | `3` | No service has the name in the request. |
 | `4` | The helper is shutting down. It refuses new starts, even for a running service. A pending start may have to finish its checks before it can reply. See [During shutdown](#during-shutdown) for the timing and when OpenSSH returns `255`. |
@@ -396,13 +398,13 @@ go test ./internal/helper
 
 Most tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
 
-Some tests run helper code inside an isolated test process. They hold the program check open to verify that the helper still handles signals, collects ended processes and answers `service list`. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To check the four restart cases, run the focused test.
+Some tests run helper code inside an isolated test process. They hold the program check open to verify that the helper still handles signals, collects ended processes and answers `service list`. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To check the restart cases, run the focused test.
 
 ```sh
 go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup
 ```
 
-Look for `beside_other_processes` and `as_process_1` in the verbose output. Under each, the test process logs its own results in an indented block. Look there for `empty`, `empty_at_deadline`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. The [troubleshooting example](#investigate-a-restart-timeout) shows the error message and service state after a timeout.
+Look for `beside_other_processes` and `as_process_1` in the verbose output. Under each, the test process logs its own results in an indented block. Look there for `empty`, `empty_at_deadline`, `stop`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. The `stop` case checks that a stop cancels all starts sharing the wait. The [troubleshooting example](#investigate-a-restart-timeout) shows the error message and service state after a timeout.
 
 The main reaping and signal tests, including the tests for restarts, slow program checks and stop signals during startup, run twice. The first run uses the helper as an ordinary process. The second runs the helper as process 1 of its own process namespace, as it would run in an agent container.
 

@@ -135,9 +135,6 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 				}
 				start := request(s, "service start database")
 				assertPending(t, start, "with the old group still present")
-				if got := <-request(s, "service stop database"); got.stdout != ended+"\n" {
-					t.Errorf("stop = %+v", got)
-				}
 				if got := <-request(s, "service list"); got.stdout != `{"services":[`+ended+"]}\n" {
 					t.Errorf("list = %+v", got)
 				}
@@ -176,6 +173,22 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 				checkRestart(t, start.services, start.result, time.Now().Add(timeout))
 			})
 		})
+		t.Run("stop", func(t *testing.T) {
+			withGroup(t, func(t *testing.T, start waitingStart) {
+				s := start.services
+				joined := request(s, "service start database")
+				assertPending(t, joined, "before the stop")
+				then := time.Now()
+				stop := <-request(s, "service stop database")
+				synctest.Wait()
+				if len(start.result) == 0 || len(joined) == 0 || !time.Now().Equal(then) {
+					t.Error("stop did not release both starts while the group was still present")
+				}
+				s.ReapChild(t)
+				checkCancelledRestart(t, s, stop, `{"name":"database","state":"stopped","exitCode":0}`, start.result, joined)
+				checkRestart(t, s, request(s, "service start database"), time.Now())
+			})
+		})
 		t.Run("timeout", func(t *testing.T) {
 			withGroup(t, func(t *testing.T, start waitingStart) {
 				then := time.Now()
@@ -190,9 +203,9 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 				retry := request(start.services, "service start database")
 				assertPending(t, retry, "while retrying with the old group still present")
 				stop := <-request(start.services, "service stop database")
-				if stop.exitStatus != 0 || !strings.Contains(stop.stdout, `"state":"failed"`) || !strings.Contains(stop.stdout, cause) {
-					t.Errorf("stop during retry = %+v", stop)
-				}
+				checkCancelledRestart(t, start.services, stop, `{"name":"database","state":"stopped"}`, retry)
+				retry = request(start.services, "service start database")
+				assertPending(t, retry, "after cancelling the earlier retry")
 				start.services.ReapChild(t)
 				checkRestart(t, start.services, retry, time.Now())
 			})
@@ -210,6 +223,48 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 			})
 		})
 	})
+}
+
+// Hold back collection until the first stop is pending. A second stop
+// must cancel a restart even when the previous state is already stopped.
+func TestStopCancelsRestartOfStoppedService(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		dir := t.TempDir()
+		note(dir, "leave", "")
+		file := servicesFile(t, dir, service(t, "database", "abandon", dir))
+		synctest.Test(t, func(t *testing.T) {
+			s := helper.NewServiceHarness(t, file, time.Minute, nil)
+			startDatabase(t, s)
+			s.WaitForChild(t)
+			first := request(s, "service stop database")
+			assertPending(t, first, "before collecting the leader")
+			s.ReapChild(t)
+			stopped := <-first
+			start := request(s, "service start database")
+			assertPending(t, start, "before collecting the last group member")
+			stop := <-request(s, "service stop database")
+			s.ReapChild(t)
+			if stop != stopped {
+				t.Errorf("first stop = %+v, second stop = %+v", stopped, stop)
+			}
+			checkCancelledRestart(t, s, stop, `{"name":"database","state":"stopped","exitCode":0}`, start)
+		})
+	})
+}
+
+func checkCancelledRestart(t *testing.T, s *helper.ServiceHarness, stop answer, state string, starts ...<-chan answer) {
+	t.Helper()
+	want := answer{exitStatus: 1, stderr: "prompt-jail-helper: service \"database\" could not be started: cancelled by service stop\n"}
+	for _, start := range starts {
+		if got := <-start; got != want {
+			t.Errorf("cancelled start = %+v, want %+v", got, want)
+		}
+	}
+	list := <-request(s, "service list")
+	if stop != (answer{stdout: state + "\n"}) || list != (answer{stdout: `{"services":[` + state + "]}\n"}) ||
+		strings.Count(s.Log.String(), `starting service "database"`) != 1 {
+		t.Fatalf("stop = %+v, list = %+v, log = %q", stop, list, s.Log.String())
+	}
 }
 
 // Once a start is checking the program, a stop for that service must

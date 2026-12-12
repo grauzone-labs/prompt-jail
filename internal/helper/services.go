@@ -21,9 +21,8 @@ type state string
 const (
 	// stateRunning: the service's process runs.
 	stateRunning state = "running"
-	// stateStopped: the helper stopped the service on request. It is also
-	// the state of a service before the helper has started it, which no
-	// request can see: the helper starts every service before it answers.
+	// stateStopped: the helper stopped the service or cancelled its restart.
+	// It is also the initial state, before the helper accepts requests.
 	stateStopped state = "stopped"
 	// stateExited: the service's process ended without a request to stop it.
 	stateExited state = "exited"
@@ -62,10 +61,13 @@ type service struct {
 }
 
 // startAttempt publishes one result to all overlapping start requests.
+// A stop can cancel the restart wait until the account and program
+// checks begin. Only the holder of services.mu may publish a result.
 type startAttempt struct {
-	done   chan struct{}
-	result status
-	err    error
+	checking bool
+	done     chan struct{}
+	result   status
+	err      error
 }
 
 // wait returns the shared result or reports that shutdown interrupted the start.
@@ -122,7 +124,8 @@ type serviceConfig struct {
 // A start uses the lock in three steps:
 //  1. Wait for a stopping run, unlocking while it ends. Under the lock,
 //     reserve the next start or join the one already in progress.
-//  2. If the previous group still has members, unlock and wait. Recheck
+//  2. If the previous group still has members, unlock and wait. A stop
+//     can cancel the reservation and wake all callers here. Recheck
 //     the group under the lock at the deadline. Once the group is gone,
 //     run the account and program checks without the lock.
 //  3. Under the lock, check for shutdown, launch and publish one result.
@@ -234,12 +237,16 @@ func (s *services) startService(service *service) (status, error) {
 	attempt := &startAttempt{done: make(chan struct{})}
 	service.pendingStart = attempt
 	defer s.mu.Unlock()
+	if !s.waitForPreviousGroup(service, attempt) {
+		// A stop already published the cancellation.
+		return status{}, attempt.err
+	}
 	defer service.finishStart(attempt)
-	s.waitForPreviousGroup(service)
 
 	var prepared preparedProcess
 	var err error
 	if service.previous == nil && !s.shuttingDown() {
+		attempt.checking = true
 		prepared, err = s.checkWithoutLock(service.declaration)
 	}
 
@@ -261,8 +268,7 @@ func (s *services) startService(service *service) (status, error) {
 // reach the endpoint or startup handler without stranding joined callers
 // or preventing a later retry.
 func (service *service) finishStart(attempt *startAttempt) {
-	service.pendingStart = nil
-	defer close(attempt.done)
+	defer service.publishStart()
 	if cause := recover(); cause != nil {
 		attempt.err = errors.New("internal error starting the service")
 		if service.run == nil {
@@ -270,6 +276,12 @@ func (service *service) finishStart(attempt *startAttempt) {
 		}
 		panic(cause)
 	}
+}
+
+// publishStart releases the reservation and wakes all callers under mu.
+func (service *service) publishStart() {
+	close(service.pendingStart.done)
+	service.pendingStart = nil
 }
 
 // checkWithoutLock enters and returns with mu held. Reacquire it even
@@ -295,23 +307,29 @@ func (s *services) waitForStoppingRun(service *service) {
 	}
 }
 
-// waitForPreviousGroup enters and returns with mu held. The caller has
-// reserved the start. Only this wait is bounded by the stop timeout.
-// Release mu while waiting so the helper can collect the last member.
-func (s *services) waitForPreviousGroup(service *service) {
+// waitForPreviousGroup enters and returns with mu held, releasing it
+// while blocked. It reports whether the caller still owns the start.
+func (s *services) waitForPreviousGroup(service *service, attempt *startAttempt) bool {
 	s.draining.releaseIfGone(service)
 	if group := service.previous; group != nil {
 		s.mu.Unlock()
 		select {
 		case <-group.empty:
+		case <-attempt.done:
 		case <-s.closing:
 		case <-time.After(s.stopTimeout):
 		}
 		s.mu.Lock()
+		// A stop can race with any wakeup. A later start may even
+		// have reserved the service again by the time we regain mu.
+		if service.pendingStart != attempt {
+			return false
+		}
 		// At the deadline another parent may have collected the last
 		// member without the helper receiving a child exit.
 		s.draining.releaseIfGone(service)
 	}
+	return true
 }
 
 // failedStartLocked reports the same cause to the caller, list and log.
@@ -345,7 +363,7 @@ func (s *services) startLocked(service *service, prepared preparedProcess) (stat
 // stop stops a running service and returns its final state. A stop during
 // the account and program checks waits without a deadline for that start
 // to finish or for shutdown to begin. During the restart wait, a stop
-// reports the previous state without cancelling the start.
+// cancels the start without waiting for the group to empty.
 func (s *services) stop(name string) (status, error) {
 	s.mu.Lock()
 	service, err := s.find(name)
@@ -353,14 +371,22 @@ func (s *services) stop(name string) (status, error) {
 		s.mu.Unlock()
 		return status{}, err
 	}
-	// While the old group drains, stop still reports the previous run.
-	// Once the checks for this service begin, keep the old ordering:
-	// finish that start before stopping its run. Other services need mu
-	// meanwhile, and shutdown must not wait for a blocked check.
-	if pending := service.pendingStart; pending != nil && service.previous == nil {
+	pending := service.pendingStart
+	switch {
+	case pending == nil || s.shuttingDown():
+		// Shutdown already interrupts all pending starts.
+	case pending.checking:
+		// Once checks begin, finish the start before stopping its run.
 		s.mu.Unlock()
 		pending.wait(s.closing)
 		s.mu.Lock()
+	default:
+		// Keep the old group's record and any exit code or signal.
+		// A cancelled retry clears the previous timeout error.
+		pending.err = errors.New("cancelled by service stop")
+		service.status.State = stateStopped
+		service.status.Error = ""
+		service.publishStart()
 	}
 	stopping, unchanged := s.stopLocked(service), service.status
 	s.mu.Unlock()

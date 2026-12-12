@@ -86,7 +86,8 @@ This wait has no fixed deadline.
 
 After a stop or exit, the restart wait gives the previous process group
 up to the same --stop-timeout to empty. If processes remain, the start
-fails. You can try again later.
+fails. A stop during the restart wait cancels the pending start.
+You can try again later.
 
 During shutdown the stop timeouts of different services overlap. Allow time
 after the stop timeout to clean up services, plus up to 3 seconds to drain
