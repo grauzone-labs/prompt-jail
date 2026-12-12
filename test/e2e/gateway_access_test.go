@@ -155,7 +155,7 @@ func TestGatewayAccessRoutesChangeWhileRunning(t *testing.T) {
 	if status, body := requestGatewayAccess(t, client, g, "first.sandbox.localhost", testAccessToken); status != http.StatusOK || body != "first service" {
 		t.Fatalf("initial route = (%d, %q), want (200, first service)", status, body)
 	}
-	if err := os.WriteFile(path, []byte(`{"listen":`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"routes":{"first.sandbox.localhost":70000}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := g.process.Process.Signal(syscall.SIGHUP); err != nil {
@@ -164,7 +164,8 @@ func TestGatewayAccessRoutesChangeWhileRunning(t *testing.T) {
 	deadline := time.Now().Add(patience)
 	for {
 		stderr := g.diagnostics(t)
-		if strings.Contains(stderr, "cannot reload inbound access: the access configuration ends before the JSON object is complete. The previous access policy remains in effect.\n") {
+		if strings.Contains(stderr, "cannot reload inbound access: invalid JSON value at byte ") &&
+			strings.Contains(stderr, "The routes field needs port numbers from 1 to 65535. The previous access policy remains in effect.\n") {
 			break
 		}
 		if time.Now().After(deadline) {

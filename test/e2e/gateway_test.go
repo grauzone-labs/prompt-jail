@@ -521,6 +521,7 @@ func TestGatewayProgramShowsHelpWithExamples(t *testing.T) {
 		"--forward entry ",
 		"--workstation-service entry ",
 		"--audit-events file ",
+		"Inbound access is unavailable on Windows.",
 		"SIGTERM",
 		"--allow-list bin/allow-list.txt",
 		"  prompt-jail-gateway --listen 127.0.0.1 --dns-port 0 --tls-port 0 --http-port 0\n",

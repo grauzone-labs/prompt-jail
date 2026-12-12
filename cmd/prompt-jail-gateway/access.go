@@ -126,7 +126,7 @@ func accessValueProblem(err *json.UnmarshalTypeError) error {
 	default:
 		return fmt.Errorf("invalid JSON value at byte %d in the access configuration", err.Offset)
 	}
-	return fmt.Errorf("invalid JSON value at byte %d in the access configuration. The %s field needs %s.", err.Offset, field, expected)
+	return fmt.Errorf("invalid JSON value at byte %d in the access configuration. The %s field needs %s", err.Offset, field, expected)
 }
 
 // checkAccessFileMode checks that the access configuration is an owner-only
