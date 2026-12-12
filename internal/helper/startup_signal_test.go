@@ -1,112 +1,115 @@
 //go:build linux && !android && (amd64 || arm64)
 
-package helper
+package helper_test
 
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/json"
-	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
+	"github.com/grauzone-labs/prompt-jail/internal/helper"
 )
+
+// Isolate signal handling and adoption of orphans from the test runner.
+// The child controls when checks finish and when children are collected.
+func inBothPlaces(t *testing.T, check func(*testing.T)) {
+	t.Helper()
+	const child = "PROMPT_JAIL_TEST_SUPERVISION"
+	if os.Getenv(child) == t.Name() {
+		check(t)
+		return
+	}
+	name := t.Name()
+	for _, where := range everyPlace {
+		t.Run(where.String(), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, testProgram(), "-test.run=^"+name+"$", "-test.timeout=40s")
+			cmd.SysProcAttr = where.attributes()
+			cmd.Env = append(os.Environ(), child+"="+name)
+			cmd.WaitDelay = time.Second
+			var output bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &output, &output
+			if err := cmd.Start(); err != nil {
+				where.skipOrFail(t, err)
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("%s: %v\n%s", name, err, output.String())
+			}
+		})
+	}
+}
 
 // A blocked program check must not hold up the signal loop. Send enough
 // signals to fill the forwarding queue if the loop has stopped reading.
 func TestStopDuringStartupSkipsRemainingServices(t *testing.T) {
-	const startupDirEnv = "PROMPT_JAIL_TEST_STOP_DURING_STARTUP"
-	if dir := os.Getenv(startupDirEnv); dir != "" {
-		runHelperUntilStartupStop(t, dir)
-		return
-	}
-	dir := t.TempDir()
-	first := testService(t, "first", "serve", dir)
-	second := testService(t, "second", "exit", "0")
-	content, err := json.Marshal(map[string][]declaration{"services": {first, second}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "services.json"), content, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := ssh.NewPublicKey(public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "management.pub"), ssh.MarshalAuthorizedKey(key), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	inBothPlaces(t, func(t *testing.T) {
+		dir := t.TempDir()
+		file := servicesFile(t, dir, service(t, "first", "serve", dir), service(t, "second", "exit", "0"))
+		key := writeFile(t, dir, "management.pub", newKeyPair(t).public, 0o600)
+		observed := make(chan os.Signal, 1)
+		signal.Notify(observed, syscall.SIGUSR1)
+		defer signal.Stop(observed)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, first.Command[0], "-test.run=^TestStopDuringStartupSkipsRemainingServices$")
-	cmd.Env = append(os.Environ(), startupDirEnv+"="+dir)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("helper exit: %v\n%s", err, output)
-	}
-	signals, err := os.ReadFile(filepath.Join(dir, "signals"))
-	if err != nil || !bytes.Contains(signals, []byte("user defined signal 1")) || !bytes.Contains(signals, []byte("terminated")) {
-		t.Errorf("first service received %q, want SIGUSR1 and SIGTERM: %v\n%s", signals, err, output)
-	}
-	if !bytes.Contains(output, []byte("received SIGTERM\n")) || bytes.Contains(output, []byte(`starting service "second"`)) ||
-		bytes.Contains(output, []byte("management endpoint listens on ")) {
-		t.Errorf("helper should stop before launching the second service or serving the endpoint; output:\n%s", output)
-	}
-}
-
-func runHelperUntilStartupStop(t *testing.T, dir string) {
-	t.Helper()
-	observed := make(chan os.Signal, 1)
-	signal.Notify(observed, syscall.SIGUSR1)
-	defer signal.Stop(observed)
-	parsed := options{
-		servicesFile:      filepath.Join(dir, "services.json"),
-		managementListen:  "127.0.0.1:0",
-		managementKeyFile: filepath.Join(dir, "management.pub"),
-		stopTimeout:       3 * time.Second,
-	}
-	log := func(format string, args ...any) { fmt.Printf(format+"\n", args...) }
-	checks := 0
-	check := func(path string) error {
-		checks++
-		if checks == 1 {
-			return checkProgram(path)
+		checking, release := make(chan struct{}), make(chan struct{})
+		defer close(release)
+		done := make(chan error, 1)
+		var output bytes.Buffer
+		go func() { done <- helper.RunWithSecondCheckBlocked(file, key, checking, release, &output) }()
+		select {
+		case <-checking:
+		case err := <-done:
+			t.Fatalf("helper ended before checking the second service: %v\n%s", err, output.String())
 		}
-		for {
-			if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
-				break
-			}
-			time.Sleep(time.Millisecond)
-		}
+		readNote(t, dir, "ready")
 		for range 64 {
 			if err := syscall.Kill(os.Getpid(), syscall.SIGUSR1); err != nil {
-				return err
+				t.Fatal(err)
 			}
 			// Wait for each delivery so Linux cannot combine the signals.
 			<-observed
 		}
 		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
-			return err
+			t.Fatal(err)
 		}
-		// The child must exit even if the check never returns.
-		select {}
-	}
-	if err := runHelper(parsed, [2]*sink{newSink(io.Discard), newSink(io.Discard)}, log, check); err != nil {
-		t.Fatal(err)
-	}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		signals := readNote(t, dir, "signals")
+		if !strings.Contains(signals, "user defined signal 1") || !strings.Contains(signals, "terminated") {
+			t.Errorf("first service received %q, want SIGUSR1 and SIGTERM", signals)
+		}
+		if !strings.Contains(output.String(), "received SIGTERM\n") || strings.Contains(output.String(), `starting service "second"`) ||
+			strings.Contains(output.String(), "management endpoint listens on ") {
+			t.Errorf("helper should stop before launching the second service or serving the endpoint; output:\n%s", output.String())
+		}
+	})
+}
+
+func TestSlowProgramCheckDoesNotDelayListStopOrReaping(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		dir := t.TempDir()
+		helper.CheckSlowProgram(t, helper.ServiceForTest(service(t, "database", "stubborn", dir)),
+			helper.ServiceForTest(service(t, "slow", "exit", "0")), func() { readNote(t, dir, "ready") })
+	})
+}
+
+func TestStopAndStartAtTheSameTimeAreEachAnsweredWithTheirOwnResult(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		helper.CheckStopAndStart(t, helper.ServiceForTest(service(t, "database", "exit", "0")))
+	})
+}
+
+func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		dir := t.TempDir()
+		note(dir, "leave", "")
+		helper.CheckPreviousGroup(t, helper.ServiceForTest(service(t, "database", "abandon", dir)))
+	})
 }

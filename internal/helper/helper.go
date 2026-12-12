@@ -112,7 +112,7 @@ func exitCodeOfWrite(_ int, err error) int {
 // even when a service's account or program check is blocked.
 // The SIGCHLD handler keeps cleaning up children while the services stop.
 // output are the helper's stdout and stderr.
-func runHelper(parsed options, output [2]*sink, log func(format string, args ...any), checkProgram func(string) error) (runErr error) {
+func runHelper(parsed options, output [2]*sink, log func(format string, args ...any), check func(string) error) (runErr error) {
 	var listener net.Listener
 	defer func() {
 		if runErr != nil {
@@ -164,8 +164,7 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 		}
 	}()
 
-	supervised := newServices(declarations, parsed.stopTimeout, pipes, log)
-	supervised.checkProgram = checkProgram
+	supervised := newServices(declarations, parsed.stopTimeout, pipes, log, check)
 	var management *endpoint
 	if parsed.managementListen != "" {
 		managementKey, err := loadManagementKey(parsed.managementKeyFile)
@@ -192,32 +191,25 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	// process that has ended by then, however many signals arrived. The
 	// first stop ends the helper, so it too needs only one place. Keep it
 	// separate so a burst of forwarded signals cannot fill that place.
-	childEnded := make(chan os.Signal, 1)
-	signal.Notify(childEnded, syscall.SIGCHLD)
+	supervised.watchChildren()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPWR)
 	forward := make(chan os.Signal, 32)
 	signal.Notify(forward, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE)
-	go func() {
-		for range childEnded {
-			supervised.cleanUp()
-		}
-	}()
 
 	if len(declarations) == 0 {
 		log("no service is declared")
 	}
 	// Only this loop decides to launch a service or serve the endpoint.
-	// A blocked check need never finish: shutdown waits for running
-	// processes alone, and startService checks for shutdown after the check.
+	// Shutdown waits only for running services. If a blocked check
+	// finishes later, startService sees that shutdown has begun.
 	ready := make(chan struct{}, 1)
 	ready <- struct{}{}
 	remaining := supervised.declared
-	for {
+	var stopping os.Signal
+	for stopping == nil {
 		select {
-		case sig := <-stop:
-			supervised.shutDown(sig.(syscall.Signal))
-			return nil
+		case stopping = <-stop:
 		case sig := <-forward:
 			// A broken output pipe must not end the first process.
 			if sig != syscall.SIGPIPE {
@@ -226,9 +218,8 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 		case <-ready:
 			// Prefer a stop already queued when the last step finished.
 			select {
-			case sig := <-stop:
-				supervised.shutDown(sig.(syscall.Signal))
-				return nil
+			case stopping = <-stop:
+				continue
 			default:
 			}
 			if len(remaining) != 0 {
@@ -244,6 +235,18 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 			}
 		}
 	}
+	supervised.shutDown(stopping.(syscall.Signal))
+	return nil
+}
+
+func (s *services) watchChildren() {
+	childEnded := make(chan os.Signal, 1)
+	signal.Notify(childEnded, syscall.SIGCHLD)
+	go func() {
+		for range childEnded {
+			s.cleanUp()
+		}
+	}()
 }
 
 // keepOpenFilesFromServices makes sure that a process the helper starts

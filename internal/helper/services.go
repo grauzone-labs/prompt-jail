@@ -129,9 +129,9 @@ type services struct {
 	log    func(format string, args ...any)
 }
 
-func newServices(declarations []declaration, stopTimeout time.Duration, output [2]*os.File, log func(string, ...any)) *services {
+func newServices(declarations []declaration, stopTimeout time.Duration, output [2]*os.File, log func(string, ...any), check func(string) error) *services {
 	s := &services{
-		checkProgram: checkProgram,
+		checkProgram: check,
 		closing:      make(chan struct{}),
 		draining:     make(map[int]*service),
 		running:      map[int]*service{},
@@ -236,11 +236,11 @@ func (s *services) startService(service *service) (status, error) {
 // group and checking the account and program. Recheck shutdown under the
 // lock before committing either a launch or a failure.
 func (s *services) tryStartLocked(service *service) (status, error) {
-	if !s.groupEmptyLocked(service) {
+	if !s.releaseIfEmptyLocked(service) {
 		if err := s.waitLocked(service.previous.empty, time.After(s.stopTimeout)); err != nil {
 			return status{}, err
 		}
-		if !s.groupEmptyLocked(service) {
+		if !s.releaseIfEmptyLocked(service) {
 			return s.failedStartLocked(service, errors.New("processes of the previous run are still running"))
 		}
 	}
@@ -276,6 +276,11 @@ func (s *services) startLocked(service *service, prepared preparedProcess) (stat
 	}
 	service.status = status{Name: service.Name, State: stateRunning, PID: process.pid}
 	service.run = &run{started: process, ended: make(chan struct{})}
+	// A new leader proves that Linux has released this number, even if
+	// another parent collected the last member of the previous group.
+	if owner := s.draining[process.pid]; owner != nil {
+		s.releaseGroupLocked(owner)
+	}
 	s.running[process.pid] = service
 	s.log("starting service %q as process %d", service.Name, process.pid)
 	return service.status, nil
@@ -306,7 +311,9 @@ func (s *services) stop(name string) (status, error) {
 // every running service and waits for its process to end.
 func (s *services) shutDown(sig syscall.Signal) {
 	s.mu.Lock()
-	close(s.closing)
+	if !s.shuttingDown() {
+		close(s.closing)
+	}
 	s.log("received %s", signalName(int(sig)))
 	s.log("stopping the services")
 	var stopping []*run
@@ -413,7 +420,7 @@ func (s *services) cleanUpOne() bool {
 	}
 	if !isService {
 		if owner := s.draining[group]; owner != nil {
-			s.groupEmptyLocked(owner)
+			s.releaseIfEmptyLocked(owner)
 		}
 		return true
 	}
@@ -452,16 +459,22 @@ func (s *services) cleanUpOne() bool {
 	return true
 }
 
-// Signal zero checks for a process group without sending a signal. Only
-// ESRCH proves it is gone. A permission error, for example, does not.
+// The original leader has been collected. Signal zero checks for members
+// without sending a signal. If the leader's number now names a process
+// again, it has been reused: Linux reserves that number until the group
+// is empty. Treat permission errors conservatively.
 func groupGone(id int) bool {
-	return errors.Is(syscall.Kill(-id, 0), syscall.ESRCH)
+	if errors.Is(syscall.Kill(-id, 0), syscall.ESRCH) {
+		return true
+	}
+	_, err := syscall.Getpgid(id)
+	return err == nil
 }
 
-// groupEmptyLocked wakes a waiting start when the last member has been
+// releaseIfEmptyLocked wakes a waiting start when the last member has been
 // collected. Check again on start and at the deadline in case a member
 // left the group without an exit that the helper could observe.
-func (s *services) groupEmptyLocked(service *service) bool {
+func (s *services) releaseIfEmptyLocked(service *service) bool {
 	group := service.previous
 	if group == nil {
 		return true
@@ -469,10 +482,15 @@ func (s *services) groupEmptyLocked(service *service) bool {
 	if !groupGone(group.id) {
 		return false
 	}
+	s.releaseGroupLocked(service)
+	return true
+}
+
+func (s *services) releaseGroupLocked(service *service) {
+	group := service.previous
 	delete(s.draining, group.id)
 	service.previous = nil
 	close(group.empty)
-	return true
 }
 
 // endedChild returns the ID of a child process that has ended and is not
