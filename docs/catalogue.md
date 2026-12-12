@@ -148,7 +148,7 @@ Give each schema its own URL, for example `/schema-1/catalogue.json`. This CLI r
 
 One signature covers the document, including each [definition](definitions.md) and its `files`. Include exactly the `lockfile` and `from` paths, matching case. Use standard base64 for contents (`""` for zero bytes). The example encodes `ruff==0.6.9` plus a newline.
 
-Set `catalogue_dir` to an absolute path outside the repository. Use a private directory. Save the example as `document.json` there and set `catalogue_url` to the direct HTTPS URL for `catalogue.json` (HTTP 200, no redirects).
+Set `catalogue_dir` to the absolute path of a private directory outside the repository. Save the catalogue document there as `document.json`.
 
 Use a dedicated ECDSA P-256 key. The `purpose` field identifies the document as a catalogue, but anyone with access to the signing key can set that field. For a new key, run `cosign generate-key-pair` in a separate empty private directory outside the repository. Keep `cosign.key` there, password-protected. For existing keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
 
@@ -176,7 +176,11 @@ Cosign writes the signature and digest to `bundle.json` (Sigstore bundle format 
 
 Applying `@base64` to the whole document encodes file contents twice. The 16 MiB limit on the decompressed HTTP response leaves less than 9 MiB for raw files.
 
+If you're updating the repository copy, [replace and verify the source baseline](../README.md#replace-the-source-baseline) now. That procedure needs no server URL or overlay.
+
 #### Check the signed catalogue offline
+
+For publication or a configured build, set `catalogue_url` to the direct HTTPS URL for `catalogue.json` (HTTP 200, no redirects).
 
 Run this check on every revision before publishing. It verifies the signature and reports the signed size and bytes remaining under the 16 MiB limit. The Go overlay (`overlay.json`) substitutes your baseline and settings without editing repository files. `-require-catalogue-server` rejects `null` in `server.json`.
 

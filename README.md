@@ -462,7 +462,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 
 ### Replace the source baseline
 
-Contributors changing the catalogue in the repository need the signed `catalogue.json` and independently trusted `cosign.pub` from the [signing procedure](docs/catalogue.md#sign-a-catalogue-and-build-the-cli). Use its `catalogue_dir` and run the commands below from the repository root.
+To change the catalogue in the repository, follow the [signing procedure](docs/catalogue.md#sign-a-catalogue-and-build-the-cli) through [Sign a new revision](docs/catalogue.md#sign-a-new-revision), then return here. You need the signed `catalogue.json` and independently trusted `cosign.pub` in `catalogue_dir`. Run the commands below from the repository root.
 
 Leave `internal/catalogue/server.json` set to `null`. Copy the signed `catalogue.json` to `internal/catalogue/baseline.json`. To change keys, print the independently trusted public key as base64-encoded DER.
 
