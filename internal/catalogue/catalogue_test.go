@@ -457,6 +457,37 @@ func TestCatalogueRejectsAmbiguousDocuments(t *testing.T) {
 	}
 }
 
+// baselineWithMetadata keeps the real keyed Cosign signature from the
+// source build and adds synthetic log and timestamp data. These fields
+// must neither invalidate the signature nor substitute for it.
+func baselineWithMetadata(t *testing.T, alter func(envelope, bundle map[string]any)) []byte {
+	t.Helper()
+	var envelope map[string]any
+	if err := json.Unmarshal(baseline, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	bundle := envelope["bundle"].(map[string]any)
+	material := bundle["verificationMaterial"].(map[string]any)
+	material["publicKey"] = map[string]string{"hint": "untrusted-hint"}
+	material["tlogEntries"] = json.RawMessage(`[{"logIndex":"42","integratedTime":"1700000000"}]`)
+	material["timestampVerificationData"] = json.RawMessage(`{"rfc3161Timestamps":[{"signedTimestamp":"AQID"}]}`)
+	if alter != nil {
+		alter(envelope, bundle)
+	}
+	body, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func TestCatalogueIgnoresOptionalBundleMetadata(t *testing.T) {
+	c := client{baseline: baselineWithMetadata(t, nil)}
+	if _, err := c.load(t.Context()); err != nil {
+		t.Fatalf("valid signature with extra metadata: %v", err)
+	}
+}
+
 func TestCatalogueRejectsTamperedEmbeddedBaseline(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -474,22 +505,16 @@ func TestCatalogueRejectsTamperedEmbeddedBaseline(t *testing.T) {
 		{"DSSE envelope", func(_, bundle map[string]any) {
 			bundle["dsseEnvelope"] = map[string]any{}
 		}},
+		{"missing signature", func(_, bundle map[string]any) {
+			delete(bundle["messageSignature"].(map[string]any), "signature")
+		}},
 		{"different digest", func(_, bundle map[string]any) {
 			message := bundle["messageSignature"].(map[string]any)
 			message["messageDigest"].(map[string]any)["digest"] = make([]byte, sha256.Size)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var envelope map[string]any
-			if err := json.Unmarshal(baseline, &envelope); err != nil {
-				t.Fatal(err)
-			}
-			tc.alter(envelope, envelope["bundle"].(map[string]any))
-			body, err := json.Marshal(envelope)
-			if err != nil {
-				t.Fatal(err)
-			}
-			c := client{baseline: body}
+			c := client{baseline: baselineWithMetadata(t, tc.alter)}
 			if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), "catalogue signature") {
 				t.Fatalf("changed signature material: got %v, want signature error", err)
 			}

@@ -19,8 +19,8 @@ func newAgentCommand(options *globalOptions) *cobra.Command {
 		Short: "Commands about AI coding agents",
 		Long: `An agent is an AI coding program that runs in a sandbox.
 
-Use agent list --available to see the catalogue. This command does not
-list installed agents.`,
+Use agent list --available to see the catalogue. The agent list command
+does not yet show installed agents.`,
 		Example: "  prompt-jail agent list --available",
 	})
 	list := newCatalogueListCommand(options, definition.KindAgent, "list --available")
@@ -31,7 +31,7 @@ list installed agents.`,
 			return err
 		}
 		if !available {
-			return newUsageError(cmd, "agent list requires --available because it currently lists only catalogue entries")
+			return newUsageError(cmd, "agent list requires --available. Run prompt-jail agent list --available to see the catalogue")
 		}
 		return nil
 	}
@@ -52,30 +52,24 @@ func newModuleCommand(options *globalOptions) *cobra.Command {
 	return cmd
 }
 
-func newCatalogueListCommand(options *globalOptions, kind definition.Kind, usePrefix string) *cobra.Command {
-	example := fmt.Sprintf("  prompt-jail %s %s", kind, usePrefix)
+func newCatalogueListCommand(options *globalOptions, kind definition.Kind, listUsage string) *cobra.Command {
+	example := fmt.Sprintf("  prompt-jail %s %s", kind, listUsage)
 	loadOptions := catalogue.Options{AllowFallback: true}
 	list := readOnly(&cobra.Command{
-		Use:   usePrefix + " [options]",
+		Use:   listUsage + " [options]",
 		Short: fmt.Sprintf("List %ss available in the catalogue", kind),
 		Long: fmt.Sprintf(`List %ss from the verified catalogue of component definitions.
 
 The result shows the catalogue version and source, then the name, version
-and description of each %s. Use --offline to list the signed copy in the
-program (the embedded baseline). Builds without a catalogue server always
-use this copy.
+and description of each %s.
 
-The command warns on stderr and uses the baseline if the server or proxy
-is unreachable or the connection closes, resets or times out before a
-reply. Connecting, negotiating TLS and waiting for headers each have a
-five-second limit. HTTP 5xx from the server or 502, 503 or 504 from a
-proxy opening the connection also trigger fallback.
+Use --offline to skip the download and list the signed copy in the
+program (the embedded baseline). If the catalogue server is unavailable,
+the command warns you and uses this copy. It may be out of date.
+If the download is incomplete, access is denied or verification fails,
+the command stops with exit code 1. You can still try --offline.
 
-A certificate error, proxy denial, redirect, HTTP 4xx or incomplete
-response body stops the command with exit code 1. The request has a
-one-minute limit. Verification failures also stop the command,
-including a version older than the baseline or different content at the
-same version.
+Builds without a catalogue server always use the embedded baseline.
 
 With --output json, the result has "source", "catalogue_version",
 "server_configured", "fallback" and "%ss". Only an automatic fallback
@@ -127,23 +121,32 @@ type listedComponent struct {
 	Description string `json:"description"`
 }
 
+// catalogueSource is the location shown to users. The reason for using
+// the baseline is reported separately by ServerConfigured and Fallback.
+type catalogueSource string
+
+const (
+	embeddedCatalogue catalogueSource = "embedded"
+	remoteCatalogue   catalogueSource = "remote"
+)
+
 type catalogueInfo struct {
-	Source           string `json:"source"`
-	CatalogueVersion uint64 `json:"catalogue_version"`
-	ServerConfigured bool   `json:"server_configured"`
-	Fallback         bool   `json:"fallback"`
+	Source           catalogueSource `json:"source"`
+	CatalogueVersion uint64          `json:"catalogue_version"`
+	ServerConfigured bool            `json:"server_configured"`
+	Fallback         bool            `json:"fallback"`
 }
 
 func catalogueInfoFor(revision catalogue.Revision) catalogueInfo {
 	source := revision.Source()
 	info := catalogueInfo{
-		Source:           "embedded",
+		Source:           embeddedCatalogue,
 		CatalogueVersion: revision.Version(),
 		ServerConfigured: source != catalogue.Unconfigured,
 		Fallback:         source == catalogue.Fallback,
 	}
 	if source == catalogue.Remote {
-		info.Source = "remote"
+		info.Source = remoteCatalogue
 	}
 	return info
 }
@@ -171,15 +174,15 @@ type moduleListResult struct {
 
 func (r moduleListResult) text() string { return r.listText("modules", r.Modules) }
 
-func (r catalogueInfo) listText(kind string, components []listedComponent) string {
+func (r catalogueInfo) listText(plural string, components []listedComponent) string {
 	var b strings.Builder
 	source := "verified download from the catalogue server"
-	if r.Source == "embedded" {
+	if r.Source == embeddedCatalogue {
 		source = "embedded baseline"
 	}
 	fmt.Fprintf(&b, "Catalogue version %d (%s)\n\n", r.CatalogueVersion, source)
 	if len(components) == 0 {
-		fmt.Fprintf(&b, "No %s in this catalogue.", kind)
+		fmt.Fprintf(&b, "No %s in this catalogue.", plural)
 		if !r.ServerConfigured {
 			b.WriteString("\nThis build has no catalogue server configured and lists only the embedded baseline.")
 		}
