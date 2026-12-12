@@ -55,15 +55,24 @@ func noPrerequisiteChecks(name string) error {
 	return fmt.Errorf("%w for %s", errNoPrerequisiteChecks, name)
 }
 
+// hasChecks reports whether the selection includes any checks, without
+// running them. Workstation checks apply to every selection.
+func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) bool {
+	if len(registry.shared) != 0 {
+		return true
+	}
+	for _, b := range selected {
+		if len(b.Prerequisites) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // noChecksHelp explains the no-checks hint without running checks for help.
 func (registry prerequisiteRegistry) noChecksHelp() string {
-	if len(registry.shared) != 0 {
+	if registry.hasChecks(registry.backends...) {
 		return ""
-	}
-	for _, b := range registry.backends {
-		if len(b.Prerequisites) != 0 {
-			return ""
-		}
 	}
 	var help strings.Builder
 	help.WriteString(`

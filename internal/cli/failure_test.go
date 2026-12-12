@@ -280,7 +280,11 @@ func TestJSONSetupExplainsWhenNoPlanCanBePreviewed(t *testing.T) {
 	root := newRootCommandWithChecks(nil, prepareSetupPrompt)
 	got := executeOn(root, []string{"setup", "--backend", "podman", "--output=json"})
 	requireFailure(t, got, "confirmation_required", 1)
-	for _, want := range []string{"--dry-run", "--yes", "no checks for podman", "no plan to preview"} {
+	for _, want := range []string{
+		"no checks for podman",
+		"no plan to preview with --dry-run or apply with --yes",
+		"prompt-jail setup --backend podman --help",
+	} {
 		if !strings.Contains(got.stdout, want) {
 			t.Errorf("missing %q in %s", want, got.stdout)
 		}

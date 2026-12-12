@@ -27,6 +27,7 @@ type setupRun struct {
 	plan             setupPlan
 	repairs          []plannedRepair
 	repairDiagnostic error
+	applyStarted     bool
 }
 
 type plannedRepair struct {
@@ -34,10 +35,17 @@ type plannedRepair struct {
 	apply     func(context.Context) error
 }
 
+func newSetupRun(ctx context.Context, name string) *setupRun {
+	run := &setupRun{plan: setupPlan{Backend: name, Steps: []setupStep{}}}
+	trackChanges(ctx, run)
+	return run
+}
+
 func (r *setupRun) apply(ctx context.Context) error {
 	p := &r.plan
 	advice := "A fix may be incomplete. Wait for any installer to finish before retrying. " + remainingFixes(p.Backend)
-	onInterrupt(ctx, r.interruptFailure, advice)
+	setForcedExitAdvice(ctx, advice)
+	r.applyStarted = true
 	for i := range p.Steps {
 		if p.Steps[i].Automatic {
 			p.Steps[i].Outcome = fixSkipped
@@ -95,15 +103,11 @@ func remainingFixes(name string) string {
 	return fmt.Sprintf("See what remains with %q", setupPreviewCommand(name))
 }
 
-// interruptBeforeApply reports cancellation during inspection or confirmation.
-func interruptBeforeApply(name string) func(error) error {
-	return func(cause error) error {
-		return fmt.Errorf("%w. No fixes were applied. %s", cause, remainingFixes(name))
-	}
-}
-
 func (r *setupRun) interruptFailure(cause error) error {
 	p := &r.plan
+	if !r.applyStarted {
+		return fmt.Errorf("%w. No fixes were applied. %s", cause, remainingFixes(p.Backend))
+	}
 	report := interruptedSetupReport{setupPlan: *p, Shared: nil, Checks: nil, restartStatus: p.restarts()}
 	diagnostic := fmt.Errorf("%w. %s", cause, remainingFixes(p.Backend))
 	var details []string

@@ -101,8 +101,8 @@ func beforeSeparator(root *cobra.Command, args []string) []string {
 // the options. Call before the action for a forced exit, and after ExecuteC
 // for argument errors that bypass the pre-run hook. Both use the same flag.
 func recordParsedOutput(cmd *cobra.Command, err error) {
-	var usage *usageError
-	if cmd.DisableFlagParsing || (errors.As(err, &usage) && usage.parseFailed) {
+	var parseErr *optionParseError
+	if cmd.DisableFlagParsing || errors.As(err, &parseErr) {
 		return
 	}
 	root := cmd.Root()

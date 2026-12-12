@@ -626,6 +626,16 @@ func TestSetupAcceptsAnOrdinaryWriter(t *testing.T) {
 	}
 }
 
+func TestSetupHelpExplainsWhatTheUserApproves(t *testing.T) {
+	got := execute([]string{"setup", "--help"})
+	opening, _, _ := strings.Cut(got.stdout, "\n\n")
+	for _, want := range []string{"plan", "sources", "administrator rights", "restart", "manual"} {
+		if !strings.Contains(opening, want) {
+			t.Errorf("setup help should explain %q in its introduction: %s", want, opening)
+		}
+	}
+}
+
 func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 	got := execute([]string{"setup", "--help"})
 	usage, fields, found := strings.Cut(got.stdout, "JSON fields for scripts")

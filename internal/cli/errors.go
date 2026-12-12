@@ -18,7 +18,6 @@ type usageError struct {
 	message string
 	// helpCommand is the command line that shows the usage that applies.
 	helpCommand string
-	parseFailed bool
 }
 
 func (e *usageError) Error() string { return e.message }
@@ -37,14 +36,19 @@ func newUsageError(cmd *cobra.Command, format string, args ...any) *usageError {
 // as a file with several problems: printError writes the summary and, below
 // it, every detail on a line of its own.
 type detailedError struct {
-	summary    string
-	textSuffix string // punctuation before the list in text mode only
-	details    []string
-	cause      error
+	summary string
+	details []string
+	cause   error
 }
 
 func (e *detailedError) Error() string { return e.summary }
 func (e *detailedError) Unwrap() error { return e.cause }
+
+// optionParseError distinguishes an incomplete flag parse from a usage
+// error after parsing, when the parsed output format is authoritative.
+type optionParseError struct{ *usageError }
+
+func (e *optionParseError) Unwrap() error { return e.usageError }
 
 // optionError words an option the command line got wrong. cobra passes the
 // error of pflag, its option parser, whose messages speak of "flags" and
@@ -54,9 +58,7 @@ func optionError(cmd *cobra.Command, err error) error {
 	if !known {
 		message = err.Error()
 	}
-	usage := newUsageError(cmd, "%s", message)
-	usage.parseFailed = true
-	return usage
+	return &optionParseError{newUsageError(cmd, "%s", message)}
 }
 
 // rootOptionError adds usage to pflag errors that Cobra returned directly.
@@ -123,12 +125,14 @@ func printError(stderr io.Writer, err error) {
 		return
 	}
 	message := err.Error()
-	var detailed *detailedError
-	if errors.As(err, &detailed) {
-		message += detailed.textSuffix
+	// Only definition diagnostics introduce a list of problems with a colon.
+	var coded *codedError
+	if errors.As(err, &coded) && coded.code == codeDefinitionInvalid {
+		message += ":"
 	}
 	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(message))
-	if detailed != nil {
+	var detailed *detailedError
+	if errors.As(err, &detailed) {
 		for _, detail := range detailed.details {
 			fmt.Fprintf(stderr, "  %s\n", terminal.Line(detail))
 		}

@@ -16,6 +16,7 @@ import (
 
 // backendRegistration puts the adapter's checks alongside its declaration.
 // DefaultSetupOn is the operating system where setup selects it by default.
+// DocumentationURL points to the official guide shown when no checks exist.
 type backendRegistration struct {
 	backend.Declaration
 	Prerequisites    []backend.PrerequisiteCheck
@@ -225,33 +226,28 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context) backendLi
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
-		result.hint = readinessHint(registry.backends, report, runtime.GOOS)
+		result.hint = registry.readinessHint(runtime.GOOS)
 	}
 	return result
 }
 
 // readinessHint points to setup where it has a default, otherwise to doctor.
 // Point to help when no checks are available.
-func readinessHint(backends []backendRegistration, report prerequisiteReport, operatingSystem string) string {
-	selected, hasDefault := defaultSetupBackend(backends, operatingSystem)
+func (registry prerequisiteRegistry) readinessHint(operatingSystem string) string {
+	selected, hasDefault := defaultSetupBackend(registry.backends, operatingSystem)
 	command := "prompt-jail doctor"
 	if hasDefault {
 		command = backendCommand("setup", selected.Name)
 	}
 	help := command + " --help"
-	if len(report.findings()) == 0 {
-		return fmt.Sprintf("This version has no checks. Run %q.", help)
-	}
-	if !hasDefault {
-		return fmt.Sprintf("Run %q to check prerequisites.", command)
-	}
-	hasBackendChecks := slices.ContainsFunc(report.Backends, func(b backendReport) bool {
-		return b.Backend == selected.Name && len(b.Checks) > 0
-	})
 	switch {
-	case !hasBackendChecks && len(report.Shared) == 0:
+	case !registry.hasChecks(registry.backends...):
+		return fmt.Sprintf("This version has no prerequisite checks. See %q.", help)
+	case !hasDefault:
+		return fmt.Sprintf("Run %q to check prerequisites.", command)
+	case !registry.hasChecks(selected):
 		return fmt.Sprintf("No checks for %s. Run %q.", selected.Name, help)
-	case !hasBackendChecks:
+	case len(selected.Prerequisites) == 0:
 		return fmt.Sprintf("Run %q to review and apply shared fixes only.", command)
 	default:
 		return fmt.Sprintf("Run %q to review and apply fixes.", command)

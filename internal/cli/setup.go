@@ -26,24 +26,29 @@ func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, prep
 	cmd := showsDryRun(&cobra.Command{
 		Use:   "setup [options]",
 		Short: "Preview and apply fixes for a backend's prerequisites",
-		Long: `Use --dry-run to preview fixes for the backend and shared workstation
-prerequisites. Run setup without --dry-run to review and apply the plan.
+		Long: `Setup checks backend and workstation prerequisites and offers to fix them.
+The plan lists automatic fixes, their sources and manual steps. It also
+shows which fixes need administrator rights or a restart.
+
+Use --dry-run to preview the plan. Run setup without it to apply fixes.
 Wait for the question. Setup discards earlier input.
 If setup cannot read your answer, it applies no fixes.
 Use --yes to apply without asking. JSON mode requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + registry.noChecksHelp() + `
 
 A failed fix stops later fixes. Unless interrupted, setup rechecks after
 attempting fixes. Setup exits 0 if all checks pass or only a restart remains.
-A dry run also exits 0 for missing or outdated prerequisites. No checks,
-a check error, a failed fix, an unmet requirement after setup or missing
-or declined confirmation cause exit 1.
+A dry run also exits 0 for missing or outdated prerequisites. Setup exits 1
+if no checks are available, a check or fix fails, or a prerequisite still
+needs a fix after setup. Missing, declined, unreadable or overlong answers
+also give exit 1.
 
-Press Ctrl-C before confirmation to cancel without applying fixes. During
-a fix, Ctrl-C asks it to stop. Setup skips later fixes and reports each step
-without rechecking. It discards any unfinished recheck. Ctrl-C exits 130,
-as does Ctrl-Break on Windows. SIGTERM exits 143. A second signal forces
-exit and can cut off the report. An installer may keep running. Wait for
-it to finish, then preview again with the same backend and --dry-run.` + backendNamesHelp(registry.backends),
+Ctrl-C during the initial checks or at the prompt cancels setup before any
+fix runs. During a fix, Ctrl-C asks it to stop. Setup skips later fixes and
+reports each step without rechecking. It discards any unfinished recheck.
+Ctrl-C exits 130, as does Ctrl-Break on Windows. SIGTERM exits 143.
+A second signal forces exit and can cut off the report. An installer may
+keep running. Wait for it to finish, then preview again with the same
+backend and --dry-run.` + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
@@ -103,22 +108,26 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 
 func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globalOptions, selected backendRegistration, yes bool, preparePrompt promptPreparation) error {
 	ctx := cmd.Context()
+	hasChecks := registry.hasChecks(selected)
 	if options.output == formatJSON && !yes && !options.dryRun {
-		if len(registry.shared) == 0 && len(selected.Prerequisites) == 0 {
-			return confirmationRequired(fmt.Sprintf("setup in JSON mode requires --dry-run or --yes. This version has no checks for %s, so there is no plan to preview", selected.Name))
+		if !hasChecks {
+			help := backendCommand("setup", selected.Name) + " --help"
+			return confirmationRequired(fmt.Sprintf(
+				"setup cannot ask for confirmation in JSON mode. This version has no checks for %s, so there is no plan to preview with --dry-run or apply with --yes. Run %q",
+				selected.Name, help))
 		}
 		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 	}
-	onInterrupt(ctx, interruptBeforeApply(selected.Name), "")
+	run := newSetupRun(ctx, selected.Name)
+	if !hasChecks {
+		return noPrerequisiteChecks(selected.Name)
+	}
 	observed, err := registry.inspectSetup(ctx, selected)
 	if err != nil {
 		return err
 	}
 	initial := observed.report().findings()
-	if len(initial) == 0 {
-		return noPrerequisiteChecks(selected.Name)
-	}
-	run := newSetupRun(observed)
+	run.preparePlan(observed)
 	if options.dryRun {
 		if err := initial.inspectionFailure(); err != nil {
 			return &failedReport{reportGuidance(options.output, err, ""), run.plan}
@@ -176,14 +185,11 @@ type setupStep struct {
 	Outcome         fixOutcome `json:"outcome,omitempty"`
 }
 
-func newSetupRun(inspection setupInspection) *setupRun {
-	run := &setupRun{plan: setupPlan{
-		Backend: inspection.backend, Steps: []setupStep{}, BackendChecksAvailable: len(inspection.Checks) > 0,
-	}}
+func (r *setupRun) preparePlan(inspection setupInspection) {
+	r.plan.BackendChecksAvailable = len(inspection.Checks) > 0
 	for _, group := range inspection.groups() {
-		run.addFindings(group)
+		r.addFindings(group)
 	}
-	return run
 }
 
 func (r *setupRun) addFindings(group scopedFindings) {

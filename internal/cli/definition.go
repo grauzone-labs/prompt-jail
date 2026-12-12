@@ -168,7 +168,7 @@ func invalidDefinition(path string, problems []definition.Problem) error {
 		}
 		details = append(details, problem.String())
 	}
-	return &detailedError{summary: summary, textSuffix: ":", details: details}
+	return &detailedError{summary: summary, details: details}
 }
 
 // counted writes a number of things: "1 problem", "2 problems".

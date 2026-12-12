@@ -13,12 +13,16 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
-// The signal goroutine reads only atomic values. The command goroutine owns
-// buildError, which preserves the account of repairs until publication.
+// A command that can make changes keeps its account until publication.
+// Only the command goroutine calls interruptFailure, after execution ends.
+type interruptReporter interface {
+	interruptFailure(cause error) error
+}
+
 type interruptState struct {
 	jsonOutput   atomic.Bool
 	forcedAdvice atomic.Pointer[string]
-	buildError   func(error) error
+	reporter     interruptReporter
 }
 
 type interruptStateKey struct{}
@@ -37,14 +41,18 @@ func (state *interruptState) recordOutput(format outputFormat) {
 	}
 }
 
-// onInterrupt keeps one registration for the current command. A new call
-// replaces it as setup moves from inspection to applying the plan. Only a
-// graceful interrupt uses the callback, which can read live repair state.
-// The signal goroutine gets immutable advice for a forced exit.
-func onInterrupt(ctx context.Context, buildError func(error) error, forcedAdvice string) {
+// trackChanges registers a command's report once, when its run is created.
+func trackChanges(ctx context.Context, reporter interruptReporter) {
 	if state := interruptStateFrom(ctx); state != nil {
-		state.buildError = buildError
-		state.forcedAdvice.Store(&forcedAdvice)
+		state.reporter = reporter
+	}
+}
+
+// The signal goroutine reads only immutable advice and the atomic format.
+// It never reads the live report.
+func setForcedExitAdvice(ctx context.Context, advice string) {
+	if state := interruptStateFrom(ctx); state != nil {
+		state.forcedAdvice.Store(&advice)
 	}
 }
 
@@ -64,10 +72,8 @@ func (state *interruptState) resolveInterrupt(ctx context.Context, result *error
 		cause = fmt.Errorf("%w. An internal error occurred while stopping. %s", cause, commandline.BugReport)
 	}
 	*result = cause
-	// Only the command goroutine registers and invokes this callback.
-	// The signal listener never reads the plan or its outcomes.
-	if state.buildError != nil {
-		*result = state.buildError(cause)
+	if state.reporter != nil {
+		*result = state.reporter.interruptFailure(cause)
 	}
 }
 

@@ -45,12 +45,11 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 				}
 				selected = []backendRegistration{registered}
 			}
-			report := doctorResult{registry.inspect(cmd.Context(), selected)}
-			all := report.findings()
-			if len(all) == 0 {
+			if !registry.hasChecks(selected...) {
 				return noPrerequisiteChecks(name)
 			}
-			if err := all.inspectionFailure(); err != nil {
+			report := doctorResult{registry.inspect(cmd.Context(), selected)}
+			if err := report.findings().inspectionFailure(); err != nil {
 				return &failedReport{reportGuidance(options.output, err, ""), report}
 			}
 			return options.print(cmd.OutOrStdout(), report)

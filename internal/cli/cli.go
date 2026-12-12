@@ -26,8 +26,8 @@
 //     to internal. A detailedError adds one line per detail.
 //     Explain what went wrong and name a command that can fix it.
 //   - Honor cancellation of cmd.Context(). An interrupt exits with 130
-//     or 143 and supersedes the command's result (ADR 0025). Register
-//     an account of changes with onInterrupt before starting a repair.
+//     or 143 and supersedes the command's result (ADR 0025). A command
+//     that makes changes registers its run with trackChanges at creation.
 //   - Results and error messages are escaped through terminal.Text,
 //     terminal.Line and harmlessJSON so control characters cannot alter
 //     what the terminal displays. terminal.Text keeps line breaks.
