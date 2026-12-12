@@ -399,7 +399,7 @@ Use a short-lived, single-use Tailscale auth key for a temporary device (select 
 
 To try this without containers, follow [Try inbound access directly on Linux](#try-inbound-access-directly-on-linux) through creation of the access file. In the second terminal, replace the gateway startup and `gateway_pid` lines with the command below. Leave the sample service running and skip the route change. This example uses systemd's password prompt to avoid echoing the key.
 
-**Have the key ready before you start.** The gateway starts its 10-second timer when it reads standard input, after parsing options and the allow-list. Answer the prompt within 10 seconds of starting the command. Keep the key out of command arguments, environment variables, files and logs.
+**Have the key ready before you start.** The gateway reads one key from a pipe on standard input before opening any ports. You have 10 seconds from the start of that read to answer the prompt and let the pipe close. Use printable ASCII without spaces. The 4096-byte limit includes an optional final newline (LF only). Keep the key out of command arguments, environment variables, files and logs.
 
 ```sh
 systemd-ask-password 'Tailscale auth key' | bin/prompt-jail-gateway \
@@ -407,7 +407,7 @@ systemd-ask-password 'Tailscale auth key' | bin/prompt-jail-gateway \
   --access-config "$demo_access/access.json" --tailscale
 ```
 
-The gateway reads one key from a pipe on standard input before opening any ports. Close the pipe within 10 seconds. Use printable ASCII without spaces. The 4096-byte limit includes an optional final newline (LF only). In network mode `none`, the gateway skips both the key and the access file and never joins.
+In network mode `none`, the gateway skips both the key and the access file and never joins.
 
 Wait for `Listening for Tailscale access on`. The gateway prints its Tailscale address, port and a fresh device name beginning with `prompt-jail-`. Use the name to find this gateway in the device list. On another device connected to your tailnet, replace `100.80.20.10` below with the printed address. Keep the brackets around an IPv6 address, for example `[fd7a:115c:a1e0::1]`. If you chose a different port, replace all three occurrences of `7000`. The example uses curl to connect to the gateway while preserving the configured tool name in the HTTP request. Enter the sandbox access token at curl's password prompt. The demo returns `Editor demo`.
 
@@ -440,7 +440,7 @@ Both listeners use the same authentication and live policy. Each allows up to 51
 
 Enrollment starts once the workstation listener opens and has a one-minute deadline. An invalid access file delays enrollment until a successful reload. The Tailscale auth key can expire while you correct the file.
 
-If enrollment fails, workstation access and egress continue. The gateway distinguishes a working directory problem, an enrollment timeout, another enrollment failure and a listener failure. It suppresses library error details to protect the key. Check the tmpfs mount, connectivity, key validity and device approval as indicated. Restart with a fresh Tailscale auth key to retry enrollment or recover a stopped tailnet listener.
+If enrollment fails, the workstation listener and egress continue. The gateway distinguishes a working directory problem, an enrollment timeout, another enrollment failure and a listener failure. It suppresses library error details to protect the key. Check the tmpfs mount, connectivity, key validity and device approval as indicated. Restart with a fresh Tailscale auth key to retry enrollment or recover a stopped tailnet listener.
 
 If the workstation listener stops, the tailnet listener closes too. A reload can reopen only the workstation listener. The gateway reminds you that restoring Tailscale access requires a fresh key. Restart without `--tailscale` to disable Tailscale access.
 

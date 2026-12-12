@@ -30,7 +30,7 @@ type accessListener interface {
 type inboundAccess struct {
 	server       accessListener
 	history      access.RouteHistory
-	tailnet      *tailscaleAccess
+	tailscale    *tailscaleAccess
 	announcement <-chan string
 }
 
@@ -43,7 +43,7 @@ func (a *inboundAccess) done() <-chan struct{} {
 
 func (a *inboundAccess) close() {
 	a.stopServing()
-	a.tailnet.waitForCleanup()
+	a.tailscale.waitForCleanup()
 }
 
 // On listener loss the event loop must remain available for reloads,
@@ -52,7 +52,7 @@ func (a *inboundAccess) stopServing() {
 	if a.server == nil {
 		return
 	}
-	a.tailnet.stop()
+	a.tailscale.stop()
 	a.announcement = nil
 	a.server.Close()
 	a.server = nil
@@ -63,7 +63,7 @@ const retryingInbound = "Retrying inbound access on this SIGHUP."
 
 // A reload already in progress reports Tailscale recovery with its outcome.
 func (a *inboundAccess) retryHint() string {
-	return retryInbound + a.tailnet.recovery()
+	return retryInbound + a.tailscale.recovery()
 }
 
 func reportInboundClosed(stderr io.Writer, cause error, recovery string) {
@@ -104,9 +104,9 @@ func (a *inboundAccess) load(path string, egress access.Reservations, stdout, st
 	}
 	a.server = server
 	announceAccess(stdout, stderr, "inbound access", fmt.Sprintf("Listening for access on %v", server.Address()))
-	a.announcement = a.tailnet.start(server, stderr)
-	if a.tailnet != nil && a.announcement == nil {
-		fmt.Fprintln(stderr, "prompt-jail-gateway: workstation access reopened."+a.tailnet.recovery())
+	a.announcement = a.tailscale.start(server, stderr)
+	if a.tailscale != nil && a.announcement == nil {
+		fmt.Fprintln(stderr, "prompt-jail-gateway: workstation listener reopened."+a.tailscale.recovery())
 	}
 	return nil
 }

@@ -68,9 +68,10 @@ What the gateway does:
   - On Linux, --tailscale adds a private tailnet listener on the same
     access port. It requires --access-config and a gateway built with
     -tags ts_omit_logtail,ts_omit_portmapper. Pipe one Tailscale auth key
-    to stdin and close the pipe within 10 seconds. Never pass the key as
-    an argument. Network mode none keeps both listeners closed and skips
-    the pipe.
+    to stdin and close the pipe within 10 seconds. Use printable ASCII
+    without spaces, up to 4096 bytes including an optional final newline
+    (LF only). Never pass the key as an argument. Network mode none keeps
+    both listeners closed and skips the key and the access file.
     See "Tailscale access" in the README for setup and connection examples.
 
 Write the allow-list in a text file with one host name per line, such as
@@ -328,10 +329,10 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join ta
 		}
 		key := readTailscaleAuthKey(input)
 		if key == "" {
-			return fail("pipe one Tailscale auth key to stdin and close the pipe within 10 seconds (up to 4096 bytes including an optional newline)")
+			return fail("pipe one Tailscale auth key to stdin and close the pipe within 10 seconds. Use printable ASCII without spaces, up to 4096 bytes including an optional final newline (LF only)")
 		}
 		cfg.Tailscale = true
-		inbound.tailnet = &tailscaleAccess{join: join, key: key}
+		inbound.tailscale = &tailscaleAccess{join: join, key: key}
 	}
 	if o.auditEvents != "" {
 		audit, err := openAuditEvents(o.auditEvents)

@@ -62,7 +62,7 @@ func TestTailscaleRequiresPrivatePipe(t *testing.T) {
 
 func TestTailscaleRejectsInvalidInput(t *testing.T) {
 	requireInboundAccess(t)
-	for _, input := range []string{"", " \n", "two\nlines", "bad\x00input", strings.Repeat("x", 4097)} {
+	for _, input := range []string{"", " \n", "line\r\n", "two\nlines", "bad\x00input", strings.Repeat("x", 4097)} {
 		r, w, err := os.Pipe()
 		if err != nil {
 			t.Fatal(err)
@@ -71,8 +71,9 @@ func TestTailscaleRejectsInvalidInput(t *testing.T) {
 		go func() { defer w.Close(); io.WriteString(w, input) }()
 		var stderr bytes.Buffer
 		code := runGateway(tailnetArgs("unused"), io.Discard, &stderr, r, unexpectedJoin)
-		if code != 1 || !strings.Contains(stderr.String(), "one Tailscale auth key") {
-			t.Fatalf("invalid input of length %d was not refused", len(input))
+		if code != 1 || !strings.Contains(stderr.String(), "one Tailscale auth key") ||
+			!strings.Contains(stderr.String(), "printable ASCII without spaces") || !strings.Contains(stderr.String(), "LF only") {
+			t.Fatalf("missing rejection or format guidance for input of length %d", len(input))
 		}
 	}
 }
@@ -189,7 +190,7 @@ func TestTailscaleAccess(t *testing.T) {
 		t.Fatal("missing authentication challenge")
 	}
 	if request(true) != 200 {
-		t.Fatal("tailnet tool request failed")
+		t.Fatal("tool request on the tailnet listener failed")
 	}
 	status, closed := tailnetSSH(t, addr, token)
 	closed.Close()
@@ -273,7 +274,7 @@ func tailscaleAccessFile(t *testing.T) string {
 	return path
 }
 
-func TestTailnetEnrollmentFailureIsPrivate(t *testing.T) {
+func TestTailscaleEnrollmentFailureIsPrivate(t *testing.T) {
 	requireInboundAccess(t)
 	path := tailscaleAccessFile(t)
 	key := rand.Text()
@@ -283,14 +284,14 @@ func TestTailnetEnrollmentFailureIsPrivate(t *testing.T) {
 		}
 		return tailnetEndpoint{}, errors.New(string(input))
 	}
-	inbound := inboundAccess{tailnet: &tailscaleAccess{join: join, key: tailscaleAuthKey(key)}}
+	inbound := inboundAccess{tailscale: &tailscaleAccess{join: join, key: tailscaleAuthKey(key)}}
 	defer inbound.close()
 	var stderr bytes.Buffer
 	if err := inbound.load(path, allowAccess{}, io.Discard, &stderr); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case <-inbound.tailnet.done:
+	case <-inbound.tailscale.done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("enrollment did not finish")
 	}
@@ -299,19 +300,19 @@ func TestTailnetEnrollmentFailureIsPrivate(t *testing.T) {
 	}
 	conn, err := net.DialTimeout("tcp", inbound.server.Address().String(), time.Second)
 	if err != nil {
-		t.Fatal("enrollment failure halted workstation access")
+		t.Fatal("enrollment failure stopped the workstation listener")
 	}
 	conn.Close()
 }
 
-func TestWorkstationListenerLossReportsTailnetRestart(t *testing.T) {
+func TestWorkstationListenerLossReportsTailscaleAccessRestart(t *testing.T) {
 	workstation := &stoppedListener{done: make(chan struct{})}
 	close(workstation.done)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	tailnet := &tailscaleAccess{cancel: cancel, done: make(chan struct{})}
-	close(tailnet.done)
-	inbound := inboundAccess{server: workstation, tailnet: tailnet}
+	enrollment := &tailscaleAccess{cancel: cancel, done: make(chan struct{})}
+	close(enrollment.done)
+	inbound := inboundAccess{server: workstation, tailscale: enrollment}
 	var stderr bytes.Buffer
 	inbound.retireStopped(&stderr, inbound.retryHint())
 	if ctx.Err() == nil || !strings.Contains(stderr.String(), "Restart with a fresh Tailscale auth key") {
@@ -333,7 +334,7 @@ func TestTailscaleCleanupCannotStallShutdown(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		stalled := &tailscaleAccess{cancel: cancel, done: make(chan struct{})}
-		inbound := inboundAccess{server: server, tailnet: stalled}
+		inbound := inboundAccess{server: server, tailscale: stalled}
 		finished := make(chan struct{})
 		go func() { inbound.close(); close(finished) }()
 		time.Sleep(7 * time.Second)
@@ -384,7 +385,7 @@ func TestTailscaleShutdownDiscardsPendingAnnouncement(t *testing.T) {
 		close(joined)
 		return tailnetEndpoint{listener: ln, node: ln, address: ln.Addr().(*net.TCPAddr).AddrPort()}, nil
 	}
-	inbound := inboundAccess{tailnet: &tailscaleAccess{join: join, key: tailscaleAuthKey(rand.Text())}}
+	inbound := inboundAccess{tailscale: &tailscaleAccess{join: join, key: tailscaleAuthKey(rand.Text())}}
 	var stdout bytes.Buffer
 	if err := inbound.load(path, allowAccess{}, &stdout, io.Discard); err != nil {
 		t.Fatal(err)
@@ -415,7 +416,7 @@ func TestTailscaleAnnouncementReportsBrokenOutput(t *testing.T) {
 	}
 }
 
-func TestTailscaleRecoveryAfterListenerLoss(t *testing.T) {
+func TestTailscaleRecoveryAfterWorkstationListenerLoss(t *testing.T) {
 	requireInboundAccess(t)
 	node := &tailscaleAccess{join: unexpectedJoin, key: tailscaleAuthKey(rand.Text())}
 	if !strings.Contains(node.recovery(), "waits for inbound access") {
@@ -425,12 +426,12 @@ func TestTailscaleRecoveryAfterListenerLoss(t *testing.T) {
 	_, node.cancel = context.WithCancel(t.Context())
 	node.done = make(chan struct{})
 	close(node.done)
-	inbound := inboundAccess{server: &stoppedListener{}, tailnet: node}
+	inbound := inboundAccess{server: &stoppedListener{}, tailscale: node}
 	inbound.close()
-	if !strings.Contains(inbound.tailnet.recovery(), restartTailscale) {
+	if !strings.Contains(inbound.tailscale.recovery(), restartTailscale) {
 		t.Error("missing restart hint on later unsuccessful reload")
 	}
-	if inbound.tailnet.start(&stoppedListener{}, io.Discard) != nil {
+	if inbound.tailscale.start(&stoppedListener{}, io.Discard) != nil {
 		t.Error("must not retry enrollment after closing Tailscale access")
 	}
 	defer inbound.close()
@@ -439,11 +440,11 @@ func TestTailscaleRecoveryAfterListenerLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(stderr.String(), restartTailscale) {
-		t.Error("missing restart hint when only workstation access reopens")
+		t.Error("missing restart hint when only the workstation listener reopens")
 	}
 }
 
-func TestTailnetAcceptFailureKeepsWorkstationListener(t *testing.T) {
+func TestTailnetListenerFailureKeepsWorkstationListener(t *testing.T) {
 	requireInboundAccess(t)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -454,7 +455,7 @@ func TestTailnetAcceptFailureKeepsWorkstationListener(t *testing.T) {
 	join := func(context.Context, tailscaleAuthKey, uint16) (tailnetEndpoint, error) {
 		return tailnetEndpoint{listener: ln, node: ln, address: ln.Addr().(*net.TCPAddr).AddrPort()}, nil
 	}
-	inbound := inboundAccess{tailnet: &tailscaleAccess{join: join, key: tailscaleAuthKey(rand.Text())}}
+	inbound := inboundAccess{tailscale: &tailscaleAccess{join: join, key: tailscaleAuthKey(rand.Text())}}
 	defer inbound.close()
 	var stderr bytes.Buffer
 	if err := inbound.load(tailscaleAccessFile(t), allowAccess{}, io.Discard, &stderr); err != nil {
@@ -466,7 +467,7 @@ func TestTailnetAcceptFailureKeepsWorkstationListener(t *testing.T) {
 		t.Fatal("missing Tailscale announcement")
 	}
 	select {
-	case <-inbound.tailnet.done:
+	case <-inbound.tailscale.done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("tailnet listener still running after Accept failed")
 	}
@@ -475,7 +476,7 @@ func TestTailnetAcceptFailureKeepsWorkstationListener(t *testing.T) {
 	}
 	conn, err := net.DialTimeout("tcp", inbound.server.Address().String(), time.Second)
 	if err != nil {
-		t.Fatal("tailnet Accept failure halted workstation access")
+		t.Fatal("tailnet listener failure stopped the workstation listener")
 	}
 	conn.Close()
 }
@@ -506,7 +507,7 @@ func TestWorkstationListenerFailureDoesNotWaitForTailscaleCleanup(t *testing.T) 
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		stalled := &tailscaleAccess{cancel: cancel, done: make(chan struct{})}
-		inbound := inboundAccess{server: workstation, tailnet: stalled}
+		inbound := inboundAccess{server: workstation, tailscale: stalled}
 		start := time.Now()
 		inbound.retireStopped(io.Discard, inbound.retryHint())
 		if time.Since(start) != 0 || !workstation.closed || ctx.Err() == nil {
@@ -515,4 +516,17 @@ func TestWorkstationListenerFailureDoesNotWaitForTailscaleCleanup(t *testing.T) 
 		close(stalled.done)
 		inbound.close()
 	})
+}
+
+func TestTailscaleHelpExplainsInput(t *testing.T) {
+	var out bytes.Buffer
+	if run([]string{"--help"}, &out, io.Discard) != 0 {
+		t.Fatal("gateway help failed")
+	}
+	text := strings.Join(strings.Fields(out.String()), " ")
+	for _, rule := range []string{"printable ASCII without spaces", "LF only", "4096 bytes", "10 seconds"} {
+		if !strings.Contains(text, rule) {
+			t.Errorf("missing Tailscale input rule %q", rule)
+		}
+	}
 }

@@ -19,6 +19,6 @@ The gateway must run as an OCI container on Podman and WSL Containers and as an 
 
 ## Linux gateway build (issue #13)
 
-Build the Linux release gateway with `CGO_ENABLED=0` and `-tags ts_omit_logtail,ts_omit_portmapper`. This is the single gateway binary shipped alongside the CLI. The tags remove Tailscale's file-backed diagnostics, log uploads and automatic router port mapping. The same binary runs with Tailscale off by default. Untagged development builds can still run egress and workstation access, but refuse Tailscale enrollment. See [ADR 0004](./0004-all-inbound-access-terminates-at-the-gateway.md#tailscale-access-issue-13) for the in-memory node and its lifetime.
+Build the Linux release gateway with `CGO_ENABLED=0` and `-tags ts_omit_logtail,ts_omit_portmapper`. This is the single gateway binary shipped alongside the CLI. The tags remove Tailscale's file-backed diagnostics, log uploads and automatic router port mapping. The same binary runs with Tailscale off by default. Untagged development builds can still run egress and the workstation listener, but refuse Tailscale enrollment. See [ADR 0004](./0004-all-inbound-access-terminates-at-the-gateway.md#tailscale-access-issue-13) for the in-memory node and its lifetime.
 
 Embedding the userspace network stack increases the size of the Linux gateway. With Go 1.27.5 on linux/amd64, the unstripped executable grew from about 12 MB to 33 MB. The release build keeps this code in the gateway so the image still needs no separate networking process.

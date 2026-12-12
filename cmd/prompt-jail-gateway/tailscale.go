@@ -19,7 +19,7 @@ func (tailscaleAuthKey) Format(out fmt.State, _ rune) {
 	io.WriteString(out, "[redacted]")
 }
 
-// Only the inbound listener crosses this boundary. Egress has no tailnet
+// Only the tailnet listener crosses this boundary. Egress has no tailnet
 // dialer, resolver, routing configuration or node management interface.
 type tailnetOpener func(ctx context.Context, key tailscaleAuthKey, port uint16) (tailnetEndpoint, error)
 
@@ -66,7 +66,7 @@ func readTailscaleAuthKey(input io.Reader) tailscaleAuthKey {
 }
 
 // A gateway consumes one key and attempts enrollment once. A failed
-// enrollment never takes down workstation access, egress or policy reloads.
+// enrollment never takes down the workstation listener, egress or policy reloads.
 type tailscaleAccess struct {
 	join   tailnetOpener
 	key    tailscaleAuthKey
