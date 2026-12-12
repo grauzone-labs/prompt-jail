@@ -65,11 +65,11 @@ type failedReport struct {
 
 func (r *failedReport) Unwrap() error { return r.error }
 
-// A reportWithNextStep adds guidance to the failure message after any
-// reference to the text report. Return "" when no further action is needed.
-type reportWithNextStep interface {
+// A reportWithGuidance supplies sentences to append to the diagnostic.
+// Only text can refer to an earlier report. Return nil for no guidance.
+type reportWithGuidance interface {
 	result
-	nextStep() string
+	failureGuidance(outputFormat, errorCode) []string
 }
 
 // encodeResult checks the shape of every command's JSON object. Preserve

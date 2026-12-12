@@ -643,6 +643,9 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 	if !strings.Contains(beforeUsage, "Ctrl-C") || !strings.Contains(beforeUsage, "without rechecking") {
 		t.Error("explain how Ctrl-C affects fixes before the usage and options")
 	}
+	if !strings.Contains(reference, "the plan was declined") {
+		t.Error("explain that declining the plan exits with status 1")
+	}
 	if !hasUsage || strings.Contains(beforeUsage, "https://") || !strings.Contains(reference, "podman.io/docs/installation") ||
 		!strings.Contains(reference, "Exit codes:") || !strings.Contains(reference, "130") || !strings.Contains(reference, "143") {
 		t.Errorf("want installation links and exit codes after usage: %s", got.stdout)

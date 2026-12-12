@@ -211,11 +211,16 @@ func classifyFailure(err error) (errorCode, int) {
 	}
 }
 
-// diagnosticExtras lets an error add format-specific punctuation or
-// guidance without changing its code, message or shared detail lines.
-type diagnosticExtras interface {
+// A textListError introduces detail lines with a colon in text mode.
+type textListError interface {
 	error
-	extras(outputFormat) (suffix string, details []string)
+	introducesList() bool
+}
+
+// A jsonHintError adds a line of guidance to the JSON details array.
+type jsonHintError interface {
+	error
+	jsonHint() string
 }
 
 // describeFailure assembles the diagnostic for either output format.
@@ -224,17 +229,9 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 	problem := diagnostic{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
 	var failed *failedReport
 	if errors.As(err, &failed) {
-		if format == formatText {
-			switch {
-			case errors.Is(failed.error, errInspectionFailed):
-				problem.Message += ". See the details above"
-			case errors.Is(failed.error, errPrerequisitesUnmet):
-				problem.Message += ". See the report above for fixes"
-			}
-		}
-		if report, ok := failed.report.(reportWithNextStep); ok {
-			if next := report.nextStep(); next != "" {
-				problem.Message += ". " + next
+		if report, ok := failed.report.(reportWithGuidance); ok {
+			for _, line := range report.failureGuidance(format, code) {
+				problem.Message += ". " + line
 			}
 		}
 	}
@@ -242,11 +239,13 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 	if errors.As(err, &detailed) {
 		problem.Details = append(problem.Details, detailed.details...)
 	}
-	var extra diagnosticExtras
-	if errors.As(err, &extra) {
-		suffix, details := extra.extras(format)
-		problem.Message += suffix
-		problem.Details = append(problem.Details, details...)
+	var list textListError
+	if format == formatText && errors.As(err, &list) && list.introducesList() {
+		problem.Message += ":"
+	}
+	var hint jsonHintError
+	if format == formatJSON && errors.As(err, &hint) {
+		problem.Details = append(problem.Details, hint.jsonHint())
 	}
 	var usage *usageError
 	if format == formatText && errors.As(err, &usage) {

@@ -29,7 +29,8 @@ func (p *promptTerminal) Write(b []byte) (int, error) {
 	return p.Buffer.Write(b)
 }
 
-func TestSetupDiscardsInputBeforeAsking(t *testing.T) {
+func openTestTerminal(t *testing.T) (*os.File, *os.File) {
+	t.Helper()
 	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
 	if err != nil {
 		// Hosted Linux runners provide a PTY. Fail if that coverage disappears.
@@ -39,7 +40,7 @@ func TestSetupDiscardsInputBeforeAsking(t *testing.T) {
 		}
 		t.Skip(err)
 	}
-	defer master.Close()
+	t.Cleanup(func() { master.Close() })
 	if err := unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +52,27 @@ func TestSetupDiscardsInputBeforeAsking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer terminal.Close()
+	t.Cleanup(func() { terminal.Close() })
+	return master, terminal
+}
+
+func TestInterruptStartsOnFreshTerminalLine(t *testing.T) {
+	master, terminal := openTestTerminal(t)
+	stderr := &promptTerminal{master: master, terminal: terminal}
+	stderr.WriteString("^C")
+	publishResult(io.Discard, stderr, &bytes.Buffer{}, false, &interruption{130})
+	if got := stderr.String(); got != "^C\nprompt-jail: interrupted\n" {
+		t.Errorf("terminal: %q", got)
+	}
+	var redirected bytes.Buffer
+	publishResult(io.Discard, &redirected, &bytes.Buffer{}, false, &interruption{130})
+	if got := redirected.String(); got != "prompt-jail: interrupted\n" {
+		t.Errorf("redirected: %q", got)
+	}
+}
+
+func TestSetupDiscardsInputBeforeAsking(t *testing.T) {
+	master, terminal := openTestTerminal(t)
 	if _, err := master.WriteString("y\n"); err != nil {
 		t.Fatal(err)
 	}

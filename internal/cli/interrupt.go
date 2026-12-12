@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
@@ -98,6 +99,14 @@ type interruption struct{ status int }
 
 func (e *interruption) Error() string { return "interrupted" }
 
+// finishInterruptLine ends a terminal's echoed ^C before the diagnostic.
+// Piped output must start directly with the report or error.
+func finishInterruptLine(stderr io.Writer) {
+	if file, ok := stderr.(interface{ Fd() uintptr }); ok && term.IsTerminal(int(file.Fd())) {
+		fmt.Fprintln(stderr)
+	}
+}
+
 // The first signal lets a repair stop safely. Keep listening in case it
 // cannot stop and the user explicitly chooses an immediate exit.
 func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) {
@@ -120,8 +129,11 @@ func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) 
 			select {
 			case <-stop:
 				return
-			case <-signals:
+			case second := <-signals:
 				if !state.jsonOutput.Load() {
+					if second == os.Interrupt {
+						finishInterruptLine(stderr)
+					}
 					line := "prompt-jail: interrupted again"
 					if advice := state.forcedAdvice.Load(); advice != nil && *advice != "" {
 						line += ". " + *advice

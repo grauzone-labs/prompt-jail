@@ -65,6 +65,12 @@ type doctorResult struct {
 	prerequisiteReport
 }
 
+var _ reportWithGuidance = doctorResult{}
+
+func (doctorResult) failureGuidance(format outputFormat, code errorCode) []string {
+	return inspectionGuidance(format, code)
+}
+
 func (r doctorResult) text() string {
 	text := r.prerequisiteReport.text()
 	var hinted bool

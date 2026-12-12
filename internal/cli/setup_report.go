@@ -73,12 +73,27 @@ func (r *setupRun) complete(observed setupInspection) (setupResult, error) {
 	return report, nil
 }
 
-var _ reportWithNextStep = setupResult{}
+var (
+	_ reportWithGuidance = setupPlan{}
+	_ reportWithGuidance = setupResult{}
+)
 
-func (r setupResult) nextStep() string {
-	if !r.newRepair {
-		return ""
+func (setupPlan) failureGuidance(format outputFormat, code errorCode) []string {
+	return inspectionGuidance(format, code)
+}
+
+func (r setupResult) failureGuidance(format outputFormat, code errorCode) []string {
+	guidance := inspectionGuidance(format, code)
+	if format == formatText && code == codePrerequisitesUnmet {
+		guidance = append(guidance, "See the report above for fixes")
 	}
+	if r.newRepair {
+		guidance = append(guidance, r.previewAdvice())
+	}
+	return guidance
+}
+
+func (r setupResult) previewAdvice() string {
 	preview := setupPreviewCommand(r.Backend)
 	if r.RestartRequired {
 		return fmt.Sprintf("Restart your workstation, then preview remaining fixes with %q", preview)

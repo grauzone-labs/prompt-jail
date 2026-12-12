@@ -161,16 +161,11 @@ func unreadableDefinition(path string, err error) error {
 // In JSON the message stands alone beside the details array.
 type definitionProblems struct{ *detailedError }
 
-var _ diagnosticExtras = (*definitionProblems)(nil)
+var _ textListError = (*definitionProblems)(nil)
 
 func (e *definitionProblems) Unwrap() error { return e.detailedError }
 
-func (e *definitionProblems) extras(format outputFormat) (string, []string) {
-	if format == formatText && len(e.details) > 0 {
-		return ":", nil
-	}
-	return "", nil
-}
+func (e *definitionProblems) introducesList() bool { return len(e.details) > 0 }
 
 // invalidDefinition reports the problems of the file at path, the first
 // problemsShown of them line by line.

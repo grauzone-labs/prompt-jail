@@ -404,3 +404,24 @@ func TestSetupDoesNotPromptAfterAnInterrupt(t *testing.T) {
 		t.Errorf("want the signal that stopped setup, got %v", err)
 	}
 }
+
+func TestOnlyPrerequisiteReportsReferToTheirDetails(t *testing.T) {
+	for _, tc := range []struct {
+		report result
+		cause  error
+		want   string
+	}{
+		{doctorResult{}, errInspectionFailed, ". See the details above"},
+		{setupPlan{}, errInspectionFailed, ". See the details above"},
+		{setupResult{}, errInspectionFailed, ". See the details above"},
+		{setupResult{}, errPrerequisitesUnmet, ". See the report above for fixes"},
+		{outsideText{}, errInspectionFailed, ""},
+	} {
+		err := &failedReport{error: tc.cause, report: tc.report}
+		text, _ := describeFailure(formatText, err)
+		doc, _ := describeFailure(formatJSON, err)
+		if text.Message != tc.cause.Error()+tc.want || doc.Message != tc.cause.Error() {
+			t.Errorf("%T: text %q, JSON %q", tc.report, text.Message, doc.Message)
+		}
+	}
+}

@@ -28,6 +28,13 @@ var (
 	errInspectionFailed     = withCode(codeCheckFailed, errors.New("could not determine the status of some prerequisites"))
 )
 
+func inspectionGuidance(format outputFormat, code errorCode) []string {
+	if format == formatText && code == codeCheckFailed {
+		return []string{"See the details above"}
+	}
+	return nil
+}
+
 func backendCommand(command, name string) string {
 	line := "prompt-jail " + command
 	if name != "" {
@@ -53,22 +60,15 @@ func (e *noChecksError) Error() string {
 	return message
 }
 
-func (e *noChecksError) helpHint() string {
+var _ jsonHintError = (*noChecksError)(nil)
+
+func (e *noChecksError) jsonHint() string {
 	return fmt.Sprintf("See %q.", helpCommand(backendCommand(e.command, e.backend)))
-}
-
-var _ diagnosticExtras = (*noChecksError)(nil)
-
-func (e *noChecksError) extras(format outputFormat) (string, []string) {
-	if format == formatJSON {
-		return "", []string{e.helpHint()}
-	}
-	return "", nil
 }
 
 func (e *noChecksError) confirmationFailure() error {
 	return confirmationRequired(e.Error()+" and setup cannot ask for confirmation in JSON mode",
-		"There is no plan to preview with --dry-run or apply with --yes.", e.helpHint())
+		"There is no plan to preview with --dry-run or apply with --yes.", e.jsonHint())
 }
 
 func noChecksGuidance(command string) string {

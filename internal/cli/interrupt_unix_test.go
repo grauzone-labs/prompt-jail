@@ -195,7 +195,7 @@ func interruptCommand(tc interruptScenario, manual bool) int {
 		<-ctx.Done()
 		if tc.twice {
 			if manual {
-				fmt.Fprintln(os.Stderr, "Press Ctrl-C again")
+				fmt.Fprintln(os.Stderr, "\nPress Ctrl-C again")
 			} else {
 				syscall.Kill(os.Getpid(), syscall.SIGINT)
 			}

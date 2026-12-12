@@ -19,14 +19,14 @@
 //     stderr. In JSON mode, never prompt or write to stderr.
 //   - Return a failedReport to keep an inspection or repair report with
 //     its error. Text reports go to stderr. JSON reports share one object
-//     with the error on stdout (ADR 0024). Implement reportWithNextStep
-//     on a report to add guidance in both formats.
+//     with the error on stdout (ADR 0024). Implement reportWithGuidance
+//     to add report-specific references or next steps to the message.
 //   - Return newUsageError for a command line that was not understood
 //     (exit 2). For other failures use withCode and a code documented in
 //     the root help (exit 1). Uncoded errors such as output failures map
 //     to internal. A detailedError adds one line per detail in both
-//     formats. Implement diagnosticExtras for format-specific additions
-//     such as the JSON help hint for missing checks.
+//     formats. Implement textListError to introduce a list in text mode
+//     or jsonHintError to add guidance to the JSON details array.
 //     Explain what went wrong and name a command that can fix it.
 //   - Honor cancellation of cmd.Context(). An interrupt exits with 130
 //     or 143 and supersedes the command's result (ADR 0025). A command
@@ -202,6 +202,10 @@ func publishResult(stdout, stderr io.Writer, out *bytes.Buffer, jsonOutput bool,
 	}
 	if jsonOutput {
 		return publishJSONFailure(stdout, err)
+	}
+	var interrupted *interruption
+	if errors.As(err, &interrupted) && interrupted.status == commandline.ExitInterrupt {
+		finishInterruptLine(stderr)
 	}
 	var failed *failedReport
 	if errors.As(err, &failed) {

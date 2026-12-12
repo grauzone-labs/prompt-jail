@@ -16,11 +16,11 @@ Exit codes:
     0  all checks pass, only a restart remains, or a dry run finds
        missing or outdated prerequisites without a check failure
     1  a check or fix failed, a prerequisite is still unmet, no checks
-       exist, or setup could not obtain a valid confirmation
+       are available, the plan was declined or setup could not obtain
+       a valid answer
     2  the command line was not understood
   130  interrupted by Ctrl-C (SIGINT) or Ctrl-Break on Windows
   143  interrupted by SIGTERM
-  ` + forcedExitStatus + `
 
 JSON fields for scripts:
   If "backend_checks_available" is false, only shared checks ran. A report
@@ -55,9 +55,12 @@ prompt. JSON mode requires --dry-run or --yes and never prompts.
 
 Ctrl-C during initial checks or at the prompt prevents all fixes. During a
 fix, Ctrl-C asks it to stop. Setup skips later fixes and reports each step
-without rechecking. It discards any unfinished recheck. A second Ctrl-C
-forces exit and may cut off the report. Wait for any installer to finish,
-then run setup with --dry-run for the same backend.` + setupDefaultsHelp(registry.backends) + explanation + backendNamesHelp(registry.backends),
+without rechecking. It discards any unfinished recheck.
+
+` + forcedExitHelp + `
+
+Wait for any installer to finish before checking what remains. Run setup
+with --dry-run for the same backend.` + setupDefaultsHelp(registry.backends) + explanation + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
