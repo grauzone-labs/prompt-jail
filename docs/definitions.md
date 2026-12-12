@@ -18,7 +18,7 @@ The format of a definition, with its fields and their rules, is called its schem
 
 ## Example
 
-A definition lives in a folder of its own, together with the files it names. This is `team-tools.yaml`, the definition of a made-up module:
+A definition lives in a folder of its own, together with the files it names. The [catalogue document](catalogue.md#catalogue-document) includes the definition and those files under one signature. This is `team-tools.yaml`, the definition of a made-up module:
 
 ```yaml
 schema: 1

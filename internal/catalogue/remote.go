@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// Release builds stamp these with the publisher's HTTPS endpoint and the
+// Release builds stamp these with the catalogue server URL and the
 // base64-encoded DER public key. An unstamped build has only the baseline.
 var (
 	releaseURL       string
@@ -21,14 +21,20 @@ var (
 )
 
 const (
-	maxDownload = 16 << 20 // 16 MiB for the signed catalogue and its bundle
-	timeout     = 5 * time.Second
+	maxDownload    = 16 << 20 // 16 MiB for the signed catalogue and its bundle
+	headerTimeout  = 5 * time.Second
+	requestTimeout = time.Minute
 )
 
-var errUnavailable = errors.New("catalogue server is unreachable")
+// ErrConnection is a connection failure that does not indicate an outage.
+var ErrConnection = errors.New("the catalogue connection failed before the response headers arrived")
+
+var errUnavailable = errors.New("catalogue server is unavailable")
 
 func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.address, nil)
+	requestCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, c.address, nil)
 	if err != nil {
 		return Revision{}, errors.New("catalogue endpoint is invalid")
 	}
@@ -39,13 +45,23 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 	}
 	httpClient := http.Client{
 		Transport: transport,
-		Timeout:   timeout,
+		Timeout:   requestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 	defer httpClient.CloseIdleConnections()
+	// Bound the wait for a connection and headers separately so an offline
+	// workstation need not wait for the full download deadline.
+	waitForHeaders := time.AfterFunc(headerTimeout, cancel)
 	response, err := httpClient.Do(request)
+	if !waitForHeaders.Stop() {
+		// If headers arrived as the timer fired, we still own the body.
+		if response != nil {
+			response.Body.Close()
+		}
+		return Revision{}, errUnavailable
+	}
 	if err != nil {
 		if errors.Is(err, errUnavailable) || unreachable(err) {
 			return Revision{}, errUnavailable
@@ -55,9 +71,12 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 		if errors.As(err, &certificate) {
 			return Revision{}, errors.New("could not verify the TLS certificate for the catalogue connection")
 		}
-		return Revision{}, errors.New("could not connect to the catalogue server. Check your network and proxy settings")
+		return Revision{}, ErrConnection
 	}
 	defer response.Body.Close()
+	if response.StatusCode >= 500 && response.StatusCode < 600 {
+		return Revision{}, errUnavailable
+	}
 	if response.StatusCode != http.StatusOK {
 		return Revision{}, fmt.Errorf("catalogue server returned HTTP %d", response.StatusCode)
 	}
@@ -76,8 +95,8 @@ func newTransport() *http.Transport {
 	}
 }
 
-// Only a proxy establishing the HTTPS tunnel can report an upstream outage
-// here. An HTTP error from the catalogue server itself always fails the call.
+// This hook sees only the proxy's reply to CONNECT. Treat upstream
+// outages as unavailable and leave access denials as errors.
 func checkProxyConnection(_ context.Context, _ *url.URL, _ *http.Request, response *http.Response) error {
 	switch response.StatusCode {
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:

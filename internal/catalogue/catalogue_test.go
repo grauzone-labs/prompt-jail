@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -46,16 +48,21 @@ func TestCatalogueEntryPreservesDefinitionAndCompanionBytes(t *testing.T) {
 	if !ok {
 		t.Fatal("test-module missing from catalogue")
 	}
-	if entry.YAML() != yaml || entry.YAMLDigest() != sha256.Sum256([]byte(yaml)) {
-		t.Fatalf("definition text or digest changed: %q, %x", entry.YAML(), entry.YAMLDigest())
+	if entry.YAML() != yaml {
+		t.Fatalf("definition text changed: %q", entry.YAML())
+	}
+	// A fixed vector pins the entry digest format, including the empty file.
+	const wantDigest = "b37b43d5e4389e3375cbe53cdb500b0f900136934aef1fd358bd452b743ac1d4"
+	if got := fmt.Sprintf("%x", entry.Digest()); got != wantDigest {
+		t.Errorf("entry digest = %s, want %s", got, wantDigest)
 	}
 	changed, err := parse(bytes.Replace(document, []byte("AP8K"), []byte("AP8L"), 1), Embedded)
 	if err != nil {
 		t.Fatal(err)
 	}
 	updated, ok := changed.Lookup(definition.KindModule, "test-module")
-	if !ok || updated.Digest() == entry.Digest() || updated.YAMLDigest() != entry.YAMLDigest() {
-		t.Fatal("changing only a file must change the entry digest and preserve the YAML digest")
+	if !ok || updated.Digest() == entry.Digest() || updated.YAML() != entry.YAML() {
+		t.Fatal("changing only a file must change the entry digest and preserve the YAML")
 	}
 	want := []byte{0, 255, 10}
 	data, ok := entry.File("data.bin")
@@ -126,32 +133,35 @@ func (f catalogueRoundTrip) RoundTrip(req *http.Request) (*http.Response, error)
 	return f(req)
 }
 
+func testClient(address string, transport http.RoundTripper) client {
+	return client{address: address, publicKey: sourcePublicKey, baseline: baseline, transport: transport}
+}
+
 func TestCatalogueCancellationDoesNotSuggestRetry(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c := client{
-		address:   "https://catalogue.invalid/",
-		publicKey: sourcePublicKey,
-		baseline:  baseline,
-		transport: catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
-			cancel()
-			return nil, ctx.Err()
-		}),
-	}
+	c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+		cancel()
+		return nil, ctx.Err()
+	}))
 	if _, err := c.load(ctx); err != context.Canceled {
 		t.Fatalf("got %v, want plain cancellation", err)
 	}
 }
 
-func TestCatalogueDNSFailure(t *testing.T) {
-	c := client{
-		address:   "https://catalogue.invalid/",
-		publicKey: sourcePublicKey,
-		baseline:  baseline,
-		transport: catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
-			return nil, &net.DNSError{Err: "no such host", Name: req.URL.Hostname()}
-		}),
+func TestCatalogueConnectionClosedBeforeHeaders(t *testing.T) {
+	c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+		return nil, io.EOF
+	}))
+	if _, err := c.load(t.Context()); !errors.Is(err, ErrConnection) || !strings.Contains(err.Error(), "before the response headers") {
+		t.Fatalf("got %v, want a failed connection without fallback", err)
 	}
+}
+
+func TestCatalogueDNSFailure(t *testing.T) {
+	c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+		return nil, &net.DNSError{Err: "no such host", Name: req.URL.Hostname()}
+	}))
 	revision, err := c.load(t.Context())
 	if err != nil || revision.Source != Embedded {
 		t.Fatalf("got source %q, error %v, want the baseline", revision.Source, err)
@@ -166,27 +176,57 @@ func (b stalledBody) Read([]byte) (int, error) {
 	return 0, b.ctx.Err()
 }
 
+// slowBody delivers the document after the header deadline but before
+// the overall deadline. The simulated clock avoids a real wait.
+type slowBody struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (b *slowBody) Read(buf []byte) (int, error) {
+	if b.reader == nil {
+		select {
+		case <-time.After(12 * time.Second):
+			b.reader = bytes.NewReader(baseline)
+		case <-b.ctx.Done():
+			return 0, b.ctx.Err()
+		}
+	}
+	return b.reader.Read(buf)
+}
+
+func TestCatalogueSlowBody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(&slowBody{ctx: req.Context()})}, nil
+		}))
+		revision, err := c.load(t.Context())
+		if err != nil || revision.Source != Remote {
+			t.Fatalf("got source %q, error %v, want the verified download", revision.Source, err)
+		}
+	})
+}
+
 func TestCatalogueRequestDeadline(t *testing.T) {
 	for _, phase := range []string{"before headers", "during body"} {
 		t.Run(phase, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				c := client{
-					address:   "https://catalogue.invalid/",
-					publicKey: sourcePublicKey,
-					baseline:  baseline,
-					transport: catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
-						if phase == "before headers" {
-							<-req.Context().Done()
-							return nil, req.Context().Err()
-						}
-						body := io.MultiReader(strings.NewReader("{"), stalledBody{req.Context()})
-						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
-					}),
-				}
+				c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+					if phase == "before headers" {
+						<-req.Context().Done()
+						return nil, req.Context().Err()
+					}
+					body := io.MultiReader(strings.NewReader("{"), stalledBody{req.Context()})
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+				}))
 				start := time.Now()
 				revision, err := c.load(t.Context())
-				if elapsed := time.Since(start); elapsed != 5*time.Second {
-					t.Fatalf("deadline after %v, want 5s", elapsed)
+				want := time.Minute
+				if phase == "before headers" {
+					want = 5 * time.Second
+				}
+				if elapsed := time.Since(start); elapsed != want {
+					t.Fatalf("deadline after %v, want %v", elapsed, want)
 				}
 				if phase == "before headers" {
 					if err != nil || revision.Source != Embedded {
@@ -200,19 +240,26 @@ func TestCatalogueRequestDeadline(t *testing.T) {
 	}
 }
 
-func TestCatalogueServerBadGatewayFails(t *testing.T) {
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	t.Cleanup(server.Close)
-	c := client{
-		address:   server.URL,
-		publicKey: sourcePublicKey,
-		baseline:  baseline,
-		transport: server.Client().Transport,
-	}
-	if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), "HTTP 502") {
-		t.Fatalf("got %v, want a catalogue server error", err)
+func TestCatalogueServerStatus(t *testing.T) {
+	for _, status := range []int{302, 401, 403, 404, 429, 500, 502, 503, 504} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if status == http.StatusFound {
+					w.Header().Set("Location", "/elsewhere")
+				}
+				w.WriteHeader(status)
+			}))
+			t.Cleanup(server.Close)
+			c := testClient(server.URL, server.Client().Transport)
+			revision, err := c.load(t.Context())
+			if status >= 500 {
+				if err != nil || revision.Source != Embedded || !revision.Fallback {
+					t.Fatalf("HTTP %d: source %q, fallback %v, error %v, want the baseline", status, revision.Source, revision.Fallback, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("HTTP %d", status)) {
+				t.Fatalf("got %v, want HTTP %d error", err, status)
+			}
+		})
 	}
 }
 
@@ -244,12 +291,7 @@ func TestProxyFailures(t *testing.T) {
 			// Force even the loopback destination through a local proxy.
 			transport := newTransport()
 			transport.Proxy = http.ProxyURL(proxyURL)
-			c := client{
-				address:   "https://127.0.0.1/catalogue",
-				publicKey: sourcePublicKey,
-				baseline:  baseline,
-				transport: transport,
-			}
+			c := testClient("https://127.0.0.1/catalogue", transport)
 			revision, err := c.load(t.Context())
 			if !tc.offline {
 				if err == nil {

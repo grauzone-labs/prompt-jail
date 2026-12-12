@@ -1,6 +1,6 @@
 // Package catalogue reads verified revisions of the catalogue of component definitions.
 // Each entry retains its parsed definition, original YAML and the files it names.
-// Entry.Digest covers all those source bytes. Entry.YAMLDigest covers the YAML alone.
+// Entry.Digest covers all those source bytes.
 package catalogue
 
 import (
@@ -30,6 +30,8 @@ type Revision struct {
 	Source  Source
 	// Fallback is true only when an attempted download was unavailable.
 	Fallback bool
+	// NoServer records that the build contains only the embedded baseline.
+	NoServer bool
 	entries  []Entry
 	digest   [sha256.Size]byte
 }
