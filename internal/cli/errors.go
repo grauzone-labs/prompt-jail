@@ -18,6 +18,8 @@ type usageError struct {
 	message string
 	// helpCommand is the command line that shows the usage that applies.
 	helpCommand string
+	// An incomplete parse leaves the raw --output scan authoritative.
+	parseFailed bool
 }
 
 func (e *usageError) Error() string { return e.message }
@@ -42,12 +44,6 @@ type detailedError struct {
 func (e *detailedError) Error() string { return e.summary }
 func (e *detailedError) Unwrap() error { return e.cause }
 
-// optionParseError distinguishes an incomplete flag parse from a usage
-// error after parsing, when the parsed output format is authoritative.
-type optionParseError struct{ *usageError }
-
-func (e *optionParseError) Unwrap() error { return e.usageError }
-
 // optionError words an option the command line got wrong. cobra passes the
 // error of pflag, its option parser, whose messages speak of "flags" and
 // "shorthands"; prompt-jail calls them options.
@@ -56,7 +52,9 @@ func optionError(cmd *cobra.Command, err error) error {
 	if !known {
 		message = err.Error()
 	}
-	return &optionParseError{newUsageError(cmd, "%s", message)}
+	usage := newUsageError(cmd, "%s", message)
+	usage.parseFailed = true
+	return usage
 }
 
 // rootOptionError adds usage to pflag errors that Cobra returned directly.
@@ -211,11 +209,12 @@ func classifyFailure(err error) (errorCode, int) {
 	}
 }
 
-// A diagnosticError owns the details of a failure. Only the outermost
-// such error contributes them, even if its cause also has guidance.
+// The outermost diagnosticError completes the diagnostic with detail
+// lines, punctuation or a usage hint. Inner causes still determine the
+// failure code but cannot add unrelated guidance.
 type diagnosticError interface {
 	error
-	addDetails(outputFormat, *diagnostic)
+	completeDiagnostic(outputFormat, *diagnostic)
 }
 
 var (
@@ -223,13 +222,13 @@ var (
 	_ diagnosticError = (*detailedError)(nil)
 )
 
-func (e *usageError) addDetails(format outputFormat, problem *diagnostic) {
+func (e *usageError) completeDiagnostic(format outputFormat, problem *diagnostic) {
 	if format == formatText {
 		problem.usage = fmt.Sprintf("Run %q for usage.", e.helpCommand)
 	}
 }
 
-func (e *detailedError) addDetails(_ outputFormat, problem *diagnostic) {
+func (e *detailedError) completeDiagnostic(_ outputFormat, problem *diagnostic) {
 	problem.Details = append(problem.Details, e.details...)
 }
 
@@ -251,7 +250,7 @@ func describeFailure(format outputFormat, err error) (diagnostic, int) {
 	}
 	var detail diagnosticError
 	if errors.As(err, &detail) {
-		detail.addDetails(format, &problem)
+		detail.completeDiagnostic(format, &problem)
 	}
 	return problem, status
 }

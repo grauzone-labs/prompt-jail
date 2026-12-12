@@ -13,7 +13,7 @@ The code is one of a closed, documented set, each naming what a script would do 
 ## Considered options
 
 - **Only the exit-code classes as codes.** Rejected: a script still cannot tell a missing prerequisite from a failed repair.
-- **One code per failure site** (`setup.confirmation_too_long`). Rejected: the codes would follow the code's structure, so refactoring would break scripts.
+- **One code per failure site** (`setup.confirmation_too_long`). Rejected: refactoring the program could change the error codes and break scripts.
 - **One envelope for every document** (`{"ok":…,"result":…,"error":…}`). Rejected: breaks every documented success shape for no gain over the `"error"` key and the exit code.
 - **A bare `{"error":…}` failure without the report.** Rejected: a failed `doctor` or `setup` would lose its observations.
 - **Failure JSON on stderr, success on stdout.** Rejected: keeps the text-mode split, but a script has to capture and parse two streams.
@@ -21,7 +21,6 @@ The code is one of a closed, documented set, each naming what a script would do 
 
 ## Consequences
 
-- If a command such as `doctor` fails and has a report, the JSON failure document includes that report. The command leaves stderr empty.
 - The root help's "error messages go to stderr" holds for text mode only and must say so.
 - The root help documents the failure shape and every code with a one-line meaning, and a test keeps that list equal to the code set; the README's rules table summarises it. Commands' own help does not list codes, so the list cannot drift per command.
 - With `--output json`, `setup` never asks a question and prints no plan before applying it: it needs `--yes` or `--dry-run`, and without either it fails with `confirmation_required` and changes nothing. A person or script can review the plan with `--dry-run` first. The final document carries the plan.

@@ -45,8 +45,8 @@ func (state *interruptState) recordOutput(format outputFormat) {
 // the options. Call before the action for a forced exit, and after ExecuteC
 // for argument errors that bypass the pre-run hook. Both use the same flag.
 func (state *interruptState) recordParsedOutput(cmd *cobra.Command, err error) {
-	var parseErr *optionParseError
-	if cmd.DisableFlagParsing || errors.As(err, &parseErr) {
+	var usage *usageError
+	if cmd.DisableFlagParsing || (errors.As(err, &usage) && usage.parseFailed) {
 		return
 	}
 	root := cmd.Root()

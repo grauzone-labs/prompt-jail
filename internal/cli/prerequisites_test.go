@@ -652,13 +652,13 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 	if !strings.Contains(fields, "https://github.com/grauzone-labs/prompt-jail#setup-output-for-scripts") {
 		t.Error("link to the field reference for users without a local README")
 	}
-	if !strings.Contains(reference, "cannot ask") {
+	if !strings.Contains(reference, "Setup cannot ask") || !strings.Contains(reference, "JSON mode was used without --dry-run or --yes") {
 		t.Error("explain that setup exits 1 when it cannot ask for confirmation")
 	}
-	if !strings.Contains(reference, "the plan was declined") {
+	if !strings.Contains(reference, "The plan was declined") {
 		t.Error("explain that declining the plan exits with status 1")
 	}
-	if !hasUsage || strings.Contains(beforeUsage, "https://") || !strings.Contains(reference, "podman.io/docs/installation") ||
+	if !hasUsage || strings.Contains(beforeUsage, "https://") || !strings.Contains(reference, "#installation-guides") ||
 		!strings.Contains(reference, "Exit codes:") || !strings.Contains(reference, "130") || !strings.Contains(reference, "143") {
 		t.Errorf("want installation links and exit codes after usage: %s", got.stdout)
 	}
@@ -683,21 +683,15 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		}
 		intro, guides, found := strings.Cut(empty.stdout, "Installation guides:")
 		if !found || !strings.Contains(intro, `See "Installation guides" below`) ||
-			!strings.Contains(intro, "Options for every command:") || !strings.Contains(guides, "https://podman.io/docs/installation") {
+			!strings.Contains(intro, "Options for every command:") || !strings.Contains(guides, "https://github.com/grauzone-labs/prompt-jail#installation-guides") {
 			t.Errorf("%s help should point directly to installation guides: %s", command, empty.stdout)
 		}
 		if empty.exitCode != 0 || !strings.Contains(empty.stdout, noChecksReadiness) ||
 			!strings.Contains(empty.stdout, `"prompt-jail backend list"`) {
 			t.Errorf("%s help should explain why readiness is unknown", command)
 		}
-		for _, guide := range []string{
-			"https://podman.io/docs/installation",
-			"https://learn.microsoft.com/en-us/windows/wsl/wsl-container",
-			"https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements",
-		} {
-			if !strings.Contains(empty.stdout, guide) {
-				t.Errorf("%s help does not point to %s", command, guide)
-			}
+		if !strings.Contains(empty.stdout, "readiness column") || !strings.Contains(empty.stdout, "meets each backend's prerequisites") {
+			t.Errorf("%s help must explain what readiness means in backend list", command)
 		}
 		checks := prerequisiteChecks{"podman": {checkResult("Tool", backend.PrerequisiteOK, "Present.", "")}}
 		available := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), args)
@@ -751,17 +745,6 @@ func TestSetupKeepsRepairsAlignedWithManualSteps(t *testing.T) {
 		manual, automatic := steps[2*i], steps[2*i+1]
 		if manual.Check != "Manual "+name || manual.Outcome != "manual" || automatic.Check != name || automatic.Outcome != "applied" {
 			t.Fatalf("outcomes do not match the approved plan: %v", steps)
-		}
-	}
-}
-
-func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
-	registry := prerequisiteRegistry{backends: knownBackends()[:1]}
-	for _, command := range []string{"doctor", "setup"} {
-		got := executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), []string{command, "--help"})
-		if got.exitCode != 0 || !strings.Contains(got.stdout, "podman.io/docs/installation") ||
-			strings.Contains(got.stdout, "learn.microsoft.com") || strings.Contains(got.stdout, "proxmox.com") {
-			t.Errorf("%s help should only link to registered backends", command)
 		}
 	}
 }

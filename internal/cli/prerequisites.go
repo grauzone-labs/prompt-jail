@@ -64,7 +64,7 @@ func (e *noChecksError) Error() string {
 
 var _ diagnosticError = (*noChecksError)(nil)
 
-func (e *noChecksError) addDetails(format outputFormat, problem *diagnostic) {
+func (e *noChecksError) completeDiagnostic(format outputFormat, problem *diagnostic) {
 	if format == formatJSON {
 		problem.Details = append(problem.Details, e.helpHint())
 	}
@@ -75,8 +75,9 @@ func (e *noChecksError) helpHint() string {
 }
 
 func (e *noChecksError) confirmationFailure() error {
-	return confirmationRequired(e.Error()+" and setup cannot ask for confirmation in JSON mode",
-		"There is no plan to preview with --dry-run or apply with --yes.", e.helpHint())
+	return confirmationRequired("setup cannot ask for confirmation in JSON mode",
+		fmt.Sprintf("This version has no prerequisite checks for %s, so --dry-run and --yes would both return no_checks.", e.backend),
+		e.helpHint())
 }
 
 func noChecksGuidance(command string) string {
@@ -111,18 +112,13 @@ func noChecksHelp(registry prerequisiteRegistry) (explanation, installation stri
 	explanation = `
 
 ` + noChecksReadiness + `
-Run "prompt-jail backend list" to see each backend's capabilities.`
-	var links strings.Builder
-	for _, b := range registry.backends {
-		if b.DocumentationURL != "" {
-			fmt.Fprintf(&links, "\n  %s\n    %s", terminal.Line(b.Description), terminal.Line(b.DocumentationURL))
-		}
-	}
-	if links.Len() > 0 {
-		explanation += `
+The readiness column in "prompt-jail backend list" shows whether this
+workstation meets each backend's prerequisites.
 See "Installation guides" below for each backend's official documentation.`
-		installation = "\n\nInstallation guides:" + links.String()
-	}
+	installation = `
+
+Installation guides:
+  https://github.com/grauzone-labs/prompt-jail#installation-guides`
 	return explanation, installation
 }
 

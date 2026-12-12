@@ -140,7 +140,7 @@ func readDefinition(ctx context.Context, path string) (*definition.Definition, e
 	var invalid *definition.InvalidError
 	switch {
 	case errors.As(err, &invalid):
-		return nil, withCode(codeDefinitionInvalid, invalidDefinition(path, invalid))
+		return nil, withCode(codeDefinitionInvalid, &definitionProblems{path: path, invalid: invalid})
 	case err != nil:
 		return nil, err
 	}
@@ -159,33 +159,31 @@ func unreadableDefinition(path string, err error) error {
 
 // definitionProblems introduces the list of validation problems in text.
 // In JSON the message stands alone beside the details array.
-type definitionProblems struct{ *detailedError }
+type definitionProblems struct {
+	path    string
+	invalid *definition.InvalidError
+}
 
 var _ diagnosticError = (*definitionProblems)(nil)
 
-func (e *definitionProblems) Unwrap() error { return e.detailedError }
+func (e *definitionProblems) Unwrap() error { return e.invalid }
 
-func (e *definitionProblems) addDetails(format outputFormat, problem *diagnostic) {
-	if format == formatText && len(e.details) > 0 {
-		problem.Message += ":"
-	}
-	e.detailedError.addDetails(format, problem)
+func (e *definitionProblems) Error() string {
+	return fmt.Sprintf("%q is not a valid definition (%s reported)", e.path, counted(len(e.invalid.Problems), "problem"))
 }
 
-// invalidDefinition reports the problems of the file at path, the first
-// problemsShown of them line by line.
-func invalidDefinition(path string, invalid *definition.InvalidError) *definitionProblems {
-	problems := invalid.Problems
-	summary := fmt.Sprintf("%q is not a valid definition (%s reported)", path, counted(len(problems), "problem"))
-	var details []string
-	for i, problem := range problems {
+func (e *definitionProblems) completeDiagnostic(format outputFormat, problem *diagnostic) {
+	problems := e.invalid.Problems
+	if format == formatText && len(problems) > 0 {
+		problem.Message += ":"
+	}
+	for i, issue := range problems {
 		if i == problemsShown {
-			details = append(details, "and "+counted(len(problems)-problemsShown, "more problem"))
+			problem.Details = append(problem.Details, "and "+counted(len(problems)-problemsShown, "more problem"))
 			break
 		}
-		details = append(details, problem.String())
+		problem.Details = append(problem.Details, issue.String())
 	}
-	return &definitionProblems{&detailedError{summary: summary, details: details, cause: invalid}}
 }
 
 // counted writes a number of things: "1 problem", "2 problems".

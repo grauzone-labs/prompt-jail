@@ -16,12 +16,10 @@ import (
 
 // backendRegistration puts the adapter's checks alongside its declaration.
 // DefaultSetupOn is the operating system where setup selects it by default.
-// DocumentationURL points to the official guide shown when no checks exist.
 type backendRegistration struct {
 	backend.Declaration
-	Prerequisites    []backend.PrerequisiteCheck
-	DefaultSetupOn   setupDefault
-	DocumentationURL string
+	Prerequisites  []backend.PrerequisiteCheck
+	DefaultSetupOn setupDefault
 }
 
 type setupDefault struct {
@@ -31,10 +29,10 @@ type setupDefault struct {
 
 // knownBackends registers the three phase 1 backends in the order in which
 // their adapters are built (ADR 0011). Each entry holds the declaration,
-// its documentation and checks, and any operating system that selects it by
-// default in setup. The two backends that run sandboxes on the workstation
-// can share a folder from it. A Proxmox server is another machine. The
-// backend names come from the concept document.
+// its checks and any operating system that selects it by default in setup.
+// The two backends that run sandboxes on the workstation can share a
+// folder from it. A Proxmox server is another machine. The backend names
+// come from the concept document.
 //
 // No adapter exists yet, so the declarations stand here. An adapter brings
 // its declaration with it: when one is built, this list takes the
@@ -50,8 +48,7 @@ func knownBackends() []backendRegistration {
 				Description:  "Podman on Linux",
 				Capabilities: []backend.Capability{backend.CanShareFolders},
 			},
-			DocumentationURL: "https://podman.io/docs/installation",
-			DefaultSetupOn:   setupDefault{goos: "linux", label: "Linux"},
+			DefaultSetupOn: setupDefault{goos: "linux", label: "Linux"},
 		},
 		{
 			Declaration: backend.Declaration{
@@ -59,15 +56,13 @@ func knownBackends() []backendRegistration {
 				Description:  "WSL Containers on Windows 11",
 				Capabilities: []backend.Capability{backend.CanShareFolders},
 			},
-			DocumentationURL: "https://learn.microsoft.com/en-us/windows/wsl/wsl-container",
-			DefaultSetupOn:   setupDefault{goos: "windows", label: "Windows"},
+			DefaultSetupOn: setupDefault{goos: "windows", label: "Windows"},
 		},
 		{
 			Declaration: backend.Declaration{
 				Name:        "proxmox",
 				Description: "LXC containers on a Proxmox VE server",
 			},
-			DocumentationURL: "https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements",
 		},
 	}
 }

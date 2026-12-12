@@ -16,7 +16,7 @@ func setupReference() string {
   Setup discards earlier input. If your terminal cannot discard input,
   setup refuses to ask. If setup cannot read your answer, it applies no fixes.
 
-  If an automatic fix fails, setup stops later automatic fixes and rechecks
+  If an automatic fix fails, setup skips later automatic fixes and rechecks
   the workstation. Ctrl-C during initial checks or at the prompt prevents
   all fixes. During a fix, Ctrl-C asks it to stop. Setup then
   skips later automatic fixes and reports each step without rechecking.
@@ -31,11 +31,13 @@ func setupReference() string {
 Exit codes:
     0  all checks pass, only a restart remains, or a dry run finds
        missing or outdated prerequisites without a check failure
-    1  a check or fix failed, a prerequisite is still unmet, no checks
-       are available, the plan was declined or the answer was unusable.
-       Setup also exits 1 if it cannot ask for confirmation, including
-       in JSON mode without --yes or --dry-run, with redirected input
-       or stderr, or if it cannot discard pending input.
+    1  setup failed or could not proceed
+       - A check or fix failed, or a prerequisite is still unmet.
+       - No checks are available.
+       - The plan was declined or the answer was unusable.
+       - JSON mode was used without --dry-run or --yes.
+       - Setup cannot ask because stdin or stderr is not a terminal
+         or because the terminal cannot discard pending input.
 ` + usageAndSignalExits + `
 
 JSON fields for scripts:
@@ -123,7 +125,7 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 	return backendRegistration{}, false
 }
 
-func (setup setupCommand) requireJSONApproval() error {
+func (setup setupCommand) requireYesFlag() error {
 	if !setup.yes {
 		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 	}
@@ -134,7 +136,7 @@ func (setup setupCommand) requireJSONApproval() error {
 func (setup setupCommand) checkRequest(command string, selected backendRegistration) error {
 	var approvalErr error
 	if setup.options.output == formatJSON && !setup.options.dryRun {
-		approvalErr = setup.requireJSONApproval()
+		approvalErr = setup.requireYesFlag()
 	}
 	if !setup.registry.hasChecks(selected) {
 		missing := &noChecksError{command: command, backend: selected.Name}
@@ -150,7 +152,7 @@ func (setup setupCommand) checkRequest(command string, selected backendRegistrat
 // if called independently of the pre-inspection check.
 func (setup setupCommand) approve(cmd *cobra.Command, plan setupPlan) error {
 	if setup.options.output == formatJSON {
-		return setup.requireJSONApproval()
+		return setup.requireYesFlag()
 	}
 	if err := printReport(cmd.ErrOrStderr(), plan); err != nil {
 		return fmt.Errorf("show setup plan: %w", err)

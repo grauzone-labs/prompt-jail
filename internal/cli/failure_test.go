@@ -305,10 +305,11 @@ func TestJSONSetupExplainsWhenNoPlanCanBePreviewed(t *testing.T) {
 	if err := json.Unmarshal(doc["error"], &problem); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(problem.Message, "confirmation in JSON mode") || !strings.HasPrefix(problem.Message, "this version has no prerequisite checks for podman") ||
-		len(problem.Details) != 2 || !strings.Contains(problem.Details[0], "no plan to preview with --dry-run or apply with --yes") ||
+	if problem.Message != "setup cannot ask for confirmation in JSON mode" ||
+		len(problem.Details) != 2 || !strings.Contains(problem.Details[0], "no prerequisite checks for podman") ||
+		!strings.Contains(problem.Details[0], "--dry-run and --yes would both return no_checks") ||
 		!strings.Contains(problem.Details[1], "prompt-jail setup --backend podman --help") {
-		t.Errorf("want a short refusal with the reason and next step in details: %s", got.stdout)
+		t.Errorf("want the approval rule, why retrying would fail and the help command: %s", got.stdout)
 	}
 }
 
