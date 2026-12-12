@@ -37,7 +37,7 @@ type signalOutput struct {
 
 type interruptStateKey struct{}
 
-// Commands executed directly outside run have no signal listener.
+// interruptStateFrom returns nil for commands executed outside run.
 func interruptStateFrom(ctx context.Context) *interruptState {
 	state, _ := ctx.Value(interruptStateKey{}).(*interruptState)
 	return state
@@ -84,7 +84,7 @@ func (state *interruptState) setForcedExitAdvice(advice string) {
 	state.output.forcedAdvice.Store(&advice)
 }
 
-// executeCommand must defer resolveInterrupt directly so recover can catch
+// resolveInterrupt must be deferred directly by executeCommand to catch
 // a panic while stopping and preserve the signal status and setup report.
 func (state *interruptState) resolveInterrupt(ctx context.Context, result *error) {
 	crash := recover()

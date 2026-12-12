@@ -223,8 +223,8 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 		anyReady = anyReady || listed.Readiness == readinessReady
 		result.Backends = append(result.Backends, listed)
 	}
+	result.note, _ = registry.checkGuidance()
 	if !anyReady {
-		result.note, _ = registry.checkGuidance()
 		result.hint = readinessHint(registry, operatingSystem)
 	}
 	return result
@@ -240,8 +240,12 @@ func readinessHint(registry prerequisiteRegistry, operatingSystem string) string
 		backends = []backendRegistration{selected}
 	}
 	command := backendCommand(subcommand, backendName)
-	if !registry.hasChecks(backends...) {
-		return fmt.Sprintf("Check the vendor's requirements. %q exits 1.", command)
+	if !registry.hasApplicableChecks(backends...) {
+		target := "each backend's requirements"
+		if backendName != "" {
+			target = backendName + " requirements"
+		}
+		return fmt.Sprintf("Check %s by hand. %q exits 1.", target, command)
 	}
 	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }

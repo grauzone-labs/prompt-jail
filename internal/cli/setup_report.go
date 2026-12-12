@@ -166,7 +166,7 @@ func (findings prerequisiteFindings) setupFailure() error {
 	return nil
 }
 
-// Both reports describe each outcome the same way unless a recheck
+// outcomeText describes a step in both reports unless a recheck
 // gives additional information about the effect of a fix.
 func (step setupStep) outcomeText() string {
 	label := checkLabel(step.Check, step.Shared)

@@ -64,14 +64,20 @@ func noPlanToApprove(name string) error {
 		fmt.Sprintf("See %q.", helpCommand("prompt-jail setup")))
 }
 
-// hasChecks reports whether the selection includes any checks, without
-// running them. Workstation checks apply to every selection.
-func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) bool {
+// hasOwnChecks excludes the shared workstation checks. A backend
+// without its own checks always has unknown readiness.
+func (b backendRegistration) hasOwnChecks() bool {
+	return len(b.Prerequisites) != 0
+}
+
+// hasApplicableChecks reports whether doctor or setup can run any check
+// for this selection. Shared workstation checks apply to every selection.
+func (registry prerequisiteRegistry) hasApplicableChecks(selected ...backendRegistration) bool {
 	if len(registry.shared) != 0 {
 		return true
 	}
 	for _, b := range selected {
-		if len(b.Prerequisites) != 0 {
+		if b.hasOwnChecks() {
 			return true
 		}
 	}
@@ -84,23 +90,27 @@ The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.`
 
 // checkGuidance explains missing checks in the list and command help.
-// Only a completely empty registry makes every example fail.
+// With no checks anywhere, both commands exit before inspecting anything.
 func (registry prerequisiteRegistry) checkGuidance() (listNote, help string) {
-	if !registry.hasChecks(registry.backends...) {
+	if !registry.hasApplicableChecks(registry.backends...) {
 		listNote = capitalised(noChecksMessage) + ", so readiness is unknown."
 		return listNote, "\n\n" + listNote + `
 The examples below exit 1 without running checks or making changes.`
 	}
-	var unavailable []string
+	var withoutOwnChecks []string
 	for _, registered := range registry.backends {
-		if !registry.hasChecks(registered) {
-			unavailable = append(unavailable, terminal.Line(registered.Name))
+		if !registered.hasOwnChecks() {
+			withoutOwnChecks = append(withoutOwnChecks, terminal.Line(registered.Name))
 		}
 	}
-	if len(unavailable) == 0 {
+	if len(withoutOwnChecks) == 0 {
 		return "", ""
 	}
-	listNote = "No prerequisite checks are available for " + strings.Join(unavailable, ", ") + "."
+	prefix := "No prerequisite checks are available for "
+	if len(registry.shared) != 0 {
+		prefix = "Only shared workstation checks apply to "
+	}
+	listNote = prefix + strings.Join(withoutOwnChecks, ", ") + "."
 	return listNote, "\n\n" + listNote
 }
 

@@ -663,6 +663,10 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 	if !strings.Contains(reference, "setup cannot ask") || !strings.Contains(reference, "JSON mode was used without --dry-run or --yes") {
 		t.Error("explain that setup exits 1 when it cannot ask for confirmation")
 	}
+	if !strings.Contains(reference, "a dry run completed without check errors") ||
+		!strings.Contains(reference, "only a restart remains") {
+		t.Error("explain the two successful setup modes separately")
+	}
 	if !strings.Contains(reference, "the plan was declined") {
 		t.Error("explain that declining the plan exits with status 1")
 	}
@@ -858,8 +862,13 @@ func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
 		t.Errorf("want only the unchecked registered backend, got %q", help)
 	}
 	registry.shared = b[0].Prerequisites
-	if _, help := registry.checkGuidance(); help != "" {
-		t.Errorf("shared checks run for every selection, got %q", help)
+	const sharedOnly = "Only shared workstation checks apply to wslc."
+	if note, help := registry.checkGuidance(); note != sharedOnly || !strings.Contains(help, sharedOnly) {
+		t.Errorf("want the backend with only shared checks in the list and help, got %q and %q", note, help)
+	}
+	registry.backends[1].Prerequisites = b[0].Prerequisites
+	if note, help := registry.checkGuidance(); note != "" || help != "" {
+		t.Errorf("every backend has its own checks, got %q and %q", note, help)
 	}
 }
 

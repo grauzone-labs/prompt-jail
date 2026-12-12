@@ -30,8 +30,9 @@ const setupReference = `Confirmation, failures and interrupts:
   then run setup with --dry-run for the same backend.
 
 Exit codes:
-    0  all checks pass, only a restart remains, or a dry run finds
-       missing or outdated prerequisites without a check failure
+    0  setup succeeded
+       - all prerequisites are met or only a restart remains
+       - a dry run completed without check errors
     1  setup failed or could not proceed
        - a check or fix failed, or a prerequisite is still unmet
        - no checks are available
@@ -132,7 +133,7 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 // checkRequest enforces JSON approval first, even if no checks apply.
 // Neither decision runs a check or constructs a plan.
 func (setup setupCommand) checkRequest(selected backendRegistration) error {
-	available := setup.registry.hasChecks(selected)
+	available := setup.registry.hasApplicableChecks(selected)
 	if setup.options.output == formatJSON && !setup.options.dryRun && !setup.yes {
 		if !available {
 			return noPlanToApprove(selected.Name)

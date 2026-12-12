@@ -48,7 +48,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 				}
 				selected = []backendRegistration{registered}
 			}
-			if !registry.hasChecks(selected...) {
+			if !registry.hasApplicableChecks(selected...) {
 				return newNoChecksError(name)
 			}
 			report := doctorResult{prerequisiteReport: registry.inspect(cmd.Context(), selected)}

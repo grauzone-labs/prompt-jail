@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `Check the vendor's requirements. "prompt-jail doctor" exits 1.
+const noDoctorChecksHint = `Check each backend's requirements by hand. "prompt-jail doctor" exits 1.
 `
 
 // These backends are made up, so that the list also shows what the
@@ -227,6 +227,9 @@ func TestBackendReadiness(t *testing.T) {
 				t.Errorf("want %s and no hint: %s", tc.want, raw)
 			}
 			text := runList("text")
+			if tc.want == "ready" && !strings.Contains(text, "Only shared workstation checks apply to wslc, proxmox.") {
+				t.Errorf("missing reason for unknown readiness alongside a ready backend: %s", text)
+			}
 			if !strings.Contains(text, "READINESS") || !strings.Contains(text, strings.ReplaceAll(tc.want, "_", " ")) || !strings.Contains(text, tc.hint) || (tc.hint == "" && strings.Contains(text, "prompt-jail")) {
 				t.Errorf("want %s, hint %q: %s", tc.want, tc.hint, text)
 			}
@@ -255,7 +258,7 @@ func TestGuidanceTracksAvailableChecks(t *testing.T) {
 	got := run("backend", "list")
 	if got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") ||
 		!strings.Contains(got.stdout, "No prerequisite checks are available for podman, proxmox.") ||
-		!strings.HasSuffix(got.stdout, "Check the vendor's requirements. \"prompt-jail setup --backend podman\" exits 1.\n") {
+		!strings.HasSuffix(got.stdout, "Check podman requirements by hand. \"prompt-jail setup --backend podman\" exits 1.\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 	help := run("setup", "--help")
@@ -292,6 +295,7 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 		return executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), append([]string{"backend", "list"}, args...))
 	}
 	if got := list(); got.exitCode != 0 || !strings.Contains(got.stdout, "unknown") ||
+		!strings.Contains(got.stdout, "Only shared workstation checks apply to podman.") ||
 		!strings.Contains(got.stdout, "prompt-jail setup --backend podman") || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "podman --help") {
 		t.Errorf("want setup to offer available fixes for shared prerequisites: %+v", got)
 	}
@@ -302,14 +306,14 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 
 func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	registry := prerequisiteRegistry{backends: knownBackends()}
-	for _, tc := range []struct{ system, command string }{
-		{"linux", "prompt-jail setup --backend podman"},
-		{"windows", "prompt-jail setup --backend wslc"},
-		{"darwin", "prompt-jail doctor"},
+	for _, tc := range []struct{ system, command, target string }{
+		{"linux", "prompt-jail setup --backend podman", "podman requirements"},
+		{"windows", "prompt-jail setup --backend wslc", "wslc requirements"},
+		{"darwin", "prompt-jail doctor", "each backend's requirements"},
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `Check the vendor's requirements. "` + tc.command + `" exits 1.`
+			hint := `Check ` + tc.target + ` by hand. "` + tc.command + `" exits 1.`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])

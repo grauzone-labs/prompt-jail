@@ -131,7 +131,7 @@ func TestJSONFailures(t *testing.T) {
 		if fields[0] == "confirmation_required" && !strings.Contains(line, "cannot ask for confirmation") {
 			t.Errorf("the failure to ask does not imply a plan exists: %s", line)
 		}
-		if fields[0] == "cancelled" && !strings.Contains(line, "Reserved") {
+		if fields[0] == "cancelled" && (!strings.Contains(line, "Reserved") || !strings.Contains(line, "text only")) {
 			t.Errorf("explain why the code for an interactive answer is listed: %s", line)
 		}
 		listed = append(listed, fields[0])
