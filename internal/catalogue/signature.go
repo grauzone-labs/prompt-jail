@@ -36,12 +36,12 @@ type signedCatalogue struct {
 
 func verifyAndParse(body []byte, key *ecdsa.PublicKey, source Source) (Revision, error) {
 	if len(body) > maxDownload {
-		return Revision{}, errors.New("catalogue response exceeds the 16 MiB limit")
+		return Revision{}, errors.New("signed catalogue exceeds the 16 MiB limit")
 	}
 
 	var signed signedCatalogue
 	if err := json.Unmarshal(body, &signed); err != nil || len(signed.Catalogue) == 0 {
-		return Revision{}, errors.New("catalogue response does not contain a valid signed catalogue")
+		return Revision{}, errors.New("signed catalogue is missing or malformed")
 	}
 	digest, err := signed.verify(key)
 	if err != nil {

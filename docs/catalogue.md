@@ -6,7 +6,7 @@ You can do this before creating a sandbox. The commands show the catalogue
 version and source, then the name, version and description of each match.
 
 The regular source build uses a signed copy of the catalogue included in
-the program, called the **embedded baseline**. The first baseline is empty.
+the program, called the **embedded baseline**. The initial baseline is empty.
 For example, `pjail module list --output json` prints this in a source build.
 
 ```json
@@ -19,21 +19,30 @@ For example, `pjail module list --output json` prints this in a source build.
 | `catalogue_version` | The catalogue revision, independent of the prompt-jail version. |
 | `agents` or `modules` | A list sorted by name. Each entry has `name`, `version` and `description`. |
 
-A build configured with a catalogue server verifies the baseline first and
-makes a new HTTPS request each time you list components. If the server
-or your proxy is unreachable, the command uses the baseline. If the
-five-second request deadline passes before the response headers arrive,
-the command uses the baseline, but if it passes while reading the body,
-the command fails. A certificate error, an HTTP error from the server or
-proxy, a redirect, an incomplete response body or a failed verification
-also ends the command with exit code 1.
+## Choosing the catalogue source
+
+The CLI verifies the embedded baseline first. To use it without contacting
+the catalogue server, run `pjail module list --offline` or
+`pjail agent list --available --offline`. This also lets you list components
+after a failed download. Check the version before relying on an older list.
+
+By default, a build configured with a catalogue server requests the entire
+signed catalogue over HTTPS each time you list components. The request
+has a five-second deadline, including the time to read the response body.
+
+| What happens | Result |
+| --- | --- |
+| The download passes all checks. | The command shows the remote catalogue. |
+| The server or proxy is unreachable, or the deadline passes before the response headers arrive. | The command shows the embedded baseline. |
+| The proxy returns HTTP 502, 503 or 504 while opening the HTTPS connection. | The command shows the embedded baseline. |
+| The certificate is invalid, the proxy denies access, or the catalogue server returns a redirect or an HTTP error. | The command fails with exit code 1. |
+| The body is incomplete, the deadline passes while reading it, or verification fails. | The command fails with exit code 1. |
 
 The client refuses revisions older than its baseline. A download with the
 same version must contain the same document bytes, even if the signature
-has changed. The client keeps no history
-of previously fetched revisions. A server could therefore replay an older
-signed revision at or above the baseline, including one that predates a
-security fix. Each build trusts one key. Changing that key requires a new
+has changed. The client keeps no history of previous downloads. A server
+could therefore replay an older signed revision at or above the baseline,
+including one that predates a security fix. Each build trusts one key. Changing that key requires a new
 build with a baseline signed by the new key.
 
 ## Catalogue document
@@ -54,10 +63,9 @@ include a `files` object with exactly those relative paths as keys. Match
 the spelling and case of each path. Each value is the file's standard
 base64 encoding, including an empty string for a zero-byte file.
 
-The signature covers the entire document. The client preserves each
-definition's exact YAML and all the files it names. The entry digest
-covers both the YAML and the files. A separate digest identifies the
-YAML alone.
+One signature covers the entire document, including the YAML and every
+file it names. These files count toward the 16 MiB limit on the complete
+signed response, including the base64 encoding and signature bundle.
 
 ## Sign a catalogue and build the CLI
 

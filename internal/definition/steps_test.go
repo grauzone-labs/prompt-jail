@@ -937,3 +937,16 @@ func TestOnlyTheRunStepIsFreeForm(t *testing.T) {
 		t.Errorf("free-form steps = %q, want %q", freeForm, want)
 	}
 }
+
+func TestRequiredFilesListsEachPathOnce(t *testing.T) {
+	d := Definition{Steps: []Step{
+		NpmStep{Lockfile: "npm.lock"},
+		PipStep{Lockfile: "pip.lock"},
+		FilesStep{Files: []File{{From: "etc/config"}, {From: "pip.lock"}}},
+		DownloadStep{To: "/etc/tool"},
+	}}
+	want := []string{"etc/config", "npm.lock", "pip.lock"}
+	if got := d.RequiredFiles(); !reflect.DeepEqual(got, want) {
+		t.Errorf("RequiredFiles() = %v, want %v", got, want)
+	}
+}

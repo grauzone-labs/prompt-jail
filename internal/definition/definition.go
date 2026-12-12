@@ -74,6 +74,32 @@ type Definition struct {
 	listedRuntimeHosts []string
 }
 
+// Clone makes an independent copy of a definition returned by Parse.
+func (d *Definition) Clone() *Definition {
+	if d == nil {
+		return nil
+	}
+	clone := *d
+	clone.listedBuildHosts = slices.Clone(d.listedBuildHosts)
+	clone.listedRuntimeHosts = slices.Clone(d.listedRuntimeHosts)
+	clone.Steps = slices.Clone(d.Steps)
+	for i, step := range clone.Steps {
+		switch s := step.(type) {
+		case PackagesStep:
+			s.Packages = slices.Clone(s.Packages)
+			clone.Steps[i] = s
+		case FilesStep:
+			s.Files = slices.Clone(s.Files)
+			clone.Steps[i] = s
+		}
+	}
+	clone.Services = slices.Clone(d.Services)
+	for i, service := range clone.Services {
+		clone.Services[i].Command = slices.Clone(service.Command)
+	}
+	return &clone
+}
+
 // Parse reads the definition in data, the content of a YAML file. For a file
 // that is not a valid definition it returns an *InvalidError.
 func Parse(data []byte) (*Definition, error) {

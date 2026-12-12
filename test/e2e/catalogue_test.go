@@ -19,6 +19,17 @@ import (
 	"testing"
 )
 
+func TestCatalogueGuideJSON(t *testing.T) {
+	blocks := guideBlocks(t, filepath.Join(repositoryRoot, "docs", "catalogue.md"), "json")
+	if len(blocks) != 1 {
+		t.Fatalf("got %d JSON examples, want one", len(blocks))
+	}
+	got := run(t, releaseBuild, "pjail", "module", "list", "--output", "json")
+	if got != (invocation{stdout: blocks[0]}) {
+		t.Errorf("pjail module list --output json = %v, guide shows %q", got, blocks[0])
+	}
+}
+
 func TestCatalogueListsEmbeddedBaseline(t *testing.T) {
 	for _, tc := range catalogueListCommands {
 		out := promptJail(t, tc.args...)
@@ -40,7 +51,7 @@ var catalogueListCommands = []struct {
 func TestAgentListRequiresAvailable(t *testing.T) {
 	for _, args := range [][]string{{"agent", "list"}, {"agent", "list", "--available=false"}} {
 		out := promptJail(t, args...)
-		if out.exitCode != 2 || out.stdout != "" || !strings.Contains(out.stderr, "add --available") {
+		if out.exitCode != 2 || out.stdout != "" || !strings.Contains(out.stderr, "agent list requires --available") {
 			t.Errorf("prompt-jail %q = %v, want usage error about --available", args, out)
 		}
 	}
@@ -51,6 +62,13 @@ func TestConfiguredCatalogue(t *testing.T) {
 	// uses the source baseline and has no catalogue server.
 	fixture := newCatalogueFixture(t)
 	t.Run("verified definitions", fixture.listVerified)
+	t.Run("explicit offline", func(t *testing.T) {
+		before := fixture.requests.Load()
+		fixture.checkBaseline(t, "--offline")
+		if fixture.requests.Load() != before {
+			t.Error("--offline contacted the server")
+		}
+	})
 	t.Run("same version and document", func(t *testing.T) {
 		body := signedResponse(t, fixture.embedded, fixture.embedded, fixture.key)
 		fixture.response.Store(&body)
@@ -69,7 +87,10 @@ func TestConfiguredCatalogue(t *testing.T) {
 		}
 	})
 	// Run this last because it closes the shared loopback server.
-	t.Run("offline", fixture.offline)
+	t.Run("offline", func(t *testing.T) {
+		fixture.server.Close()
+		fixture.checkBaseline(t)
+	})
 }
 
 func (fixture *catalogueFixture) listVerified(t *testing.T) {
@@ -100,6 +121,7 @@ type catalogueFixture struct {
 	document []byte
 	embedded []byte
 	response atomic.Pointer[[]byte]
+	requests atomic.Int32
 	buildDir string
 	server   *httptest.Server
 }
@@ -121,6 +143,7 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 			`{"yaml":"schema: 1\nkind: agent\nname: test-agent\nversion: '2.4'\ndescription: An agent in the catalogue fixture\n"}]}`),
 	}
 	fixture.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fixture.requests.Add(1)
 		body := fixture.response.Load()
 		if r.URL.Path != "/catalogue.json" || body == nil {
 			http.NotFound(w, r)
@@ -224,21 +247,22 @@ func (fixture *catalogueFixture) rejectTampering(t *testing.T) {
 			body := signedResponse(t, tc.document, fixture.document, tc.signer)
 			fixture.response.Store(&body)
 			out := run(t, fixture.buildDir, "prompt-jail", "module", "list", "--output", "json")
-			if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "catalogue signature") {
+			if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "catalogue signature") ||
+				!strings.Contains(out.stderr, "remote catalogue") || !strings.Contains(out.stderr, "--offline") {
 				t.Errorf("tampered catalogue = %v, want signature error and no results", out)
 			}
 		})
 	}
 }
 
-func (fixture *catalogueFixture) offline(t *testing.T) {
-	fixture.server.Close()
+func (fixture *catalogueFixture) checkBaseline(t *testing.T, flags ...string) {
+	t.Helper()
 	wantItems := []string{
 		`[{"name":"offline-agent","version":"1","description":"Offline agent"}]`,
 		`[{"name":"offline-module","version":"1","description":"Offline module"}]`,
 	}
 	for i, tc := range catalogueListCommands {
-		out := run(t, fixture.buildDir, "prompt-jail", tc.args...)
+		out := run(t, fixture.buildDir, "prompt-jail", append(tc.args, flags...)...)
 		want := `{"source":"embedded","catalogue_version":2,"` + tc.key + `":` + wantItems[i] + "}\n"
 		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
 			t.Errorf("offline prompt-jail %q = %v, want %q", tc.args, out, want)

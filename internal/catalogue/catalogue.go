@@ -1,4 +1,6 @@
 // Package catalogue reads verified revisions of the catalogue of component definitions.
+// Each entry retains its parsed definition, original YAML and the files it names.
+// Entry.Digest covers all those source bytes. Entry.YAMLDigest covers the YAML alone.
 package catalogue
 
 import (
@@ -37,8 +39,8 @@ type Revision struct {
 func (r Revision) List(kind definition.Kind) []Summary {
 	var summaries []Summary
 	for _, entry := range r.entries {
-		if entry.summary.Kind == kind {
-			summaries = append(summaries, entry.summary)
+		if d := entry.parsed; d.Kind == kind {
+			summaries = append(summaries, Summary{Kind: d.Kind, Name: d.Name, Version: d.Version, Description: d.Description})
 		}
 	}
 	return summaries
@@ -47,7 +49,7 @@ func (r Revision) List(kind definition.Kind) []Summary {
 // Lookup returns a verified definition and its files from this revision.
 func (r Revision) Lookup(kind definition.Kind, name string) (Entry, bool) {
 	for _, entry := range r.entries {
-		if entry.summary.Kind == kind && entry.summary.Name == name {
+		if entry.parsed.Kind == kind && entry.parsed.Name == name {
 			return entry, true
 		}
 	}
@@ -66,10 +68,15 @@ var baseline []byte
 // without a server use this public key. The private key was discarded.
 const sourcePublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELWxZNdoqUaAoxcfwrd3Bm8ZaZcMXw8Hi5yyNkuYcoB+LRgOELEaXX6LpqWaj7VZ3K7w41H7NpMyh2893uLJAXg=="
 
+// ErrRemote identifies a failed attempt to use the remote catalogue after
+// the embedded baseline passed verification.
+var ErrRemote = errors.New("remote catalogue was not used")
+
 // Load verifies the embedded baseline and, in a configured build, tries to
 // fetch the catalogue over HTTPS. Both use the same pinned public key.
-func Load(ctx context.Context) (Revision, error) {
-	c := client{address: releaseURL, publicKey: releasePublicKey, baseline: baseline}
+// Offline mode skips the request and still verifies the baseline.
+func Load(ctx context.Context, offline bool) (Revision, error) {
+	c := client{address: releaseURL, publicKey: releasePublicKey, baseline: baseline, offline: offline}
 	return c.load(ctx)
 }
 
@@ -77,6 +84,7 @@ type client struct {
 	address   string
 	publicKey string
 	baseline  []byte
+	offline   bool
 	transport http.RoundTripper
 }
 
@@ -94,45 +102,54 @@ func (c client) load(ctx context.Context) (Revision, error) {
 	if err != nil {
 		return Revision{}, fmt.Errorf("invalid embedded baseline: %w", err)
 	}
-	if c.address == "" {
+	if c.offline || c.address == "" {
 		return embedded, nil
 	}
 	remote, err := c.fetch(ctx, key)
 	if errors.Is(err, errUnavailable) {
 		return embedded, nil
 	}
+	if err == nil {
+		err = remote.checkVersion(embedded)
+	}
 	if err != nil {
-		return Revision{}, err
-	}
-	if remote.Version < embedded.Version {
-		return Revision{}, fmt.Errorf("remote catalogue version %d is older than embedded version %d", remote.Version, embedded.Version)
-	}
-	if remote.Version == embedded.Version && remote.digest != embedded.digest {
-		return Revision{}, fmt.Errorf("remote catalogue differs from the embedded baseline at version %d", embedded.Version)
+		return Revision{}, fmt.Errorf("%w: %w", ErrRemote, err)
 	}
 	return remote, nil
+}
+
+func (remote Revision) checkVersion(embedded Revision) error {
+	if remote.Version < embedded.Version {
+		return fmt.Errorf("remote catalogue version %d is older than embedded version %d", remote.Version, embedded.Version)
+	}
+	if remote.Version == embedded.Version && remote.digest != embedded.digest {
+		return fmt.Errorf("remote catalogue differs from the embedded baseline at version %d", embedded.Version)
+	}
+	return nil
 }
 
 // InvalidDefinition identifies a definition that failed validation in a
 // signed catalogue. Keep individual problems available for CLI diagnostics.
 type InvalidDefinition struct {
-	Number   int
+	Position int // One-based position in the definitions array.
 	Problems []definition.Problem
 }
 
 func (e *InvalidDefinition) Error() string {
-	return fmt.Sprintf("catalogue definition %d is invalid", e.Number)
+	return fmt.Sprintf("catalogue definition %d is invalid", e.Position)
 }
 
 // Report the location without copying unbounded keys or values into errors.
 func documentError(err error) error {
-	if syntax, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
+	var syntax *jsontext.SyntacticError
+	if errors.As(err, &syntax) {
 		if errors.Is(err, jsontext.ErrDuplicateName) {
 			return fmt.Errorf("catalogue document has a duplicate field at byte offset %d", syntax.ByteOffset)
 		}
 		return fmt.Errorf("catalogue document has invalid JSON at byte offset %d", syntax.ByteOffset)
 	}
-	if value, ok := errors.AsType[*json.SemanticError](err); ok {
+	var value *json.SemanticError
+	if errors.As(err, &value) {
 		if errors.Is(err, json.ErrUnknownName) {
 			return fmt.Errorf("catalogue document has an unknown field at byte offset %d", value.ByteOffset)
 		}
@@ -164,12 +181,12 @@ func parse(data []byte, source Source) (Revision, error) {
 		def, err := definition.Parse([]byte(doc.YAML))
 		var invalid *definition.InvalidError
 		if errors.As(err, &invalid) {
-			return Revision{}, &InvalidDefinition{Number: i + 1, Problems: invalid.Problems}
+			return Revision{}, &InvalidDefinition{Position: i + 1, Problems: invalid.Problems}
 		}
 		if err != nil {
 			return Revision{}, err
 		}
-		if err := checkFiles(def.Steps, doc.Files); err != nil {
+		if err := checkFiles(def.RequiredFiles(), doc.Files); err != nil {
 			return Revision{}, fmt.Errorf("catalogue definition %d: %w", i+1, err)
 		}
 		id := component{def.Kind, def.Name}
@@ -178,37 +195,23 @@ func parse(data []byte, source Source) (Revision, error) {
 		}
 		seen[id] = struct{}{}
 		revision.entries = append(revision.entries, Entry{
-			summary: Summary{Kind: def.Kind, Name: def.Name, Version: def.Version, Description: def.Description},
+			parsed:  def,
 			content: doc,
 		})
 	}
 	slices.SortFunc(revision.entries, func(a, b Entry) int {
-		if byKind := strings.Compare(string(a.summary.Kind), string(b.summary.Kind)); byKind != 0 {
+		if byKind := strings.Compare(string(a.parsed.Kind), string(b.parsed.Kind)); byKind != 0 {
 			return byKind
 		}
-		return strings.Compare(a.summary.Name, b.summary.Name)
+		return strings.Compare(a.parsed.Name, b.parsed.Name)
 	})
 	return revision, nil
 }
 
-// checkFiles matches files against the paths the definition parser
-// validated. Every file a typed step can read from the definition folder must
-// come from the catalogue document, including a file with zero bytes.
-func checkFiles(steps []definition.Step, files map[string][]byte) error {
-	paths := make(map[string]struct{})
-	for _, step := range steps {
-		switch s := step.(type) {
-		case definition.NpmStep:
-			paths[s.Lockfile] = struct{}{}
-		case definition.PipStep:
-			paths[s.Lockfile] = struct{}{}
-		case definition.FilesStep:
-			for _, file := range s.Files {
-				paths[file.From] = struct{}{}
-			}
-		}
-	}
-	for _, path := range slices.Sorted(maps.Keys(paths)) {
+// checkFiles requires exactly the paths returned by Definition.RequiredFiles,
+// including any file with zero bytes.
+func checkFiles(paths []string, files map[string][]byte) error {
+	for _, path := range paths {
 		if files[path] == nil {
 			return fmt.Errorf("the file %q is missing", path)
 		}
@@ -217,7 +220,7 @@ func checkFiles(steps []definition.Step, files map[string][]byte) error {
 		return nil
 	}
 	for _, path := range slices.Sorted(maps.Keys(files)) {
-		if _, referenced := paths[path]; referenced {
+		if _, referenced := slices.BinarySearch(paths, path); referenced {
 			continue
 		}
 		// Extra keys have never passed the definition path checks.
