@@ -288,7 +288,7 @@ The configuration is a JSON object in a regular file accessible only by its owne
 {
   "listen": "10.89.1.2:7000",
   "agent_container": "10.89.0.3",
-  "token": "<replace with a random per-sandbox token>",
+  "token": "<replace with a random per-sandbox access token>",
   "routes": {"editor.sandbox.localhost": 8080},
   "user_facing_ssh_port": 22,
   "user_facing_ssh": false
@@ -300,7 +300,7 @@ The configuration is a JSON object in a regular file accessible only by its owne
 | `listen` | When the access listener opens | The gateway's access listener IP address and port. |
 | `agent_container` | When the access listener opens | The agent container's IP address on its internal network. |
 | `user_facing_ssh_port` | When the access listener opens | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable user-facing SSH. |
-| `token` | Reload | The per-sandbox token for inbound requests. |
+| `token` | Reload | The per-sandbox access token for inbound requests. |
 | `routes` | Reload | A map from each tool's `.localhost` host name to its service port in the agent container. Use a new name to change the destination. |
 | `user_facing_ssh` | Reload | Whether the user-facing SSH relay is enabled. Defaults to `false`. |
 
@@ -387,7 +387,7 @@ In the second terminal, run `kill -TERM "$gateway_pid"` and `wait "$gateway_pid"
 
 A tailnet is a private Tailscale network. To reach the same tools and user-facing SSH from another device on yours, enable Tailscale in the Linux gateway. It is off by default. The gateway joins as a temporary device, without a system Tailscale daemon, exit node, subnet routing or public Tailscale Funnel. Only the gateway joins. Its embedded network stack supplies no interface or dialer to the agent container.
 
-Use the Linux release build below. The two build tags exclude Tailscale's file-backed logging and automatic router port mapping. An untagged development build refuses `--tailscale` in modes that allow access. The gateway needs a writable memory-backed file system (tmpfs) at `/dev/shm`, trusted CA certificates, and outbound connectivity to Tailscale. Leave the sandbox's allow-list unchanged.
+Use the Linux release build below. The two build tags exclude Tailscale's file-backed logging and automatic router port mapping. An untagged development build refuses `--tailscale` in modes that allow access. The gateway needs a writable memory-backed file system (tmpfs) at `/dev/shm`, trusted CA certificates, and outbound connectivity to Tailscale. Leave the sandbox's allow-list unchanged. The gateway contacts Tailscale directly. Adding Tailscale hosts to the allow-list would grant the agent container access to them.
 
 ```sh
 CGO_ENABLED=0 go build -tags ts_omit_logtail,ts_omit_portmapper -o bin/ ./cmd/...

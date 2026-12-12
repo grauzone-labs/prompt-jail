@@ -45,7 +45,7 @@ func joinTailscale(ctx context.Context, key tailscaleAuthKey, port uint16) (tail
 func enroll(ctx context.Context, port uint16, root string, configure func(dir, name string) privateNode) (tailnetEndpoint, error) {
 	var fs unix.Statfs_t
 	if err := unix.Statfs(root, &fs); err != nil || fs.Type != unix.TMPFS_MAGIC {
-		return tailnetEndpoint{}, errors.New("Tailscale needs tmpfs at /dev/shm")
+		return tailnetEndpoint{}, fmt.Errorf("Tailscale needs tmpfs at %s", root)
 	}
 	dir, err := os.MkdirTemp(root, "prompt-jail-")
 	if err != nil {

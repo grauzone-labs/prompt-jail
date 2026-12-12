@@ -89,10 +89,11 @@ func (a *tailscaleAccess) recovery() string {
 	return " Tailscale access is closed. " + restartTailscale
 }
 
-func (a *tailscaleAccess) start(server *access.Server, stdout, stderr io.Writer) {
+func (a *tailscaleAccess) start(server *access.Server, stderr io.Writer) <-chan string {
 	if a == nil {
-		return
+		return nil
 	}
+	ready := make(chan string)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
 	a.done = make(chan struct{})
@@ -106,18 +107,22 @@ func (a *tailscaleAccess) start(server *access.Server, stdout, stderr io.Writer)
 		stop()
 		if err == nil {
 			defer endpoint.node.Close()
-			if ctx.Err() != nil {
+			// Only the event loop announces a newly bound listener. If it
+			// chooses shutdown instead, nobody can receive the announcement.
+			select {
+			case ready <- fmt.Sprintf("Listening for Tailscale access on %v (%s)", endpoint.address, endpoint.name):
+				server.ServePrivateListener(endpoint.listener)
+			case <-ctx.Done():
 				endpoint.listener.Close()
 				return
 			}
-			fmt.Fprintf(stdout, "Listening for Tailscale access on %v (%s)\n", endpoint.address, endpoint.name)
-			server.ServePrivateListener(endpoint.listener)
 		}
 		// Library errors can contain private login details.
 		if ctx.Err() == nil {
 			fmt.Fprintln(stderr, "prompt-jail-gateway: Tailscale access is closed. Check /dev/shm, network connectivity and device approval.", restartTailscale)
 		}
 	}()
+	return ready
 }
 
 // Give tsnet its five-second shutdown window plus a margin. An unresponsive

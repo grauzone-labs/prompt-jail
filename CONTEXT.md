@@ -170,6 +170,10 @@ _Avoid_: Local listener, public listener
 A private Tailscale network. When enabled for a sandbox, the gateway joins it as a temporary device. The agent container never joins.
 _Avoid_: Sandbox network, agent network
 
+**Tailnet listener**:
+The gateway's private TCP listener on the tailnet. It serves the same routes and user-facing SSH relay as the workstation listener.
+_Avoid_: Public listener, exit node
+
 **Tailscale access**:
 The optional path from a device on the tailnet to the gateway's existing tool routes and user-facing SSH relay.
 _Avoid_: Tailscale SSH, public access

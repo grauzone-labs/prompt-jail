@@ -413,6 +413,8 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join ta
 			return commandline.ExitOK
 		case <-reload:
 			loadInbound()
+		case line := <-inbound.announcement:
+			fmt.Fprintln(stdout, line)
 		case <-inbound.done():
 			inbound.retireStopped(stderr, retryInbound)
 		case <-g.Failed():

@@ -39,10 +39,15 @@ func unexpectedJoin(context.Context, tailscaleAuthKey, uint16) (tailnetEndpoint,
 	panic("unexpected join")
 }
 
-func TestTailscaleRequiresPrivatePipe(t *testing.T) {
+func requireInboundAccess(t *testing.T) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("no inbound access on Windows")
 	}
+}
+
+func TestTailscaleRequiresPrivatePipe(t *testing.T) {
+	requireInboundAccess(t)
 	var stderr bytes.Buffer
 	file, err := os.CreateTemp(t.TempDir(), "empty")
 	if err != nil {
@@ -56,9 +61,7 @@ func TestTailscaleRequiresPrivatePipe(t *testing.T) {
 }
 
 func TestTailscaleRejectsInvalidInput(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no inbound access on Windows")
-	}
+	requireInboundAccess(t)
 	for _, input := range []string{"", " \n", "two\nlines", "bad\x00input", strings.Repeat("x", 4097)} {
 		r, w, err := os.Pipe()
 		if err != nil {
@@ -260,15 +263,19 @@ func TestTailscaleRejectsValueWithoutEcho(t *testing.T) {
 	}
 }
 
-func TestTailnetEnrollmentFailureIsPrivate(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no inbound access on Windows")
-	}
+func tailscaleAccessFile(t *testing.T) string {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "access.json")
 	body := fmt.Sprintf(`{"listen":"127.0.0.2:0","agent_container":"127.0.0.3","token":%q}`, rand.Text()+rand.Text())
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
+	return path
+}
+
+func TestTailnetEnrollmentFailureIsPrivate(t *testing.T) {
+	requireInboundAccess(t)
+	path := tailscaleAccessFile(t)
 	key := rand.Text()
 	join := func(ctx context.Context, input tailscaleAuthKey, port uint16) (tailnetEndpoint, error) {
 		if key != string(input) {
@@ -298,13 +305,13 @@ func TestTailnetEnrollmentFailureIsPrivate(t *testing.T) {
 }
 
 func TestWorkstationListenerLossReportsTailnetRestart(t *testing.T) {
-	local := &stoppedListener{done: make(chan struct{})}
-	close(local.done)
+	workstation := &stoppedListener{done: make(chan struct{})}
+	close(workstation.done)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	tailnet := &tailscaleAccess{cancel: cancel, done: make(chan struct{})}
 	close(tailnet.done)
-	inbound := inboundAccess{server: local, tailnet: tailnet}
+	inbound := inboundAccess{server: workstation, tailnet: tailnet}
 	var stderr bytes.Buffer
 	inbound.retireStopped(&stderr, retryInbound)
 	if ctx.Err() == nil || !strings.Contains(stderr.String(), "Restart with a fresh Tailscale auth key") {
@@ -358,4 +365,41 @@ func TestTailscaleInputLimits(t *testing.T) {
 			t.Error("expected a refusal after ten seconds without EOF")
 		}
 	})
+}
+
+// If the event loop chooses shutdown before processing an enrollment,
+// nothing should announce or leave the pending listener open.
+func TestTailscaleShutdownDiscardsPendingAnnouncement(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux gateway")
+	}
+	path := tailscaleAccessFile(t)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	joined := make(chan struct{})
+	join := func(context.Context, tailscaleAuthKey, uint16) (tailnetEndpoint, error) {
+		close(joined)
+		return tailnetEndpoint{listener: ln, node: ln, address: ln.Addr().(*net.TCPAddr).AddrPort()}, nil
+	}
+	inbound := inboundAccess{tailnet: &tailscaleAccess{join: join, key: tailscaleAuthKey(rand.Text())}}
+	var stdout bytes.Buffer
+	if err := inbound.load(path, allowAccess{}, &stdout, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-joined:
+	case <-time.After(3 * time.Second):
+		inbound.close()
+		t.Fatal("enrollment did not start")
+	}
+	inbound.close()
+	if strings.Contains(stdout.String(), "Tailscale") {
+		t.Error("announced Tailscale access without the event loop accepting the listener")
+	}
+	if err := ln.(*net.TCPListener).SetDeadline(time.Now()); !errors.Is(err, net.ErrClosed) {
+		t.Error("pending listener was not closed")
+	}
 }
