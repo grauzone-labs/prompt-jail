@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `No prerequisite checks shipped. See "prompt-jail doctor --help".
+const noDoctorChecksHint = `No prerequisite checks included. See "prompt-jail doctor -h".
 `
 
 // These backends are made up, so that the list also shows what the
@@ -161,7 +161,7 @@ func TestHelpOfTheBackendCommandsExplainsItsWords(t *testing.T) {
 			"A capability is something a backend can\ndo",
 			"Your\nworkstation is the machine you run prompt-jail on",
 			"Readiness includes the shared workstation checks",
-			"the backend has no checks",
+			"the backend has no checks of its own",
 		}},
 	} {
 		help := execute(tc.args)
@@ -237,7 +237,7 @@ func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
 	b[0].DefaultSetupOn.goos = runtime.GOOS
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
 	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
-	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "No checks for podman. Run \"prompt-jail setup --backend podman --help\".\n") {
+	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "No prerequisite checks for podman. See \"prompt-jail setup --backend podman -h\".\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 }
@@ -254,7 +254,7 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 		!strings.Contains(got.stdout, "prompt-jail setup --backend podman") || !strings.Contains(got.stdout, "review and apply shared fixes only") {
 		t.Errorf("want a hint limited to shared prerequisites: %+v", got)
 	}
-	if got := list("--help"); got.exitCode != 0 || strings.Contains(got.stdout, "No prerequisite checks shipped") {
+	if got := list("--help"); got.exitCode != 0 || strings.Contains(got.stdout, "No prerequisite checks included") {
 		t.Errorf("help misrepresents available checks: %+v", got)
 	}
 }

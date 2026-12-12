@@ -138,7 +138,7 @@ Below the list, every capability is explained.
 Readiness includes the shared workstation checks and the backend's checks.
   ready        All checks passed.
   needs setup  A prerequisite is missing or outdated.
-  unknown      A check reported ERROR or the backend has no checks.
+  unknown      A check reported ERROR or the backend has no checks of its own.
 
 An ERROR result takes precedence over missing or outdated prerequisites.
 The command exits 0 for all three results. When no backend is ready,
@@ -239,14 +239,15 @@ func (registry prerequisiteRegistry) readinessHint(operatingSystem string) strin
 	if hasDefault {
 		command = backendCommand("setup", selected.Name)
 	}
-	help := helpCommand(command)
+	// The short help option keeps the command on an 80-column terminal.
+	help := command + " -h"
 	switch {
 	case !registry.hasChecks(registry.backends...):
-		return fmt.Sprintf("No prerequisite checks shipped. See %q.", help)
+		return fmt.Sprintf("No prerequisite checks included. See %q.", help)
 	case !hasDefault:
 		return fmt.Sprintf("Run %q to check prerequisites.", command)
 	case !registry.hasChecks(selected):
-		return fmt.Sprintf("No checks for %s. Run %q.", selected.Name, help)
+		return fmt.Sprintf("No prerequisite checks for %s. See %q.", selected.Name, help)
 	case len(selected.Prerequisites) == 0:
 		return fmt.Sprintf("Run %q to review and apply shared fixes only.", command)
 	default:

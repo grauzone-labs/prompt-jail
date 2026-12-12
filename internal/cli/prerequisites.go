@@ -39,10 +39,15 @@ func noChecksGuidance(command, name string) string {
 	return fmt.Sprintf("See %q.", helpCommand(backendCommand(command, name)))
 }
 
-func noPrerequisiteChecks(command, name string) error {
+// noPrerequisiteChecks keeps the existing one-line text diagnostic.
+// Scripts get a separate help command in the JSON details.
+func (format outputFormat) noPrerequisiteChecks(command, name string) error {
 	err := errNoPrerequisiteChecks
 	if name != "" {
 		err = fmt.Errorf("%w for %s", err, name)
+	}
+	if format != formatJSON {
+		return err
 	}
 	return &detailedError{
 		summary: err.Error(),
@@ -74,9 +79,9 @@ func (registry prerequisiteRegistry) noChecksHelp() string {
 	help.WriteString(`
 
 Readiness tells you whether your workstation meets the prerequisites for
-a backend. This version has no workstation or backend checks, so
-readiness is unknown for every backend. See the official documentation
-for installation help.`)
+a backend. This version has no prerequisite checks, so readiness is unknown
+for every backend. See "prompt-jail backend list" for the full list and
+the official documentation below for installation help.`)
 	for _, b := range registry.backends {
 		if b.DocumentationURL != "" {
 			fmt.Fprintf(&help, "\n  %s\n    %s", terminal.Line(b.Description), terminal.Line(b.DocumentationURL))

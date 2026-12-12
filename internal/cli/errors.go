@@ -124,12 +124,7 @@ func failureMessage(format outputFormat, code errorCode, err error) string {
 		return message
 	}
 	if format == formatText {
-		switch code {
-		case codeCheckFailed:
-			message += ". See the details above"
-		case codePrerequisitesUnmet:
-			message += ". See the report above for fixes"
-		}
+		message += failed.textReference()
 	}
 	if failed.next != "" {
 		message += ". " + failed.next
@@ -146,8 +141,7 @@ func printError(stderr io.Writer, err error) int {
 	message := failureMessage(formatText, code, err)
 	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(message))
 	var detailed *detailedError
-	// Keep the original one-line text diagnostic when no checks exist.
-	if code != codeNoChecks && errors.As(err, &detailed) {
+	if errors.As(err, &detailed) {
 		for _, detail := range detailed.details {
 			fmt.Fprintf(stderr, "  %s\n", terminal.Line(detail))
 		}

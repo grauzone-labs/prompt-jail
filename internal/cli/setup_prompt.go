@@ -35,8 +35,8 @@ func prepareTerminal(in io.Reader, out io.Writer, discard func(uintptr) error) e
 
 const previewBeforeApproval = "Review the plan with --dry-run, then apply it with --yes"
 
-func confirmationRequired(message string) error {
-	return withCode(codeConfirmationRequired, errors.New(message))
+func confirmationRequired(message string, details ...string) error {
+	return withCode(codeConfirmationRequired, &detailedError{summary: message, details: details})
 }
 
 func confirmSetup(ctx context.Context, in io.Reader, out io.Writer, preparePrompt promptPreparation) error {

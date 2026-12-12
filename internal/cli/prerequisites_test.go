@@ -649,7 +649,7 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 	for _, command := range []string{"doctor", "setup"} {
 		args := []string{command, "--help"}
 		empty := executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), args)
-		const unavailable = "This version has no workstation or backend checks"
+		const unavailable = "This version has no prerequisite checks"
 		if empty.exitCode != 0 || !strings.Contains(empty.stdout, unavailable) || !strings.Contains(empty.stdout, "readiness is unknown") || !strings.Contains(empty.stdout, "meets the prerequisites") {
 			t.Errorf("%s help should explain why readiness is unknown", command)
 		}

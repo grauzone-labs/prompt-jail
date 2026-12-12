@@ -165,6 +165,11 @@ func TestInterrupt(t *testing.T) {
 			}
 		})
 	}
+	// Every recognised child exits inside the loop. A typo must not turn
+	// a manual check into a passing test that never ran the repair.
+	if child != "" {
+		t.Fatalf("unknown PROMPT_JAIL_INTERRUPT_TEST value %q. For manual checks use manual-setup-text or manual-setup-twice-text", child)
+	}
 }
 
 func interruptCommand(tc interruptScenario, manual bool) int {

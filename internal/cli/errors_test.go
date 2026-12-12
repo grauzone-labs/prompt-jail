@@ -91,3 +91,14 @@ func TestPanicOfACommandIsAFailureNotAWrongCommandLine(t *testing.T) {
 		t.Errorf("%+v; want exit code 1, no stdout and stderr that starts with %q", got, firstLines)
 	}
 }
+
+func TestTextDiagnosticsKeepEveryDetailRegardlessOfCode(t *testing.T) {
+	for code := errorCode(0); code < errorCodeCount; code++ {
+		var stderr bytes.Buffer
+		err := withCode(code, &detailedError{summary: "failed", details: []string{"first", "second"}})
+		printError(&stderr, err)
+		if !strings.HasSuffix(stderr.String(), "\n  first\n  second\n") {
+			t.Errorf("%s lost details: %q", errorCodes[code].name, stderr.String())
+		}
+	}
+}

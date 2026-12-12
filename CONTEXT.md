@@ -126,7 +126,7 @@ _Avoid_: Driver, plugin
 
 **Contract suite**:
 The common tests in `backendtest` that check each adapter against the rules of the backend interface.
-_Avoid_: Adapter tests (which can also test one adapter alone)
+_Avoid_: Adapter tests
 
 **Declaration**:
 A backend's name, description and capabilities, available without contacting the backend.
@@ -149,7 +149,7 @@ Something a backend declares it can do, such as sharing a folder from the workst
 _Avoid_: Feature flag, support level
 
 **Readiness**:
-Whether this workstation meets a backend's prerequisites. It is `unknown` if the backend has no checks or any check reports ERROR. Otherwise it is `needs setup` if a shared or backend prerequisite is missing or outdated, and `ready` if all checks pass.
+Whether this workstation meets a backend's prerequisites. It is `unknown` if the backend has no checks of its own or any check reports ERROR. Otherwise it is `needs setup` if a shared or backend prerequisite is missing or outdated, and `ready` if all checks pass.
 _Avoid_: Availability, usable, installed, support
 
 **Supported environment**:

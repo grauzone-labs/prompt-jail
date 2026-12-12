@@ -44,7 +44,7 @@ if no checks are available, a check or fix fails, or a prerequisite still
 needs a fix after setup. Setup also exits 1 if it cannot ask for approval,
 you decline, or the answer is unreadable, incomplete or too long.
 
-Ctrl-C during the initial checks or at the prompt cancels setup before any
+Ctrl-C during the initial checks or at the prompt stops setup before any
 fix runs. During a fix, Ctrl-C asks it to stop. Setup skips later fixes and
 reports each step without rechecking. It discards any unfinished recheck.
 Ctrl-C exits 130, as does Ctrl-Break on Windows. SIGTERM exits 143.
@@ -113,13 +113,9 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	hasChecks := registry.hasChecks(selected)
 	if options.output == formatJSON && !yes && !options.dryRun {
 		if !hasChecks {
-			return withCode(codeConfirmationRequired, &detailedError{
-				summary: "setup cannot ask for confirmation in JSON mode",
-				details: []string{
-					fmt.Sprintf("This version has no prerequisite checks for %s, so there is no plan to preview with --dry-run or apply with --yes.", selected.Name),
-					noChecksGuidance(cmd.Name(), selected.Name),
-				},
-			})
+			return confirmationRequired("setup cannot ask for confirmation in JSON mode",
+				fmt.Sprintf("This version has no prerequisite checks for %s, so there is no plan to preview with --dry-run or apply with --yes.", selected.Name),
+				noChecksGuidance(cmd.Name(), selected.Name))
 		}
 		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 	}
@@ -128,7 +124,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 		return err
 	}
 	if !hasChecks {
-		return noPrerequisiteChecks(cmd.Name(), selected.Name)
+		return options.output.noPrerequisiteChecks(cmd.Name(), selected.Name)
 	}
 	observed, err := registry.inspectSetup(ctx, selected)
 	if err != nil {
