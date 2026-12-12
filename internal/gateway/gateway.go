@@ -258,7 +258,7 @@ func startWithInterfaceAddresses(cfg Config, limits limits, interfaceAddresses f
 			return nil, fmt.Errorf("the gateway cannot listen on %q: %w", input.String(), err)
 		}
 		if outbound.isTailnetAddress(address) {
-			return nil, fmt.Errorf("cannot listen on %v: Tailscale reserves this address for the tailnet", address)
+			return nil, fmt.Errorf("cannot listen on %v: %s", address, tailnetReservation)
 		}
 		if slices.Contains(addresses, address) {
 			return nil, fmt.Errorf("the gateway is given the address %v twice", address)

@@ -28,7 +28,7 @@ type accessListener interface {
 type inboundAccess struct {
 	server  accessListener
 	history access.RouteHistory
-	tailnet *tailnetAccess
+	tailnet *tailscaleAccess
 }
 
 func (a *inboundAccess) done() <-chan struct{} {
@@ -42,13 +42,11 @@ func (a *inboundAccess) close() {
 	if a.server == nil {
 		return
 	}
-	if a.tailnet != nil {
-		a.tailnet.cancel()
-		defer func() {
-			<-a.tailnet.done
-			a.tailnet = nil
-		}()
+	if node := a.tailnet; node != nil && node.cancel != nil {
+		node.cancel()
+		defer node.waitForCleanup()
 	}
+	a.tailnet = nil
 	a.server.Close()
 	a.server = nil
 }

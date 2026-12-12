@@ -34,6 +34,8 @@ func systemConnect(ctx context.Context, to netip.AddrPort) (net.Conn, error) {
 // reasons to the agent container instead of the original errors.
 type unreached string
 
+const tailnetReservation = "Tailscale reserves this address for the tailnet"
+
 func (u unreached) Error() string { return string(u) }
 
 const (

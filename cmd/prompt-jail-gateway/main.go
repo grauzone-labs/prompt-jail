@@ -52,7 +52,8 @@ What the gateway does:
     port 80 of the host in its Host header, when the network mode permits it.
   - It uses a dedicated port for each configured TCP forward and workstation
     service. Each port forwards to one destination.
-  - It forwards encrypted TLS traffic unchanged, without decrypting it.
+  - It passes outbound TLS traffic on unchanged. It has no private key
+    or certificate for decrypting that traffic.
   - In allowlist and full modes, --access-config serves tool web interfaces
     and can relay user-facing SSH on one HTTP port.
     Inbound access is unavailable on Windows.
@@ -66,10 +67,10 @@ What the gateway does:
 
   - On Linux, --tailscale adds a private tailnet listener on the same
     access port. It requires --access-config and a gateway built with
-    -tags ts_omit_logtail,ts_omit_portmapper. Pipe one auth key to stdin
-    and close the pipe within 10 seconds. Never pass the key as an
-    argument. Network mode none skips the pipe and keeps both listeners
-    closed.
+    -tags ts_omit_logtail,ts_omit_portmapper. Pipe one Tailscale auth key
+    to stdin and close the pipe within 10 seconds. Never pass the key as
+    an argument. Network mode none keeps both listeners closed and skips
+    the pipe.
     See "Tailscale access" in the README for setup and connection examples.
 
 Write the allow-list in a text file with one host name per line, such as
@@ -244,7 +245,7 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join ta
 	flags.StringArrayVar(&o.workstationServices, "workstation-service", nil, "Add a workstation service `entry` (repeatable)")
 	flags.StringVar(&o.auditEvents, "audit-events", "", "Append outbound audit events to `file`")
 	flags.StringVar(&o.accessConfig, "access-config", "", "Read access configuration from a private `file`")
-	tailscale := flags.Bool("tailscale", false, "Serve inbound access on the tailnet using an auth key piped to stdin")
+	tailscale := flags.Bool("tailscale", false, "Serve inbound access on the tailnet using a Tailscale auth key piped to stdin")
 	flags.Var((*port)(&o.ports.DNS), "dns-port", "Answer DNS queries on `port`")
 	flags.Var((*port)(&o.ports.TLS), "tls-port", "Accept TLS connections on `port`")
 	flags.Var((*port)(&o.ports.HTTP), "http-port", "Accept plain HTTP connections on `port`")
@@ -253,7 +254,7 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join ta
 
 	if err := flags.Parse(args); err != nil {
 		if invalid, ok := errors.AsType[*pflag.InvalidValueError](err); ok && invalid.GetFlag().Name == "tailscale" {
-			return usage("--tailscale is a switch. Pipe the auth key to stdin")
+			return usage("--tailscale is a switch. Pipe the Tailscale auth key to stdin")
 		}
 		if message, known := commandline.OptionProblem(err); known {
 			return usage("%s", message)
@@ -272,7 +273,7 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join ta
 		}
 		return commandline.ExitOK
 	case flags.NArg() > 0 && *tailscale:
-		return usage("unexpected argument with --tailscale. Pipe the auth key to stdin")
+		return usage("unexpected argument with --tailscale. Pipe the Tailscale auth key to stdin")
 	case flags.NArg() > 0:
 		return usage("unexpected argument %q: prompt-jail-gateway takes options only", flags.Arg(0))
 	case *tailscale && o.accessConfig == "":
@@ -323,14 +324,14 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join ta
 			return usage("--tailscale requires a Linux gateway built with -tags ts_omit_logtail,ts_omit_portmapper")
 		}
 		if !isPipe(input) {
-			return usage("--tailscale requires the auth key through a pipe on standard input")
+			return usage("--tailscale requires the Tailscale auth key through a pipe on standard input")
 		}
-		key := readAuthKey(input)
+		key := readTailscaleAuthKey(input)
 		if key == "" {
-			return fail("pipe one auth key to stdin and close the pipe within 10 seconds (up to 4096 bytes including an optional newline)")
+			return fail("pipe one Tailscale auth key to stdin and close the pipe within 10 seconds (up to 4096 bytes including an optional newline)")
 		}
 		cfg.Tailscale = true
-		inbound.tailnet = &tailnetAccess{join: join, key: key}
+		inbound.tailnet = &tailscaleAccess{join: join, key: key}
 	}
 	if o.auditEvents != "" {
 		audit, err := openAuditEvents(o.auditEvents)

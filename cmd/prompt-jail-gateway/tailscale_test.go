@@ -19,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -34,7 +35,7 @@ func tailnetArgs(path string) []string {
 	return []string{"--listen", "127.0.0.1", "--access-config", path, "--tailscale", "--dns-port", "0", "--tls-port", "0", "--http-port", "0"}
 }
 
-func unexpectedJoin(context.Context, enrollmentKey, uint16) (tailnetEndpoint, error) {
+func unexpectedJoin(context.Context, tailscaleAuthKey, uint16) (tailnetEndpoint, error) {
 	panic("unexpected join")
 }
 
@@ -67,7 +68,7 @@ func TestTailscaleRejectsInvalidInput(t *testing.T) {
 		go func() { defer w.Close(); io.WriteString(w, input) }()
 		var stderr bytes.Buffer
 		code := runGateway(tailnetArgs("unused"), io.Discard, &stderr, r, unexpectedJoin)
-		if code != 1 || !strings.Contains(stderr.String(), "one auth key") {
+		if code != 1 || !strings.Contains(stderr.String(), "one Tailscale auth key") {
 			t.Fatalf("invalid input of length %d was not refused", len(input))
 		}
 	}
@@ -75,12 +76,12 @@ func TestTailscaleRejectsInvalidInput(t *testing.T) {
 
 // Exercise the command, including signal handling, with a loopback listener
 // in place of the embedded node. The fake binds the same port on another IP.
-func TestTailnetAccess(t *testing.T) {
+func TestTailscaleAccess(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux gateway")
 	}
 	if path := os.Getenv("PJ_TEST_TAILNET_CONFIG"); path != "" {
-		join := func(ctx context.Context, key enrollmentKey, port uint16) (tailnetEndpoint, error) {
+		join := func(ctx context.Context, key tailscaleAuthKey, port uint16) (tailnetEndpoint, error) {
 			if key == "" || port == 0 {
 				return tailnetEndpoint{}, errors.New("missing settings")
 			}
@@ -123,7 +124,7 @@ func TestTailnetAccess(t *testing.T) {
 	write(false, port)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTailnetAccess$")
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTailscaleAccess$")
 	cmd.Env = append(os.Environ(), "PJ_TEST_TAILNET_CONFIG="+path)
 	key := rand.Text()
 	cmd.Stdin = strings.NewReader(key + "\n")
@@ -151,13 +152,13 @@ func TestTailnetAccess(t *testing.T) {
 		if strings.Contains(lines.Text(), key) || strings.Contains(lines.Text(), token) {
 			t.Fatal("private input reached stdout")
 		}
-		if p, ok := strings.CutPrefix(lines.Text(), "Listening for tailnet access on "); ok {
+		if p, ok := strings.CutPrefix(lines.Text(), "Listening for Tailscale access on "); ok {
 			addr, _, _ = strings.Cut(p, " ")
 			break
 		}
 	}
 	if addr == "" {
-		t.Fatal("missing tailnet access listener")
+		t.Fatal("missing Tailscale access listener")
 	}
 	request := func(auth bool) int {
 		req, err := http.NewRequestWithContext(ctx, "GET", "http://"+addr, nil)
@@ -269,13 +270,13 @@ func TestTailnetEnrollmentFailureIsPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := rand.Text()
-	join := func(ctx context.Context, input enrollmentKey, port uint16) (tailnetEndpoint, error) {
+	join := func(ctx context.Context, input tailscaleAuthKey, port uint16) (tailnetEndpoint, error) {
 		if key != string(input) {
 			t.Error("wrong enrollment input")
 		}
 		return tailnetEndpoint{}, errors.New(string(input))
 	}
-	inbound := inboundAccess{tailnet: &tailnetAccess{join: join, key: enrollmentKey(key)}}
+	inbound := inboundAccess{tailnet: &tailscaleAccess{join: join, key: tailscaleAuthKey(key)}}
 	defer inbound.close()
 	var stderr bytes.Buffer
 	if err := inbound.load(path, allowAccess{}, io.Discard, &stderr); err != nil {
@@ -301,20 +302,60 @@ func TestWorkstationListenerLossReportsTailnetRestart(t *testing.T) {
 	close(local.done)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	tailnet := &tailnetAccess{cancel: cancel, done: make(chan struct{})}
+	tailnet := &tailscaleAccess{cancel: cancel, done: make(chan struct{})}
 	close(tailnet.done)
 	inbound := inboundAccess{server: local, tailnet: tailnet}
 	var stderr bytes.Buffer
 	inbound.retireStopped(&stderr, retryInbound)
-	if ctx.Err() == nil || !strings.Contains(stderr.String(), "Restart with a fresh auth key") {
+	if ctx.Err() == nil || !strings.Contains(stderr.String(), "Restart with a fresh Tailscale auth key") {
 		t.Error("listener failure must stop Tailscale and explain how to restore access")
 	}
 }
 
 func TestEnrollmentInputResistsAccidentalFormatting(t *testing.T) {
 	input := rand.Text()
-	key := readAuthKey(strings.NewReader(input))
+	key := readTailscaleAuthKey(strings.NewReader(input))
 	if key == "" || strings.Contains(fmt.Sprintf("%v %q %#v", key, key, key), input) {
 		t.Error("formatted enrollment input must be redacted")
 	}
+}
+
+func TestTailscaleCleanupCannotStallShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := &stoppedListener{}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		stalled := &tailscaleAccess{cancel: cancel, done: make(chan struct{})}
+		inbound := inboundAccess{server: server, tailnet: stalled}
+		finished := make(chan struct{})
+		go func() { inbound.close(); close(finished) }()
+		time.Sleep(7 * time.Second)
+		select {
+		case <-finished:
+			if ctx.Err() == nil || !server.closed {
+				t.Fatal("did not cancel and close access")
+			}
+		default:
+			close(stalled.done)
+			t.Error("shutdown still waiting for the library after seven seconds")
+		}
+	})
+}
+
+func TestTailscaleInputLimits(t *testing.T) {
+	for _, suffix := range []string{"", "\n"} {
+		input := strings.Repeat("x", 4096-len(suffix))
+		if string(readTailscaleAuthKey(strings.NewReader(input+suffix))) != input {
+			t.Error("rejected input at the 4096-byte limit")
+		}
+	}
+	synctest.Test(t, func(t *testing.T) {
+		r, w := io.Pipe()
+		defer r.Close()
+		defer w.Close()
+		start := time.Now()
+		if readTailscaleAuthKey(r) != "" || time.Since(start) != 10*time.Second {
+			t.Error("expected a refusal after ten seconds without EOF")
+		}
+	})
 }

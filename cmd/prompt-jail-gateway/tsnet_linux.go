@@ -34,7 +34,7 @@ func (n ephemeralNode) Close() error {
 	return errors.Join(n.privateNode.Close(), os.RemoveAll(n.dir))
 }
 
-func joinTailscale(ctx context.Context, key enrollmentKey, port uint16) (tailnetEndpoint, error) {
+func joinTailscale(ctx context.Context, key tailscaleAuthKey, port uint16) (tailnetEndpoint, error) {
 	return enroll(ctx, port, "/dev/shm", func(dir, name string) privateNode {
 		return newTailscaleNode(dir, name, string(key))
 	})

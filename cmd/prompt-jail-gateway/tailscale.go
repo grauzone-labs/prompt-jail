@@ -14,15 +14,15 @@ import (
 )
 
 // Only the embedded library needs the raw enrollment input.
-type enrollmentKey string
+type tailscaleAuthKey string
 
-func (enrollmentKey) Format(out fmt.State, _ rune) {
+func (tailscaleAuthKey) Format(out fmt.State, _ rune) {
 	io.WriteString(out, "[redacted]")
 }
 
 // Only the inbound listener crosses this boundary. Egress has no tailnet
 // dialer, resolver, routing configuration or node management interface.
-type tailnetOpener func(ctx context.Context, key enrollmentKey, port uint16) (tailnetEndpoint, error)
+type tailnetOpener func(ctx context.Context, key tailscaleAuthKey, port uint16) (tailnetEndpoint, error)
 
 type tailnetEndpoint struct {
 	listener net.Listener
@@ -36,12 +36,12 @@ func isPipe(input *os.File) bool {
 	return err == nil && info.Mode()&os.ModeNamedPipe != 0
 }
 
-// readAuthKey runs before the gateway opens any ports. Inherited stdin
+// readTailscaleAuthKey runs before the gateway opens any ports. Inherited stdin
 // need not support deadlines. On timeout the command exits, even if the
 // sender still has the pipe open.
-func readAuthKey(input io.Reader) enrollmentKey {
+func readTailscaleAuthKey(input io.Reader) tailscaleAuthKey {
 	const limit = 4096
-	result := make(chan enrollmentKey, 1)
+	result := make(chan tailscaleAuthKey, 1)
 	go func() {
 		data, err := io.ReadAll(io.LimitReader(input, limit+1))
 		defer clear(data)
@@ -56,7 +56,7 @@ func readAuthKey(input io.Reader) enrollmentKey {
 				return
 			}
 		}
-		result <- enrollmentKey(data)
+		result <- tailscaleAuthKey(data)
 	}()
 	select {
 	case key := <-result:
@@ -68,28 +68,28 @@ func readAuthKey(input io.Reader) enrollmentKey {
 
 // A gateway consumes one key and attempts enrollment once. A failed
 // enrollment never takes down workstation access, egress or policy reloads.
-type tailnetAccess struct {
+type tailscaleAccess struct {
 	join   tailnetOpener
-	key    enrollmentKey
+	key    tailscaleAuthKey
 	cancel context.CancelFunc
 	done   chan struct{}
 }
 
-const restartTailscale = "Restart with a fresh auth key to restore Tailscale access."
+const restartTailscale = "Restart with a fresh Tailscale auth key to restore Tailscale access."
 
 // The first successful access configuration consumes the only enrollment
 // attempt. A later listener failure needs a new key even after SIGHUP.
-func (a *tailnetAccess) recovery() string {
+func (a *tailscaleAccess) recovery() string {
 	if a == nil {
 		return ""
 	}
-	if a.done == nil {
-		return " Tailscale enrollment waits for inbound access. If the key expires, restart with a fresh auth key."
+	if a.key != "" {
+		return " Tailscale enrollment waits for inbound access. If the key expires, restart with a fresh Tailscale auth key."
 	}
 	return " Tailscale access is closed. " + restartTailscale
 }
 
-func (a *tailnetAccess) start(server *access.Server, stdout, stderr io.Writer) {
+func (a *tailscaleAccess) start(server *access.Server, stdout, stderr io.Writer) {
 	if a == nil {
 		return
 	}
@@ -106,12 +106,25 @@ func (a *tailnetAccess) start(server *access.Server, stdout, stderr io.Writer) {
 		stop()
 		if err == nil {
 			defer endpoint.node.Close()
-			fmt.Fprintf(stdout, "Listening for tailnet access on %v (%s)\n", endpoint.address, endpoint.name)
-			server.ServeTailnet(endpoint.listener)
+			if ctx.Err() != nil {
+				endpoint.listener.Close()
+				return
+			}
+			fmt.Fprintf(stdout, "Listening for Tailscale access on %v (%s)\n", endpoint.address, endpoint.name)
+			server.ServePrivateListener(endpoint.listener)
 		}
 		// Library errors can contain private login details.
 		if ctx.Err() == nil {
 			fmt.Fprintln(stderr, "prompt-jail-gateway: Tailscale access is closed. Check /dev/shm, network connectivity and device approval.", restartTailscale)
 		}
 	}()
+}
+
+// Give tsnet its five-second shutdown window plus a margin. An unresponsive
+// library must not hold up the gateway after the access server has closed.
+func (a *tailscaleAccess) waitForCleanup() {
+	select {
+	case <-a.done:
+	case <-time.After(6 * time.Second):
+	}
 }

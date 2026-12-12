@@ -369,9 +369,9 @@ func (s *Server) compilePolicy(settings Policy) (compiledPolicy, error) {
 	return next, nil
 }
 
-// ServeTailnet serves a private listener under the same policy and active
-// request registry as the workstation listener. Close stops both listeners. A failure
-// of the additional listener leaves the workstation listener running.
-func (s *Server) ServeTailnet(listener net.Listener) {
+// ServePrivateListener applies the workstation listener's access policy to
+// another private listener. Close stops all listeners and active requests.
+// An accept failure here leaves the workstation listener running.
+func (s *Server) ServePrivateListener(listener net.Listener) {
 	s.http.Serve(limitConnections(listener, s.endpoints.AgentContainer))
 }
