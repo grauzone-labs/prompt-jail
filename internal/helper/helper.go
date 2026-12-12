@@ -93,7 +93,8 @@ func Main(args []string, stdout, stderr io.Writer) (code int) {
 	log := func(format string, args ...any) {
 		fmt.Fprintln(output[1], "prompt-jail-helper: "+harmlessLine(fmt.Sprintf(format, args...)))
 	}
-	if err := runHelper(parsed, output, log, checkProgram); err != nil {
+	supervised := newServices(parsed.stopTimeout, log)
+	if err := runHelper(parsed, output, supervised); err != nil {
 		code = exitFailure
 	}
 	return code
@@ -113,7 +114,8 @@ func exitCodeOfWrite(_ int, err error) int {
 // account or program check is blocked.
 // The SIGCHLD handler keeps cleaning up children while the services stop.
 // output holds the helper's stdout and stderr.
-func runHelper(parsed options, output [2]*sink, log func(format string, args ...any), check programCheck) (runErr error) {
+func runHelper(parsed options, output [2]*sink, supervised *services) (runErr error) {
+	log := supervised.log
 	var listener net.Listener
 	defer func() {
 		if runErr != nil {
@@ -128,10 +130,8 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 		}
 	}()
 
-	// Everything that can be wrong with the files and the address is found
-	// here, before the first service starts.
-	declarations, err := loadServices(parsed.servicesFile)
-	if err != nil {
+	// Validate the files and address before the first launch.
+	if err := supervised.readDeclarations(parsed.servicesFile); err != nil {
 		return err
 	}
 	if err := keepOpenFilesFromServices(); err != nil {
@@ -165,7 +165,7 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 		}
 	}()
 
-	supervised := newServices(declarations, parsed.stopTimeout, pipes, log, check)
+	supervised.output = pipes
 	var management *endpoint
 	if parsed.managementListen != "" {
 		managementKey, err := loadManagementKey(parsed.managementKeyFile)
@@ -186,11 +186,11 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	// Linux sends a process the signal SIGCHLD when one of its child
 	// processes has ended. The helper asks for it, and for the signals
 	// below, before it starts the first process, so that it misses none.
-	//
+	supervised.watchChildren()
+
 	// Go drops a signal when the channel for it is full. The first stop
 	// ends the helper, so one place is enough. Keep it separate so a
 	// burst of forwarded signals cannot fill that place.
-	supervised.watchChildren()
 	// Podman sends SIGTERM to stop the container. LXC on Proxmox sends
 	// SIGPWR for shutdown and SIGINT for a restart.
 	stop := make(chan os.Signal, 1)
@@ -198,20 +198,20 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	forward := make(chan os.Signal, 32)
 	signal.Notify(forward, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE)
 
-	if len(declarations) == 0 {
+	if len(supervised.declared) == 0 {
 		log("no service is declared")
 	}
 	// Only this loop decides to launch a service or serve the endpoint.
 	// Shutdown waits only for running services. If a blocked check
 	// finishes later, startService sees that shutdown has begun.
 	//
-	// A value on ready means no launch is in progress. Start with one
+	// A value on launchSlot means no launch is in progress. Start with one
 	// value so the first service can start. Only the current launch can
 	// send the next one. Its send fits in the buffer even if shutdown
 	// has ended the loop. After the last step nothing sends again, so
 	// the loop only handles signals.
-	ready := make(chan struct{}, 1)
-	ready <- struct{}{}
+	launchSlot := make(chan struct{}, 1)
+	launchSlot <- struct{}{}
 	remaining := supervised.declared
 	var stopping os.Signal
 	for stopping == nil {
@@ -222,7 +222,7 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 			if sig != syscall.SIGPIPE {
 				supervised.passOn(sig.(syscall.Signal))
 			}
-		case <-ready:
+		case <-launchSlot:
 			// Prefer a stop already queued when the last step finished.
 			select {
 			case stopping = <-stop:
@@ -234,7 +234,7 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 				remaining = remaining[1:]
 				go func() {
 					supervised.startService(service)
-					ready <- struct{}{}
+					launchSlot <- struct{}{}
 				}()
 			} else if listener != nil {
 				go management.serve(listener)

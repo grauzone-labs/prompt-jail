@@ -12,6 +12,9 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/helper"
 )
 
+// Send twice as many signals as the helper's forwarding queue holds.
+const startupBurst = 64
+
 // A blocked program check must not hold up the signal loop. Send enough
 // signals to fill the forwarding queue if the loop has stopped reading.
 func TestStopDuringStartupSkipsRemainingServices(t *testing.T) {
@@ -34,7 +37,7 @@ func TestStopDuringStartupSkipsRemainingServices(t *testing.T) {
 			t.Fatalf("helper ended before checking the second service: %v\n%s", err, output.String())
 		}
 		readNote(t, dir, "ready")
-		for range 64 {
+		for range startupBurst {
 			if err := syscall.Kill(os.Getpid(), syscall.SIGUSR1); err != nil {
 				t.Fatal(err)
 			}

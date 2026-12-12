@@ -56,7 +56,9 @@ type service struct {
 	run *run
 	// Concurrent starts share one set of checks and one result, even if
 	// the service exits before both callers get their answers.
-	preparing *startAttempt
+	pendingStart *startAttempt
+	// previous points to the same group record as the ID index in services.
+	previous *processGroup
 }
 
 // processGroup tracks the remaining members after the leader was collected.
@@ -138,23 +140,35 @@ type services struct {
 	log    func(format string, args ...any)
 }
 
-func newServices(declarations []declaration, stopTimeout time.Duration, output [2]*os.File, log func(string, ...any), check programCheck) *services {
-	s := &services{
-		check:       check,
+// newServices creates the service table before the helper reads its file.
+func newServices(stopTimeout time.Duration, log func(string, ...any)) *services {
+	return &services{
+		check:       checkProgram,
 		closing:     make(chan struct{}),
 		draining:    make(map[int]*processGroup),
 		running:     map[int]*service{},
 		stopTimeout: stopTimeout,
-		output:      output,
 		log:         log,
 	}
-	for _, declared := range declarations {
-		s.declared = append(s.declared, &service{
-			declaration: declared,
-			status:      status{Name: declared.Name, State: stateStopped},
-		})
+}
+
+// readDeclarations fills the service table once, before any requests or signals.
+func (s *services) readDeclarations(file string) error {
+	declarations, err := loadServices(file)
+	if err != nil {
+		return err
 	}
-	return s
+	for _, declared := range declarations {
+		s.declare(declared)
+	}
+	return nil
+}
+
+// declare adds a service in its initial state, before the first launch.
+func (s *services) declare(d declaration) *service {
+	entry := &service{declaration: d, status: status{Name: d.Name, State: stateStopped}}
+	s.declared = append(s.declared, entry)
+	return entry
 }
 
 // errUnknownService is the answer to a request that names a service which
@@ -216,7 +230,7 @@ func (s *services) startService(service *service) (status, error) {
 		s.mu.Unlock()
 		return current, nil
 	}
-	if pending := service.preparing; pending != nil {
+	if pending := service.pendingStart; pending != nil {
 		s.mu.Unlock()
 		select {
 		case <-pending.done:
@@ -227,7 +241,7 @@ func (s *services) startService(service *service) (status, error) {
 	}
 
 	attempt := &startAttempt{done: make(chan struct{})}
-	service.preparing = attempt
+	service.pendingStart = attempt
 	group := s.previousGroupLocked(service)
 	s.mu.Unlock()
 
@@ -243,7 +257,7 @@ func (s *services) startService(service *service) (status, error) {
 	default:
 		attempt.result, attempt.err = s.startLocked(service, prepared)
 	}
-	service.preparing = nil
+	service.pendingStart = nil
 	close(attempt.done)
 	return attempt.result, attempt.err
 }
@@ -505,29 +519,26 @@ func groupGone(id int) bool {
 	return numberReused
 }
 
-// rememberGroupLocked keeps one record until reaping wakes the next start.
+// rememberGroupLocked indexes one record two ways. A start knows the
+// service, while reaping knows the group ID. Only this method and
+// releaseGroupLocked change these links, both under mu.
 func (s *services) rememberGroupLocked(owner *service, id int) {
-	s.draining[id] = &processGroup{owner: owner, id: id, empty: make(chan struct{})}
+	group := &processGroup{owner: owner, id: id, empty: make(chan struct{})}
+	owner.previous = group
+	s.draining[id] = group
 }
 
-// previousGroupLocked looks through only the groups still draining.
-// Indexing by group ID makes the more frequent child lookups constant time.
+// previousGroupLocked also catches groups emptied outside our reaping.
 func (s *services) previousGroupLocked(owner *service) *processGroup {
-	for _, group := range s.draining {
-		if group.owner != owner {
-			continue
-		}
-		if !groupGone(group.id) {
-			return group
-		}
+	if group := owner.previous; group != nil && groupGone(group.id) {
 		s.releaseGroupLocked(group)
-		break
 	}
-	return nil
+	return owner.previous
 }
 
 // releaseGroupLocked forgets the old group and wakes its waiting start.
 func (s *services) releaseGroupLocked(group *processGroup) {
+	group.owner.previous = nil
 	delete(s.draining, group.id)
 	close(group.empty)
 }

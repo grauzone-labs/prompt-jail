@@ -27,7 +27,7 @@ prompt-jail-helper [options]
 | `--services <file>` | Read the services to supervise from the [services file](#the-services-file). Without the option, the helper supervises no service. |
 | `--management-listen <address>` | Serve the [management endpoint](#the-management-endpoint) on this address, such as `10.89.0.2:2222` or `[::1]:2222`. `0.0.0.0` and `[::]` are wildcard addresses. Use a specific IP to limit where the endpoint listens. Needs `--management-key`. |
 | `--management-key <file>` | Read the [management key](#the-management-key) from this file. Needs `--management-listen`. |
-| `--stop-timeout <time>` | How long a service may take to end after it was asked to. After that the helper sends SIGKILL. The same limit applies separately when a new start waits for the previous process group to empty. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
+| `--stop-timeout <time>` | How long the helper waits after SIGTERM before sending SIGKILL. The process itself can take longer to end. The same limit applies separately when a new start waits for the previous process group to empty. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
 | `-h`, `--help` | Show the help. |
 | `--version` | Show the version. It is the version of `prompt-jail` from the same build. |
 
@@ -180,9 +180,9 @@ After a stop or an exit, the helper checks the [previous process group](#how-a-s
 
 - If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can try `service start` again.
 - If shutdown begins during the wait, the start returns exit status `4`.
-- During the group wait the previous run has ended. A `service stop` request reports the current state, usually `stopped` or `exited` with the previous exit code or signal. It does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
+- The previous run has already ended when the group wait begins. A `service stop` request during that wait reports the current state, usually `stopped` or `exited` with the previous exit code or signal. It does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
 
-To investigate a timeout, run `ps -e -o pid,pgid,stat,comm` where the helper runs, inside the agent container for a sandbox. This command uses the Linux version of `ps` from procps. Look for the reported ID in the `PGID` column. A `D` in `STAT` means an uninterruptible wait, often for disk I/O. The processes may have ended by the time you look.
+To investigate a timeout, run `ps -e -o pid,pgid,stat,comm` in the same process namespace as the helper. In a sandbox, run it inside the agent container. This command uses the Linux version of `ps` from procps. Look for the reported ID in the `PGID` column. A `D` in `STAT` means an uninterruptible wait, often for disk I/O. The processes may have ended by the time you look.
 
 A result is one JSON object on one line. `<service>` is an object with these fields:
 
@@ -270,7 +270,7 @@ helper() {
 
 On the first connection `StrictHostKeyChecking=ask` makes `ssh` ask about the unfamiliar host key. Compare the fingerprint with the one the helper printed. Answer `yes` only if they match. The warning that `ssh` added the key is expected.
 
-If `ssh` reports an unexpected host key change, stop and investigate. The helper makes a new host key every time it starts. If you restarted the helper yourself and expected the change, remove `bin/try/known_hosts` and compare the new fingerprint on the next connection.
+If `ssh` reports that the host key has changed, stop and investigate. The helper makes a new host key every time it starts. If you restarted the helper yourself and expected the change, remove `bin/try/known_hosts` and compare the new fingerprint on the next connection.
 
 ```console
 $ helper service list
@@ -334,7 +334,7 @@ Most tests start the helper as a process of its own and watch it from the outsid
 
 The tests for a slow program check and a stop during startup pause a check inside the helper. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To run just the tests for a previous group that still has members, use `go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup`.
 
-The main reaping and signal tests, including these cases, run twice, once with the helper as an ordinary process and once as process 1 of its own process namespace, as it would run in an agent container. A process namespace gives its processes their own view of process IDs, starting at 1. Linux can allow ordinary users to create one. On a system that forbids it, `go test -v ./internal/helper` shows that the process-1 runs were skipped. Set this variable to make the suite fail if those runs cannot start.
+The main reaping and signal tests run twice. They include the restart, slow program check and stop during startup tests. Each runs once with the helper as an ordinary process and once as process 1 of its own process namespace, as it would run in an agent container. A process namespace gives its processes their own view of process IDs, starting at 1. Linux can allow ordinary users to create one. On a system that forbids it, `go test -v ./internal/helper` shows that the process-1 runs were skipped. Set this variable to make the suite fail if those runs cannot start.
 
 ```sh
 PROMPT_JAIL_TEST_REQUIRE_PROCESS_1=1 go test -v ./internal/helper

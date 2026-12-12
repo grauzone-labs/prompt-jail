@@ -15,7 +15,7 @@ import (
 
 // In these tests the helper handles requests directly so the test can
 // choose when to collect a child, even while a request is waiting.
-func request(s *helper.TestServices, line string) <-chan answer {
+func request(s *helper.ServiceHarness, line string) <-chan answer {
 	result := make(chan answer, 1)
 	go func() {
 		var got answer
@@ -36,7 +36,7 @@ func assertPending(t *testing.T, result <-chan answer, when string) {
 }
 
 // startDatabase returns the process group ID of the new service.
-func startDatabase(t *testing.T, s *helper.TestServices) int {
+func startDatabase(t *testing.T, s *helper.ServiceHarness) int {
 	t.Helper()
 	got := <-request(s, "service start database")
 	if got.exitStatus != 0 {
@@ -55,7 +55,7 @@ func TestSlowProgramCheckDoesNotDelayListStopOrReaping(t *testing.T) {
 		dir := t.TempDir()
 		file := servicesFile(t, dir, service(t, "database", "stubborn", dir), service(t, "slow", "exit", "0"))
 		pause := helper.NewProgramCheckPause("slow")
-		s := helper.NewTestServices(t, file, 100*time.Millisecond, pause)
+		s := helper.NewServiceHarness(t, file, 100*time.Millisecond, pause)
 		s.WatchChildren()
 		startDatabase(t, s)
 		readNote(t, dir, "ready")
@@ -83,7 +83,7 @@ func TestStopAndStartAtTheSameTimeAreEachAnsweredWithTheirOwnResult(t *testing.T
 	inBothPlaces(t, func(t *testing.T) {
 		file := servicesFile(t, t.TempDir(), service(t, "database", "exit", "0"))
 		synctest.Test(t, func(t *testing.T) {
-			s := helper.NewTestServices(t, file, time.Minute, nil)
+			s := helper.NewServiceHarness(t, file, time.Minute, nil)
 			before := startDatabase(t, s)
 			stop := request(s, "service stop database")
 			synctest.Wait()
@@ -114,13 +114,13 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 		file := servicesFile(t, dir, service(t, "database", "abandon", dir))
 		const timeout = 5 * time.Second
 		type waitingStart struct {
-			services *helper.TestServices
+			services *helper.ServiceHarness
 			result   <-chan answer
 			group    int
 		}
 		withGroup := func(t *testing.T, check func(*testing.T, waitingStart)) {
 			synctest.Test(t, func(t *testing.T) {
-				s := helper.NewTestServices(t, file, timeout, nil)
+				s := helper.NewServiceHarness(t, file, timeout, nil)
 				group := startDatabase(t, s)
 				s.ReapChild(t)
 				if err := syscall.Kill(-group, 0); err != nil {
@@ -138,7 +138,7 @@ func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
 				check(t, waitingStart{s, start, group})
 			})
 		}
-		checkRestart := func(t *testing.T, s *helper.TestServices, start <-chan answer, then time.Time) {
+		checkRestart := func(t *testing.T, s *helper.ServiceHarness, start <-chan answer, then time.Time) {
 			t.Helper()
 			if got := <-start; got.exitStatus != 0 || !strings.Contains(got.stdout, `"state":"running"`) || !time.Now().Equal(then) {
 				t.Fatalf("start after group emptied = %+v after %v", got, time.Since(then))
@@ -187,7 +187,7 @@ func TestConcurrentStartsShareOneLaunch(t *testing.T) {
 		file := servicesFile(t, t.TempDir(), service(t, "database", "exit", "0"))
 		synctest.Test(t, func(t *testing.T) {
 			pause := helper.NewProgramCheckPause("database")
-			s := helper.NewTestServices(t, file, time.Minute, pause)
+			s := helper.NewServiceHarness(t, file, time.Minute, pause)
 			first := request(s, "service start database")
 			select {
 			case <-pause.Blocked:
