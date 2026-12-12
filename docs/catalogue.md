@@ -40,14 +40,14 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 - `could not connect to the catalogue server or proxy`
 - `could not get a reply from the catalogue server or proxy`
 
-**Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors). The publisher supplies signed catalogues. If you don't know the publisher, use the support channel for the CLI you installed.
+**Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors).
 
 Skip the `catalogue download failed:` prefix. Match the start of the network error to the first column. Retry later for HTTP 5xx from the server or proxy.
 
 | Message | What to do |
 | --- | --- |
 | `could not verify the TLS certificate for the catalogue connection` | Sign in to your network if required. If the error persists, ask network support to check the certificate. |
-| `proxy returned HTTP` | Check credentials for 407. For 403, ask network support whether the proxy allows HTTPS to the server. |
+| `proxy returned HTTP` | For 407, check [proxy sign-in](#proxy-settings-and-time-limits). For 403, ask network support whether the proxy allows HTTPS to the server. |
 | `catalogue server returned HTTP` | For redirects, 401, 403 or 404, ask the publisher to check the URL and allow direct, anonymous downloads. |
 | `could not complete the exchange with the catalogue server or proxy` | Check with network support, then the publisher. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
@@ -55,6 +55,8 @@ Skip the `catalogue download failed:` prefix. Match the start of the network err
 ### Rejected catalogues
 
 For `invalid embedded baseline`, see [build errors](#build-errors). For a rejected download, use `--offline` and send the full error and `prompt-jail version` output to the publisher.
+
+The publisher supplies signed catalogues. If you don't know the publisher, use the support channel for the CLI you installed.
 
 In `catalogue download failed: catalogue definition 2: the file "requirements.txt" is missing`, the second definition names a file the publisher left out. Numbers and names in these examples vary.
 
@@ -76,7 +78,11 @@ If you see `invalid embedded baseline` or an error about the catalogue server se
 
 ### Proxy settings and time limits
 
-If you need a proxy, set `HTTPS_PROXY` in your shell. Use `NO_PROXY` for exceptions. Lowercase forms also work. Windows system proxy settings are ignored. Connection, TLS and headers each have a five-second limit. The full request, including the proxy tunnel and response body, has one minute.
+If you need a proxy, set `HTTPS_PROXY` in your shell. Use `NO_PROXY` for exceptions. Lowercase forms also work. Windows system proxy settings are ignored.
+
+**HTTP 407** means the proxy requires sign-in. For HTTP and HTTPS proxies, the CLI supports only Basic authentication. The username and password go in the `HTTPS_PROXY` URL, as in `https://user:password@proxy.example:8443`. Ask network support for a secure way to set this value or for help with other sign-in methods. Keep credentials out of shell history and support requests.
+
+Connection, TLS and headers each have a five-second limit. The full request, including the proxy tunnel and response body, has one minute.
 
 ## Limits of verification
 
