@@ -16,7 +16,7 @@ Look for these results in the test log.
 | --- | --- |
 | `verified_definitions` | Downloaded version 3 lists `test-agent`. |
 | `explicit_offline` | Version 2 lists `offline-agent` and `offline-module` without a request. |
-| `offline` | After the server stops, version 2 appears with a warning and `"fallback":true`. |
+| `fallback` | After the server stops, version 2 appears with a warning and `"fallback":true`. |
 
 For everyday use, see the [catalogue guide](catalogue.md).
 
@@ -31,7 +31,10 @@ keys and repeated combinations of component kind and name.
   "schema": 1,
   "version": 2,
   "definitions": [
-    {"yaml":"schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\n"},
+    {
+      "yaml": "schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\nsteps:\n  - pip:\n      package: ruff\n      version: '0.6.9'\n      lockfile: requirements.txt\n",
+      "files": {"requirements.txt": "cnVmZj09MC42LjkK"}
+    },
     {"yaml":"schema: 1\nkind: agent\nname: offline-agent\nversion: '1'\ndescription: Offline agent\n"}
   ]
 }
@@ -40,7 +43,8 @@ keys and repeated combinations of component kind and name.
 Each entry contains the original [definition](definitions.md) as `yaml`.
 For steps using `lockfile` or `from`, add a `files` object keyed by exactly
 those relative paths, matching case. Encode each file in standard base64
-(an empty string for a zero-byte file). The signature covers all of them.
+(an empty string for a zero-byte file). Here, `requirements.txt` contains
+`ruff==0.6.9` followed by a newline. The signature covers all named files.
 Encoding the whole document in base64 encodes each file a second time.
 The 16 MiB limit on the signed response after decompression leaves less
 than 9 MiB for file contents.
@@ -49,7 +53,8 @@ than 9 MiB for file contents.
 
 Maintainers need a direct HTTPS URL, a signed baseline and an independently
 trusted ECDSA P-256 public key. The commands below use Bash on Linux, Go,
-OpenSSL 3 and jq. Set `catalogue_dir` to an absolute path outside the
+OpenSSL 3 and jq. The signing example uses Cosign 3.1.6.
+Set `catalogue_dir` to an absolute path outside the
 repository for a private directory containing `document.json` and `cosign.pub`.
 Set `catalogue_url` to the direct HTTPS URL for `catalogue.json`.
 
@@ -62,8 +67,8 @@ a missed increment.
 
 Use a dedicated key only to sign catalogue revisions. The signature covers
 the bytes without a purpose label. Set `signing_dir` to the absolute path
-of a separate private directory with the matching `cosign.key`. This Cosign
-3.1.6 example disables public services and packages the exact document
+of a separate private directory with the matching `cosign.key`. This
+example disables public services and packages the exact document
 bytes with the keyed Cosign v0.3 blob bundle as described in
 [proposed ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
@@ -86,7 +91,8 @@ From the repository root, run this offline check before each
 and [release build](https://github.com/grauzone-labs/prompt-jail/issues/57).
 The Go overlay substitutes the signed baseline and server settings for
 the repository defaults. The test verifies the signature and size.
-The environment variable also requires a configured server. **Stop on failure.**
+With `PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1`, the test also fails
+if `server.json` is `null`. **Stop on failure.**
 
 ```sh
 (

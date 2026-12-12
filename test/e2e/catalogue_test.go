@@ -119,7 +119,7 @@ func TestConfiguredCatalogueListsOnlyVerifiedDefinitions(t *testing.T) {
 		fixture.checkBaseline(t, "--offline")
 	})
 	// Run this last because it closes the shared loopback server.
-	t.Run("offline", func(t *testing.T) {
+	t.Run("fallback", func(t *testing.T) {
 		fixture.server.Close()
 		fixture.checkBaseline(t)
 	})
