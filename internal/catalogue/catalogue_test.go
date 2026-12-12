@@ -160,6 +160,28 @@ func testClient(serverURL string, transport http.RoundTripper) client {
 	return client{server: &server{URL: serverURL, PublicKey: sourcePublicKey}, baseline: baseline, transport: transport, options: Options{AllowFallback: true}}
 }
 
+func TestCatalogueRejectsMalformedServerSettings(t *testing.T) {
+	for _, raw := range []string{
+		`{`,
+		`{"url":"https://catalogue.invalid","url":""}`,
+		`{"url":"https://catalogue.invalid","extra":true}`,
+	} {
+		_, err := loadWithSettings(t.Context(), Options{Offline: true}, []byte(raw))
+		if err == nil || !strings.Contains(err.Error(), "invalid embedded catalogue server settings") {
+			t.Errorf("load with settings %s returned %v, want a settings error", raw, err)
+		}
+	}
+}
+
+func TestCatalogueDoesNotPrintUnsafeExtraFileNames(t *testing.T) {
+	for _, name := range []string{"https://user:secret@example.invalid", strings.Repeat("x", 81)} {
+		err := checkFiles(nil, map[string][]byte{name: {}})
+		if err == nil || strings.Contains(err.Error(), name) {
+			t.Errorf("unexpected diagnostic for extra file: %v", err)
+		}
+	}
+}
+
 func TestCatalogueRejectsInvalidBuildSettingsEvenOffline(t *testing.T) {
 	for _, tc := range []struct {
 		serverURL string
@@ -168,6 +190,8 @@ func TestCatalogueRejectsInvalidBuildSettingsEvenOffline(t *testing.T) {
 	}{
 		{"", sourcePublicKey, "catalogue server URL"},
 		{"https://catalogue.invalid/", "", "public key"},
+		{"https://catalogue.invalid/", "!", "public key"},
+		{"https://catalogue.invalid/", "AA==", "public key"},
 		{"http://catalogue.invalid/", sourcePublicKey, "catalogue server URL"},
 		{"https://user@catalogue.invalid/", sourcePublicKey, "catalogue server URL"},
 		{"https://catalogue.invalid/#fragment", sourcePublicKey, "catalogue server URL"},

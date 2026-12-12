@@ -21,7 +21,7 @@ The first line writes `prompt-jail`, the command-line interface, and `prompt-jai
 
 The second line creates `pjail`, an alias for `prompt-jail`: a symbolic link in the same folder that points to the program. The link holds the bare name `prompt-jail`, because a link looks for its target from its own folder. Create the link once; it stays valid when you build again.
 
-This source build uses an empty signed catalogue and makes no catalogue requests. You can [try a verified download locally with Go](docs/catalogue-build.md#try-a-download-with-go) or [build a configured CLI](docs/catalogue-build.md#sign-a-catalogue-and-build-the-cli) with your own catalogue.
+This source build uses an empty signed catalogue and makes no catalogue requests. You can [try a verified download locally with Go](docs/catalogue.md#try-a-download-with-go) or [build a configured CLI](docs/catalogue.md#sign-a-catalogue-and-build-the-cli) with your own catalogue.
 
 `prompt-jail` and `pjail` start the same program, so every command works with either. Under both names the program calls itself `prompt-jail` in help, version and error messages.
 
@@ -484,9 +484,7 @@ Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux r
 | `test/e2e` | End-to-end tests of the built programs and of the alias. |
 | `CONTEXT.md` | The glossary: the words the project uses for its parts. |
 | `docs/adr` | Architecture decision records. |
-| `docs/catalogue.md` | How to list components and troubleshoot downloads. |
-| `docs/catalogue-build.md` | How to sign the catalogue and build and test a configured CLI. |
-| `docs/catalogue-errors.md` | Catalogue warnings, error messages and recovery steps. |
+| `docs/catalogue.md` | List components, troubleshoot downloads, sign a catalogue and build a configured CLI. |
 | `docs/concept` | The concept document. |
 | `docs/definitions.md` | The format of a definition and its preview. |
 | `docs/helper.md` | What the helper does, its files and requests, and how to try it by hand. |

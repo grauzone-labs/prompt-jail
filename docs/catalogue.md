@@ -1,6 +1,6 @@
 # Catalogue
 
-Run `prompt-jail agent list --available` for available agents or `prompt-jail module list` for modules. Both show the catalogue version and source. You need no sandbox.
+Run `prompt-jail agent list --available` for available agents or `prompt-jail module list` for modules. Both show the catalogue version and source. You need no sandbox. Maintainers can [sign a catalogue and build the CLI](#sign-a-catalogue-and-build-the-cli).
 
 Neither command lists tools. If you have a tool's local YAML file, [preview its definition](definitions.md#preview-a-definition).
 
@@ -8,12 +8,12 @@ Neither command lists tools. If you have a tool's local YAML file, [preview its 
 
 The **embedded baseline** is the signed catalogue in the binary. Use `prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
 
-- A **source build** always reads the baseline. Its heading says `no catalogue server configured`. The repository ships an empty baseline. [Try a nonempty catalogue locally](catalogue-build.md#try-a-download-with-go).
+- A **source build** always reads the baseline. Its heading says `no catalogue server configured`. The repository ships an empty baseline. [Try a nonempty catalogue locally](#try-a-download-with-go).
 - A **configured build** includes a server URL, a trusted public key and a signed baseline. Each list downloads the full catalogue unless you use `--offline`.
 
 ## Reading JSON output
 
-Run `prompt-jail module list --offline --output json`. For `server_configured`, `true` means a configured build. This example shows a source build.
+Run `prompt-jail module list --offline --output json`. A source build prints the following result.
 
 ```json
 {"source":"embedded","catalogue_version":1,"server_configured":false,"fallback":false,"modules":[]}
@@ -29,16 +29,193 @@ Run `prompt-jail module list --offline --output json`. For `server_configured`, 
 
 ## Troubleshooting downloads
 
-**Warning with a list (exit 0).** Without a reply, the CLI warns on standard error and shows the baseline, which may be out of date.
+**Warning with a list (exit 0).** If the server or proxy is unreachable or sends no reply, the CLI warns on standard error and shows the baseline. It may be out of date. Check DNS, your connection and [proxy settings](#proxy-settings-and-time-limits), then retry.
 
-**Error with no list (exit 1).** Retry with `--offline` to see the baseline. HTTP errors, redirects, certificate failures, unexpected replies, incomplete data and failed verification stop the command.
+**Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors). Ask whoever supplied your CLI for the catalogue publisher's contact details.
 
-If `--offline` fails too, request a corrected build from your CLI provider or [check your own build](catalogue-errors.md#build-errors).
+| Problem | What to do |
+| --- | --- |
+| TLS certificate failure | Sign in to your network if required. If the error persists, ask network support to check the certificate. |
+| Proxy error | Check credentials for HTTP 407 or ask network support whether the proxy allows HTTPS to the server. |
+| Server redirect or HTTP 401, 403 or 404 | Ask the publisher to check the URL and allow direct, anonymous downloads. |
+| Server or proxy HTTP 5xx | Retry later. Even a proxy reporting an upstream outage stops the command. |
+| Other HTTP errors, unexpected replies or incomplete data | Retry on a stable connection. Report proxy errors to network support and server errors to the publisher. |
 
-[Find your message, proxy settings or support contact](catalogue-errors.md).
+### Rejected catalogues
+
+For `invalid embedded baseline`, see [build errors](#build-errors). For a rejected download, use `--offline` and send the error and `prompt-jail version` output to the publisher.
+
+- `catalogue must use schema 1` means the publisher needs to correct the schema.
+- For `unsupported catalogue schema`, request a compatible CLI or ask the publisher to keep serving schema 1.
+- The CLI also rejects invalid signatures, malformed documents, missing or extra files, conflicting versions and responses over 16 MiB after decompression.
+
+### Build errors
+
+A broken build fails even offline. Request a corrected CLI. If you built it, check `server.json` for a direct HTTPS URL without credentials or a fragment and a base64-encoded DER public key. For `invalid embedded baseline`, check the document and its signing key. [Verify the configured build inputs](#check-the-signed-catalogue-offline) before rebuilding.
+
+### Proxy settings and time limits
+
+Set `HTTPS_PROXY` and `NO_PROXY` or their lowercase forms in the CLI's shell. Windows system proxy settings are ignored. Connection, TLS and headers each have a five-second limit. The full request, including the proxy tunnel and response body, has one minute.
 
 ## Limits of verification
 
 A signed download must have a higher version than the baseline or match its document byte for byte at the same version. The CLI keeps no history. With baseline version 1, a server can send signed version 2 even after you saw version 3. Blocking the connection can force fallback to version 1. Either can hide a security fix.
 
-Changing the trusted key requires [a new build with a matching baseline](catalogue-build.md).
+Changing the trusted key requires [a new build with a matching baseline](#sign-a-catalogue-and-build-the-cli).
+
+## Try a download with Go
+
+With [Go and project dependencies](../README.md#build), run this local HTTPS test from the repository root.
+
+```bash
+go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
+```
+
+| Test | Result |
+| --- | --- |
+| `verified_definitions` | Downloaded version 3 lists `test-agent`. |
+| `explicit_offline` | Version 2 lists `offline-agent` and `offline-module` without a request. |
+| `fallback` | After the server stops, version 2 appears with a warning and `"fallback":true`. |
+
+## Sign a catalogue and build the CLI
+
+Maintainers need Bash on Linux with Go, jq 1.7 (decimal support), OpenSSL 3 and Cosign 3.1.6. Run commands from the repository root and stop on failure.
+
+### Catalogue document
+
+Use UTF-8 JSON with the purpose and schema shown below, a positive integer version and a definitions array. The CLI rejects unknown fields, duplicate keys and repeated kind/name pairs.
+
+This CLI's `agent list --available` and `module list` reject newer schemas. When publishing a new schema, keep serving schema 1 at the existing URL. One option is a separate URL per schema. Changing the built-in URL requires a new CLI build.
+
+```json
+{
+  "purpose": "prompt-jail/catalogue",
+  "schema": 1,
+  "version": 2,
+  "definitions": [
+    {
+      "yaml": "schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\nsteps:\n  - pip:\n      package: ruff\n      version: '0.6.9'\n      lockfile: requirements.txt\n",
+      "files": {"requirements.txt": "cnVmZj09MC42LjkK"}
+    },
+    {"yaml": "schema: 1\nkind: agent\nname: offline-agent\nversion: '1'\ndescription: Offline agent\n"}
+  ]
+}
+```
+
+One signature covers the document, including each [definition](definitions.md) and its `files`. Include exactly the `lockfile` and `from` paths, matching case. Use standard base64 for contents (`""` for zero bytes). The example encodes `ruff==0.6.9` plus a newline.
+
+Set `catalogue_dir` to an absolute path outside the repository. Use a private directory. Save the example as `document.json` there and set `catalogue_url` to the direct HTTPS URL for `catalogue.json` (HTTP 200, no redirects).
+
+Use a dedicated ECDSA P-256 key. Anyone who can sign arbitrary documents with it can sign a catalogue. For a new key, run `cosign generate-key-pair` in a separate empty private directory outside the repository. Keep `cosign.key` there, password-protected. For existing keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
+
+### Sign a new revision
+
+Skip if you already have the signed `catalogue.json`. Set `signing_dir` to the absolute directory path for `cosign.key` and `previous_version` to the highest version published or shipped (0 initially). The new version must be higher.
+
+Cosign writes the signature and digest to `bundle.json` (Sigstore bundle format v0.3) without a transparency log or timestamp authority. See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
+
+```bash
+(
+  set -e
+  cd "${catalogue_dir:?}"
+  jq -e --argjson previous "${previous_version:?}" '
+    (.version | type) == "number" and ($previous | type) == "number"
+    and $previous >= 0 and .version > $previous
+  ' document.json || exit 1
+  cosign signing-config create --out signing-config.json
+  cosign sign-blob --key "${signing_dir:?}/cosign.key" --signing-config signing-config.json \
+    --bundle bundle.json document.json
+  jq -n --rawfile doc document.json --slurpfile bundle bundle.json \
+    '{catalogue: ($doc | @base64), bundle: $bundle[0]}' > catalogue.json
+)
+```
+
+Applying `@base64` to the whole document encodes file contents twice. The 16 MiB limit after decompression leaves less than 9 MiB for raw files.
+
+### Check the signed catalogue offline
+
+Check size and signature. The Go overlay (`overlay.json`) substitutes your baseline and settings without editing repository files. `-require-catalogue-server` rejects `null` in `server.json`.
+
+```bash
+(
+  set -eo pipefail
+  : "${catalogue_dir:?Set catalogue_dir to the working directory}"
+  : "${catalogue_url:?Set catalogue_url to the direct HTTPS URL}"
+  catalogue_public_key=$(openssl pkey -pubin -in "$catalogue_dir/cosign.pub" \
+    -outform DER | openssl base64 -A)
+  jq -n --arg url "$catalogue_url" --arg key "$catalogue_public_key" \
+    '{url: $url, public_key: $key}' > "$catalogue_dir/server.json"
+  jq -n --arg dir "$catalogue_dir" \
+    '{Replace: {
+      "internal/catalogue/server.json": ($dir + "/server.json"),
+      "internal/catalogue/baseline.json": ($dir + "/catalogue.json")
+    }}' > "$catalogue_dir/overlay.json"
+  go test -v -count=1 \
+    -overlay "$catalogue_dir/overlay.json" \
+    -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalogue -args -require-catalogue-server
+)
+```
+
+After the offline check passes, continue for a first configured build or a change to the embedded URL, key or baseline. To publish for an existing CLI, skip to [Check the download](#check-the-download).
+
+### Build a new CLI
+
+Choose one command at the repository root. Stop on failure. See [Build](../README.md#build) for the `pjail` alias.
+
+**Local build**
+
+```bash
+go build -overlay "$catalogue_dir/overlay.json" -o bin/ ./cmd/...
+```
+
+For a **release build**, set `release_version` to the release tag (e.g. `v1.2.3`).
+
+```bash
+go build -overlay "$catalogue_dir/overlay.json" \
+  -ldflags "-X github.com/grauzone-labs/prompt-jail/internal/version.release=${release_version:?Set the CLI release tag}" \
+  -o bin/ ./cmd/...
+```
+
+A version stamp alone leaves the server unconfigured. After either build, require this check to pass before distribution.
+
+```bash
+(
+  set -eo pipefail
+  bin/prompt-jail module list --offline --output json |
+    jq -e --slurpfile doc "$catalogue_dir/document.json" \
+      '.server_configured and .source == "embedded" and .catalogue_version == $doc[0].version'
+)
+```
+
+### Check the download
+
+Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build directory off the server. Verify the downloaded version after every publication. Use your CLI's path for `bin/prompt-jail`. The check fails on fallback.
+
+```bash
+(
+  set -eo pipefail
+  bin/prompt-jail module list --output json |
+    jq -e --slurpfile doc "$catalogue_dir/document.json" \
+      '.source == "remote" and .fallback == false and .catalogue_version == $doc[0].version'
+)
+```
+
+### Replace the source baseline
+
+For a source build, leave `internal/catalogue/server.json` set to `null`. Copy the signed `catalogue.json` to `internal/catalogue/baseline.json`. To change keys, print the independently trusted public key as base64-encoded DER.
+
+```bash
+(
+  set -eo pipefail
+  openssl pkey -pubin -in "${catalogue_dir:?}/cosign.pub" -outform DER | openssl base64 -A
+  echo
+)
+```
+
+Paste the output into `sourcePublicKey` in `internal/catalogue/client.go`. Keep that value for revisions signed with the same key. After each replacement, verify the source baseline without an overlay.
+
+```bash
+go test -count=1 -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalogue
+```
+
+Update the [README](../README.md#build), [JSON example](#reading-json-output) and [source build tests](../test/e2e/catalogue_test.go) (`TestCatalogueExplainsEmptySourceBuild`, `TestCatalogueListsEmbeddedBaseline`). `TestCatalogueGuideMatchesJSONOutput` checks the example.
