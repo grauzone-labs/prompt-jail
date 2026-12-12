@@ -7,7 +7,10 @@ For list commands, see the [catalogue guide](catalogue.md).
 
 Use UTF-8 JSON with `purpose` set to `prompt-jail/catalogue`, schema 1, a positive
 integer version and a definitions array. The CLI rejects unknown fields,
-duplicate keys and repeated pairs of kind and name.
+duplicate keys and repeated pairs of kind and name. Keep serving schema 1 at
+the configured URL while supporting this CLI. A different schema stops both
+list commands during a download, even with a valid signature. Publish new
+schemas at a separate URL.
 
 ```json
 {

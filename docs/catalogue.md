@@ -55,22 +55,21 @@ and may be stale. The warning on standard error explains why.
 - `could not get a reply from the catalogue server or proxy` means the
   connection dropped or timed out before a reply.
 
-**Error with no list (exit 1).** Errors or unexpected replies from the server
-or proxy, incomplete or invalid data and failed security checks stop the
-command. This includes a proxy reporting that it cannot reach the server.
-Use `--offline` for the baseline. If that fails too,
-[check your build](#build-errors).
+**Error with no list (exit 1).** HTTP errors from the server or proxy,
+unexpected replies, incomplete data and failed verification stop the command.
+Use `--offline` for the baseline. If that fails too, [check your build](#build-errors).
 
 | Error message excerpt | What to do |
 | --- | --- |
 | `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. Report persistent errors to the server or proxy administrator. |
 | `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask your network administrator to check the certificate. |
 | `catalogue server returned HTTP 301`, `HTTP 302`, `HTTP 303`, `HTTP 307` or `HTTP 308` | The CLI refuses redirects. Ask the catalogue publisher to serve the file at the configured URL. |
-| `HTTP 500`, `HTTP 502`, `HTTP 503` or `HTTP 504` from the server or proxy | Retry later or use `--offline` to see the baseline now. |
-| `catalogue server returned HTTP 401` | The server requires sign-in. Ask the catalogue publisher to check access at the URL built into your CLI. |
-| `catalogue server returned HTTP 404` | Ask the catalogue publisher to check that the file is available at the URL built into your CLI. |
+| `catalogue server returned HTTP 401` or `catalogue server returned HTTP 403` | Ask the catalogue publisher to check whether the configured URL allows downloads without signing in. |
+| `catalogue server returned HTTP 404` | Ask the catalogue publisher to check that the file is available at the configured URL. |
+| `proxy returned HTTP 403` | Ask your proxy administrator whether the proxy allows HTTPS connections to the catalogue server. |
 | `proxy returned HTTP 407` | Check your proxy sign-in details and retry. |
-| `proxy returned HTTP 403` or `catalogue server returned HTTP 403` | Access was denied. Check that you have permission to use the service. |
+| `HTTP 500`, `HTTP 502`, `HTTP 503` or `HTTP 504` from the server or proxy | Retry later or use `--offline` to see the baseline now. |
+| `unsupported catalogue schema` | This CLI reads only schema 1. Ask your CLI provider for a compatible build or use `--offline`. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 
 Report other HTTP codes to the server or proxy administrator.
@@ -88,7 +87,7 @@ catalogue versions, file names or byte offsets.
 - `signed catalogue is missing or malformed` or `signed catalogue exceeds the 16 MiB limit`
 - `catalogue document has an unknown field at byte offset` or `catalogue document has a duplicate field at byte offset`
 - `catalogue document has invalid JSON at byte offset` or `catalogue document has an invalid value at byte offset`
-- `catalogue document is not valid JSON` or `catalogue must use schema 1 and contain a positive version and a definitions array`
+- `catalogue document is not valid JSON` or `catalogue must use schema 1` or `catalogue must contain a positive version and a definitions array`
 - `catalogue defines module "example" more than once`
 - `the file "requirements.txt" is missing`, `no step references the file` or `the catalogue contains a file that no step references`
 - `catalogue definition 1 is invalid`

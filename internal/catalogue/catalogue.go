@@ -116,8 +116,14 @@ func parse(data []byte) (Revision, error) {
 	if document.Purpose != "prompt-jail/catalogue" {
 		return Revision{}, errors.New("catalogue purpose must be prompt-jail/catalogue")
 	}
-	if document.Schema != 1 || document.Version == 0 || document.Definitions == nil {
-		return Revision{}, errors.New("catalogue must use schema 1 and contain a positive version and a definitions array")
+	if document.Schema == 0 {
+		return Revision{}, errors.New("catalogue must use schema 1")
+	}
+	if document.Schema != 1 {
+		return Revision{}, fmt.Errorf("unsupported catalogue schema %d (this CLI supports schema 1)", document.Schema)
+	}
+	if document.Version == 0 || document.Definitions == nil {
+		return Revision{}, errors.New("catalogue must contain a positive version and a definitions array")
 	}
 
 	revision := Revision{version: document.Version}
