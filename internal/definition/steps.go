@@ -26,6 +26,25 @@ type Step interface {
 	FreeForm() bool
 }
 
+// RequiredFiles lists the relative paths that typed steps read from the
+// definition folder, sorted by name and with each path listed once.
+func (d *Definition) RequiredFiles() []string {
+	var paths []string
+	for _, step := range d.Steps {
+		switch s := step.(type) {
+		case NpmStep:
+			paths = append(paths, s.Lockfile)
+		case PipStep:
+			paths = append(paths, s.Lockfile)
+		case FilesStep:
+			for _, file := range s.Files {
+				paths = append(paths, file.From)
+			}
+		}
+	}
+	return sortedOnce(paths)
+}
+
 // PackagesStep installs packages of the distribution, each in one exact
 // version.
 type PackagesStep struct {

@@ -97,7 +97,7 @@ prompt-jail agent list --available
 prompt-jail module list
 ```
 
-Both commands show the catalogue version and where it came from. The regular source build reads the signed copy in the program, called the embedded baseline. The initial baseline is empty. Builds configured with a catalogue server fetch and verify the catalogue on each call and use the baseline offline. See the [catalogue guide](docs/catalogue.md) for JSON output and build instructions.
+Both commands show the catalogue version and where it came from. The regular source build reads the signed copy in the program, called the embedded baseline. The initial baseline is empty. Builds configured with a catalogue server fetch and verify the catalogue by default and use the baseline offline. Add `--offline` to either command to skip the download. See the [catalogue guide](docs/catalogue.md) for JSON output and build instructions.
 
 Every command follows the same rules:
 
@@ -288,7 +288,7 @@ go test ./...
 
 The first line fills the local module cache, including dependencies used only by the Windows build. The suite can then run with Go and loopback networking on machines without a container runtime or an internet connection.
 
-The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list` and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, and connection refusals.
+The tests in `test/e2e` build the CLI and gateway into a temporary folder and build the helper there on Linux `amd64` and `arm64`. They create the `pjail` link there and run the programs as subprocesses. They check output and exit codes, keep the `backend list`, catalogue and definition guide examples in sync with the commands, and exercise gateway startup, shutdown, DNS answers, and connection refusals.
 
 The catalogue tests in `test/e2e` also build a CLI with a signed baseline and a catalogue server on loopback. They check both list commands, rejection of changed content and use of the baseline when the server is unreachable. The tests in `internal/catalogue` check the signed baseline, the bytes and digests of each entry, and how the client handles proxy failures.
 

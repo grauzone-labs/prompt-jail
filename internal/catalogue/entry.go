@@ -21,9 +21,13 @@ type Summary struct {
 // Entry owns the original YAML and every file it names. Each consumer gets a
 // copy of any mutable data, so it cannot change the contents after verification.
 type Entry struct {
-	summary Summary
+	parsed  *definition.Definition
 	content definitionDocument
 }
+
+// Definition returns a caller-owned copy of the definition parsed during
+// verification. Changes to it cannot affect another consumer of this entry.
+func (e Entry) Definition() *definition.Definition { return e.parsed.Clone() }
 
 // YAML returns the exact text that passed definition.Parse.
 func (e Entry) YAML() string { return e.content.YAML }

@@ -2,13 +2,19 @@ package catalogue
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/grauzone-labs/prompt-jail/internal/definition"
 )
@@ -65,32 +71,179 @@ func TestCatalogueEntryPreservesDefinitionAndCompanionBytes(t *testing.T) {
 	}
 }
 
-func TestProxyFailures(t *testing.T) {
-	// Force even the loopback destination through a local proxy so the
-	// behaviour is independent of the workstation's proxy settings.
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-	}))
-	t.Cleanup(proxy.Close)
-	proxyURL, err := url.Parse(proxy.URL)
+func TestCatalogueEntryProtectsParsedDefinition(t *testing.T) {
+	const yaml = `schema: 1
+kind: module
+name: test
+version: '1'
+description: Test module
+steps:
+  - packages: [{name: jq, version: '1.7'}]
+  - files: [{from: config, to: /etc/config}]
+services:
+  - name: docs
+    command: [/usr/bin/docs]
+    user: agent
+hosts:
+  runtime: [docs.example.com]
+`
+	document, err := json.Marshal(map[string]any{
+		"schema": 1, "version": 1,
+		"definitions": []any{map[string]any{
+			"yaml": yaml, "files": map[string]string{"config": "AA=="},
+		}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
-	t.Cleanup(transport.CloseIdleConnections)
+	revision, err := parse(document, Remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, ok := revision.Lookup(definition.KindModule, "test")
+	if !ok {
+		t.Fatal("module missing")
+	}
+	want, err := definition.Parse([]byte(entry.YAML()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := entry.Definition()
+	edited.Name = "changed"
+	edited.Steps[0].(definition.PackagesStep).Packages[0].Name = "changed"
+	edited.Steps[1].(definition.FilesStep).Files[0].From = "changed"
+	edited.Steps[0] = nil
+	edited.Services[0].Command[0] = "changed"
+	edited.Services[0].Name = "changed"
+	if got := entry.Definition(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("definition after editing the copy = %#v, want %#v", got, want)
+	}
+}
+
+type catalogueRoundTrip func(*http.Request) (*http.Response, error)
+
+func (f catalogueRoundTrip) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestCatalogueDNSFailure(t *testing.T) {
 	c := client{
-		address:   "https://127.0.0.1/catalogue",
+		address:   "https://catalogue.invalid/",
 		publicKey: sourcePublicKey,
 		baseline:  baseline,
-		transport: transport,
+		transport: catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: req.URL.Hostname()}
+		}),
 	}
-	if _, err := c.load(t.Context()); err == nil {
-		t.Fatal("proxy HTTP error was treated as offline")
-	}
-	proxy.Close()
 	revision, err := c.load(t.Context())
 	if err != nil || revision.Source != Embedded {
-		t.Fatalf("unreachable proxy: got source %q, error %v, want the baseline", revision.Source, err)
+		t.Fatalf("got source %q, error %v, want the baseline", revision.Source, err)
+	}
+}
+
+// stalledBody blocks until the HTTP client's deadline cancels the request.
+type stalledBody struct{ ctx context.Context }
+
+func (b stalledBody) Read([]byte) (int, error) {
+	<-b.ctx.Done()
+	return 0, b.ctx.Err()
+}
+
+func TestCatalogueRequestDeadline(t *testing.T) {
+	for _, phase := range []string{"before headers", "during body"} {
+		t.Run(phase, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := client{
+					address:   "https://catalogue.invalid/",
+					publicKey: sourcePublicKey,
+					baseline:  baseline,
+					transport: catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+						if phase == "before headers" {
+							<-req.Context().Done()
+							return nil, req.Context().Err()
+						}
+						body := io.MultiReader(strings.NewReader("{"), stalledBody{req.Context()})
+						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+					}),
+				}
+				start := time.Now()
+				revision, err := c.load(t.Context())
+				if elapsed := time.Since(start); elapsed != 5*time.Second {
+					t.Fatalf("deadline after %v, want 5s", elapsed)
+				}
+				if phase == "before headers" {
+					if err != nil || revision.Source != Embedded {
+						t.Fatalf("got source %q, error %v, want the baseline", revision.Source, err)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), "complete catalogue response") {
+					t.Fatalf("got %v, want an incomplete response error", err)
+				}
+			})
+		})
+	}
+}
+
+func TestCatalogueServerBadGatewayFails(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	t.Cleanup(server.Close)
+	c := client{
+		address:   server.URL,
+		publicKey: sourcePublicKey,
+		baseline:  baseline,
+		transport: server.Client().Transport,
+	}
+	if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), "HTTP 502") {
+		t.Fatalf("got %v, want a catalogue server error", err)
+	}
+}
+
+func TestProxyFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		offline bool
+	}{
+		{"unreachable proxy", 0, true},
+		{"bad gateway", http.StatusBadGateway, true},
+		{"unavailable", http.StatusServiceUnavailable, true},
+		{"gateway timeout", http.StatusGatewayTimeout, true},
+		{"access denied", http.StatusForbidden, false},
+		{"authentication required", http.StatusProxyAuthRequired, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			t.Cleanup(proxy.Close)
+			proxyURL, err := url.Parse(proxy.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.status == 0 {
+				proxy.Close()
+			}
+			// Force even the loopback destination through a local proxy.
+			transport := newTransport()
+			transport.Proxy = http.ProxyURL(proxyURL)
+			c := client{
+				address:   "https://127.0.0.1/catalogue",
+				publicKey: sourcePublicKey,
+				baseline:  baseline,
+				transport: transport,
+			}
+			revision, err := c.load(t.Context())
+			if !tc.offline {
+				if err == nil {
+					t.Fatal("proxy denial was treated as offline")
+				}
+				return
+			}
+			if err != nil || revision.Source != Embedded {
+				t.Fatalf("got source %q, error %v, want the baseline", revision.Source, err)
+			}
+		})
 	}
 }
 

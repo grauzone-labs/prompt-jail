@@ -33,19 +33,24 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 		return Revision{}, errors.New("catalogue endpoint is invalid")
 	}
 	request.Header.Set("Accept", "application/json")
+	transport := c.transport
+	if transport == nil {
+		transport = newTransport()
+	}
 	httpClient := http.Client{
-		Transport: c.transport,
+		Transport: transport,
 		Timeout:   timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
+	defer httpClient.CloseIdleConnections()
 	response, err := httpClient.Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Revision{}, ctx.Err()
 		}
-		if unreachable(err) {
+		if errors.Is(err, errUnavailable) || unreachable(err) {
 			return Revision{}, errUnavailable
 		}
 		// Network errors can include the endpoint and proxy credentials.
@@ -66,6 +71,24 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 	return verifyAndParse(body, key, Remote)
 }
 
+func newTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:                  http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:      true,
+		OnProxyConnectResponse: checkProxyConnection,
+	}
+}
+
+// Only a proxy establishing the HTTPS tunnel can report an upstream outage
+// here. An HTTP error from the catalogue server itself always fails the call.
+func checkProxyConnection(_ context.Context, _ *url.URL, _ *http.Request, response *http.Response) error {
+	switch response.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return errUnavailable
+	}
+	return nil // Let net/http reject any other unsuccessful CONNECT response.
+}
+
 // unreachable is used only before receiving a response. An invalid TLS
 // certificate, a refused redirect or a failed response is a catalogue error.
 func unreachable(err error) bool {
@@ -74,8 +97,7 @@ func unreachable(err error) bool {
 		return true
 	}
 	// A refused proxy connection wraps the dial error in another OpError
-	// ("proxyconnect"). Only a failed dial means the proxy is unreachable.
-	// An HTTP refusal from a reachable proxy must still fail the command.
+	// ("proxyconnect"). Look through the wrapper for the dial error.
 	for err != nil {
 		switch cause := err.(type) {
 		case *net.DNSError:

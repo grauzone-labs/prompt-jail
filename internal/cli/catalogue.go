@@ -21,7 +21,7 @@ func newAgentCommand(options *globalOptions) *cobra.Command {
 		Long:    "An agent is an AI coding program that runs in a sandbox.",
 		Example: "  prompt-jail agent list --available",
 	})
-	list := newCatalogueListCommand(options, definition.KindAgent, "list --available [options]", "prompt-jail agent list --available")
+	list := newCatalogueListCommand(options, definition.KindAgent, "list --available")
 	var available bool
 	list.Flags().BoolVar(&available, "available", false, "List agents available in the catalogue")
 	list.Args = func(cmd *cobra.Command, args []string) error {
@@ -29,7 +29,7 @@ func newAgentCommand(options *globalOptions) *cobra.Command {
 			return err
 		}
 		if !available {
-			return newUsageError(cmd, "add --available to list agents in the catalogue")
+			return newUsageError(cmd, "agent list requires --available to list agents in the catalogue")
 		}
 		return nil
 	}
@@ -44,25 +44,31 @@ func newModuleCommand(options *globalOptions) *cobra.Command {
 		Long:    "A module is a set of software for one kind of work, such as Python.",
 		Example: "  prompt-jail module list",
 	})
-	cmd.AddCommand(newCatalogueListCommand(options, definition.KindModule, "list [options]", "prompt-jail module list"))
+	list := newCatalogueListCommand(options, definition.KindModule, "list")
+	list.Args = noArguments
+	cmd.AddCommand(list)
 	return cmd
 }
 
-func newCatalogueListCommand(options *globalOptions, kind definition.Kind, usage, example string) *cobra.Command {
-	return readOnly(&cobra.Command{
-		Use:   usage,
+func newCatalogueListCommand(options *globalOptions, kind definition.Kind, usage string) *cobra.Command {
+	example := fmt.Sprintf("  prompt-jail %s %s", kind, usage)
+	var offline bool
+	list := readOnly(&cobra.Command{
+		Use:   usage + " [options]",
 		Short: fmt.Sprintf("List %ss available in the catalogue", kind),
 		Long: fmt.Sprintf(`List %ss from the verified catalogue of component definitions.
 
 The result shows the catalogue version and source, then the name, version
 and description of each %s. If the catalogue server is unreachable or
 this build has no server configured, the command uses the signed copy in
-the program (the embedded baseline).
+the program (the embedded baseline). Use --offline to skip the download.
 With --output json, the result has "source", "catalogue_version" and "%ss".`, kind, kind, kind),
-		Example: "  " + example + "\n  " + example + " --output json",
-		Args:    noArguments,
+		Example: example + "\n" + example + " --output json\n" + example + " --offline",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			revision, err := catalogue.Load(cmd.Context())
+			revision, err := catalogue.Load(cmd.Context(), offline)
+			if errors.Is(err, catalogue.ErrRemote) {
+				err = fmt.Errorf("%w. Retry with --offline to use the verified embedded baseline", err)
+			}
 			var invalid *catalogue.InvalidDefinition
 			if errors.As(err, &invalid) {
 				summary := fmt.Sprintf("%s (%s reported):", err, counted(len(invalid.Problems), "problem"))
@@ -74,6 +80,8 @@ With --output json, the result has "source", "catalogue_version" and "%ss".`, ki
 			return options.print(cmd.OutOrStdout(), newCatalogueListResult(kind, revision))
 		},
 	})
+	list.Flags().BoolVar(&offline, "offline", false, "Use the embedded baseline without contacting the catalogue server")
+	return list
 }
 
 type listedComponent struct {
