@@ -201,7 +201,7 @@ If you send `service stop` while a start is in progress, the result depends on w
 
 | When the stop arrives | What happens |
 | --- | --- |
-| While the previous service process is still stopping | The stop waits for that process to end and reports its result. The pending start can still go ahead. |
+| While the previous service process is still stopping | The stop waits for that process to end and reports its result. The start continues independently. Even if the stop reports `stopped`, the next run can begin. To keep the service down, wait for the start to finish and stop the service again if it started. |
 | During the restart wait | The stop cancels the pending start and immediately returns `stopped` with exit status `0`. The service stays stopped when the group empties. |
 | During the account and program checks | The stop waits for the start to finish and stops the new run if it started. |
 
@@ -211,7 +211,7 @@ On cancellation, the waiting `service start` and any starts that joined it retur
 prompt-jail-helper: service "database" could not be started: cancelled by service stop
 ```
 
-The stop reply and `service list` both show `stopped`. They keep the previous exit code or signal if present and clear any earlier error. A new `service start` still has to wait for the old group to empty.
+The stop reply and `service list` both show `stopped`. If the service was `stopped` or `exited`, both keep its exit code or signal. If a previous restart timed out, the service was `failed` and had neither an exit code nor a signal. Cancelling the retry clears the error and leaves just the name and state. A new `service start` still has to wait for the old group to empty.
 
 If a check hangs, a stop for that service waits without a deadline until the check returns or [shutdown begins](#during-shutdown). You can still use `service list` and stop other services.
 
