@@ -241,3 +241,20 @@ func TestHintDistinguishesUncheckedDefaultFromNoChecks(t *testing.T) {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 }
+
+func TestReadinessWithOnlySharedChecks(t *testing.T) {
+	b := knownBackends()[:1]
+	b[0].DefaultSetupOn.goos = runtime.GOOS
+	shared := checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")
+	registry := prerequisiteRegistry{backends: b, shared: []backend.PrerequisiteCheck{shared}}
+	list := func(args ...string) execution {
+		return executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), append([]string{"backend", "list"}, args...))
+	}
+	if got := list(); got.exitCode != 0 || !strings.Contains(got.stdout, "unknown") ||
+		!strings.Contains(got.stdout, "prompt-jail setup --backend podman") || !strings.Contains(got.stdout, "only shared prerequisites") {
+		t.Errorf("want a hint limited to shared prerequisites: %+v", got)
+	}
+	if got := list("--help"); got.exitCode != 0 || strings.Contains(got.stdout, "This version has no checks") {
+		t.Errorf("help misrepresents available checks: %+v", got)
+	}
+}

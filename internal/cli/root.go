@@ -34,8 +34,11 @@ report go to stderr.
 With --output json, stdout contains one JSON object and stderr stays empty.
 A failure adds "error" beside any report fields. It contains a stable "code",
 a "message" and "details" (one string per detail line, or an empty array).
-Success has no "error" field. Pressing Ctrl-C twice forces immediate exit
-and can leave output empty or incomplete.
+Success has no "error" field. A second signal (Ctrl-C or SIGTERM) forces
+immediate exit and can leave output empty or incomplete.
+
+The list includes "cancelled" for an unsuccessful confirmation prompt.
+JSON mode never prompts, so it cannot return that code today.
 
 JSON error codes:` + errorCodesHelp() + `
 

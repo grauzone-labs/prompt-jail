@@ -135,7 +135,7 @@ Readiness includes the shared workstation checks and the backend's checks.
   unknown      A check reported ERROR or the backend has no checks.
 
 An ERROR result takes precedence over missing or outdated prerequisites.
-The command exits 0 for all three results. This version has no checks yet.
+The command exits 0 for all three results.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -236,8 +236,14 @@ func readinessHint(backends []backendRegistration, report prerequisiteReport) st
 	if noChecks {
 		return unavailable + fmt.Sprintf("%q to review fixes.", command)
 	}
-	if len(report.Shared) == 0 && len(selected.Prerequisites) == 0 {
-		return fmt.Sprintf("No checks for %s in this version. When a later version adds them, run %q to review fixes.", terminal.Line(selected.Name), command)
+	hasLocalChecks := slices.ContainsFunc(report.Backends, func(b backendReport) bool {
+		return b.Backend == selected.Name && len(b.Checks) > 0
+	})
+	if !hasLocalChecks {
+		if len(report.Shared) > 0 {
+			return fmt.Sprintf("No checks for %s yet. Run %q to review only shared prerequisites.", selected.Name, command)
+		}
+		return fmt.Sprintf("No checks for %s in this version. When a later version adds them, run %q to review fixes.", selected.Name, command)
 	}
 	return fmt.Sprintf("Run %q to review and apply fixes.", command)
 }
@@ -274,7 +280,7 @@ func (r backendListResult) text() string {
 	meanings.Flush()
 
 	if r.hint != "" {
-		b.WriteString("\n" + r.hint)
+		b.WriteString("\n" + terminal.Line(r.hint))
 	}
 	return b.String()
 }

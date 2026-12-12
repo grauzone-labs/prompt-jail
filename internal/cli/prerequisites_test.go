@@ -139,6 +139,10 @@ func TestSetupOnlyAppliesAfterApproval(t *testing.T) {
 				t.Errorf("marker stat error = %v, want change applied = %t", err, tc.wantApplied)
 			}
 			if tc.wantCode != 0 {
+				const noTerminal = "setup needs terminal confirmation. Use --yes to apply the plan or --dry-run to preview it"
+				if !tc.interactive && !tc.jsonOutput && !strings.Contains(stderr.String(), noTerminal) {
+					t.Errorf("missing terminal guidance: %s", &stderr)
+				}
 				if stdout.Len() != 0 {
 					t.Errorf("failed setup stdout = %q, want empty stdout", &stdout)
 				}

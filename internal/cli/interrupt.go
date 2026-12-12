@@ -8,6 +8,8 @@ import (
 	"os/signal"
 	"sync/atomic"
 	"syscall"
+
+	"github.com/grauzone-labs/prompt-jail/internal/commandline"
 )
 
 // The signal goroutine reads only jsonOutput. The command goroutine owns
@@ -19,8 +21,14 @@ type interruptState struct {
 
 type interruptStateKey struct{}
 
+// Commands executed directly outside run have no signal listener.
+func interruptStateFrom(ctx context.Context) *interruptState {
+	state, _ := ctx.Value(interruptStateKey{}).(*interruptState)
+	return state
+}
+
 func onInterrupt(ctx context.Context, buildError func(error) error) {
-	if state, ok := ctx.Value(interruptStateKey{}).(*interruptState); ok {
+	if state := interruptStateFrom(ctx); state != nil {
 		state.buildError = buildError
 	}
 }
@@ -28,7 +36,7 @@ func onInterrupt(ctx context.Context, buildError func(error) error) {
 // Once cobra has parsed the options, a forced exit must use the same
 // format as the action, even if a flag value looked like --output.
 func recordOutputFormat(ctx context.Context, format outputFormat) {
-	if state, ok := ctx.Value(interruptStateKey{}).(*interruptState); ok {
+	if state := interruptStateFrom(ctx); state != nil {
 		state.jsonOutput.Store(format == formatJSON)
 	}
 }
@@ -51,9 +59,9 @@ func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) 
 		case <-stop:
 			return
 		case sig := <-signals:
-			status := 130
+			status := commandline.ExitInterrupt
 			if sig == syscall.SIGTERM {
-				status = 143
+				status = commandline.ExitTerminated
 			}
 			cancel(&interruption{status})
 			select {
@@ -61,7 +69,8 @@ func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) 
 				return
 			case <-signals:
 				if !state.jsonOutput.Load() {
-					fmt.Fprintln(stderr, "prompt-jail: interrupted again. Exiting immediately.")
+					fmt.Fprintln(stderr, "prompt-jail: interrupted again. If setup was running, a fix may be incomplete. "+
+						`Wait for any installer to finish, then run "prompt-jail setup --dry-run" with the same backend before retrying.`)
 				}
 				os.Exit(status)
 			}

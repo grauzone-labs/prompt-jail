@@ -40,13 +40,15 @@ or --yes to apply it. The JSON report includes the plan.
 
 After attempting fixes, setup checks the prerequisites again. A failed fix
 stops the remaining fixes. Setup exits 1 if no checks are available, a check
-reports ERROR, a fix fails, a prerequisite still needs a fix or confirmation
+reports ERROR, a fix fails, a prerequisite still needs a fix, or confirmation
 is missing or declined. Setup exits 0 if all checked prerequisites are met
 or the only remaining step is a restart after an applied fix.
 
 Ctrl-C asks the running automatic fix to stop. Setup skips later automatic
 fixes and reports each step's outcome. Use --dry-run to see what remains.
-Pressing Ctrl-C again forces an immediate exit and can cut off the report.
+Pressing Ctrl-C again forces prompt-jail to exit and can cut off the
+report. An installer started by a fix may keep running. Wait for it to
+finish before checking what remains or retrying setup.
 
 A JSON report includes "backend", "plan" and "backend_checks_available".
 The last field is false when only shared checks ran. Each plan step has
@@ -125,7 +127,7 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globalOptions, selected backendRegistration, yes bool, preparePrompt promptPreparation) error {
 	ctx := cmd.Context()
 	if options.output == formatJSON && !yes && !options.dryRun {
-		return confirmationRequired("setup needs confirmation")
+		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 	}
 	onInterrupt(ctx, func(cause error) error {
 		return setupInterrupt(fmt.Errorf("%w. No fixes were applied", cause), selected.Name)
@@ -200,19 +202,17 @@ const (
 	fixInterrupted fixOutcome = "interrupted"
 )
 
-const manualFixSentence = "%s still needs a manual fix."
-
-// An interrupted report has no final check results. Use the outcome to
-// describe the step and flag any change whose effects remain uncertain.
+// Both reports describe each outcome the same way unless a recheck
+// gives additional information about the effect of a fix.
 var outcomeDescriptions = map[fixOutcome]struct {
 	sentence        string
 	changeUncertain bool
 }{
 	fixApplied:     {sentence: "Applied fix for %s."},
-	fixFailed:      {sentence: "Failed fix for %s.", changeUncertain: true},
+	fixFailed:      {sentence: "Fix failed for %s.", changeUncertain: true},
 	fixInterrupted: {sentence: "Interrupted fix for %s.", changeUncertain: true},
 	fixSkipped:     {sentence: "Skipped fix for %s."},
-	fixManual:      {sentence: manualFixSentence},
+	fixManual:      {sentence: "%s still needs a manual fix."},
 }
 
 type setupPlan struct {
@@ -473,28 +473,24 @@ func (r setupResult) text() string {
 	b.WriteString("Setup results\n")
 	for _, step := range r.Steps {
 		label := checkLabel(step.Check, step.Shared)
+		sentence := outcomeDescriptions[step.Outcome].sentence
 		switch step.Outcome {
 		case fixApplied:
 			finding := r.findingForStep(step)
 			switch {
 			case finding == nil || finding.Status == statusError:
-				fmt.Fprintf(&b, "Ran fix for %s. The prerequisite's status could not be determined afterwards.\n", label)
+				sentence = "Ran fix for %s. The prerequisite's status could not be determined afterwards."
 			case finding.unmet() && !finding.RestartPending && step.RequiresRestart:
-				fmt.Fprintf(&b, "Applied fix for %s. The recheck found a different fix.\n", label)
+				sentence += " The recheck found a different fix."
 			case finding.unmet() && !finding.RestartPending:
-				fmt.Fprintf(&b, "Ran fix for %s. The prerequisite is still unmet.\n", label)
-			default:
-				fmt.Fprintf(&b, "Applied fix for %s.\n", label)
+				sentence = "Ran fix for %s. The prerequisite is still unmet."
 			}
-		case fixFailed:
-			fmt.Fprintf(&b, "Fix failed for %s.\n", label)
-		case fixSkipped:
-			fmt.Fprintf(&b, "Skipped fix for %s.\n", label)
 		case fixManual:
-			if finding := r.findingForStep(step); finding != nil && finding.unmet() && finding.repair == nil {
-				fmt.Fprintf(&b, manualFixSentence+"\n", label)
+			if finding := r.findingForStep(step); finding == nil || !finding.unmet() || finding.repair != nil {
+				continue
 			}
 		}
+		fmt.Fprintf(&b, sentence+"\n", label)
 	}
 	switch {
 	case r.RestartRequired && r.applyFailed:
@@ -538,8 +534,8 @@ func setupPreviewCommand(name string) string {
 
 type promptPreparation func(io.Reader, io.Writer) error
 
-// Fail closed if either stream is not a terminal or queued answers cannot
-// be discarded. Call immediately before writing the question.
+// prepareSetupPrompt fails closed unless both streams are terminals and
+// queued answers can be discarded. Call just before writing the question.
 func prepareSetupPrompt(in io.Reader, out io.Writer) error {
 	return prepareTerminal(in, out, discardInput)
 }
@@ -549,16 +545,19 @@ func prepareTerminal(in io.Reader, out io.Writer, discard func(uintptr) error) e
 	stdin, inputIsFile := in.(interface{ Fd() uintptr })
 	stderr, outputIsFile := out.(interface{ Fd() uintptr })
 	if !inputIsFile || !outputIsFile || !term.IsTerminal(int(stdin.Fd())) || !term.IsTerminal(int(stderr.Fd())) {
-		return confirmationRequired("setup needs terminal confirmation")
+		// Keep the existing text diagnostic for piped input.
+		return confirmationRequired("setup needs terminal confirmation. Use --yes to apply the plan or --dry-run to preview it")
 	}
 	if discard(stdin.Fd()) != nil {
-		return confirmationRequired("setup cannot clear pending terminal input")
+		return confirmationRequired("setup cannot clear pending terminal input. " + previewBeforeApproval)
 	}
 	return nil
 }
 
-func confirmationRequired(reason string) error {
-	return withCode(codeConfirmationRequired, errors.New(reason+". Review the plan with --dry-run, then apply it with --yes"))
+const previewBeforeApproval = "Review the plan with --dry-run, then apply it with --yes"
+
+func confirmationRequired(message string) error {
+	return withCode(codeConfirmationRequired, errors.New(message))
 }
 
 func (plan *setupPlan) interruptReport(cause error) error {

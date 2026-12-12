@@ -18,6 +18,6 @@ The command reports the `interrupted` failure described in [ADR 0024](0024-json-
 ## Consequences
 
 - Every command ends an interrupt with the `interrupted` failure; only `setup` adds a report. `doctor` reports nothing, so checks cancelled by the signal never appear as ERROR results.
-- A repair that ignores cancellation may keep running until it finishes or the user sends a second signal. A forced exit can prevent or truncate the report.
+- A repair that ignores cancellation can delay shutdown. A second signal forces prompt-jail to exit and can prevent or truncate the report. A child process such as an installer may continue running, especially if only prompt-jail received the signal. Wait for it to finish before checking the workstation or retrying setup.
 - In an interrupted repair report, `shared` and `checks` are null. A script can distinguish an unavailable inspection from a completed inspection with empty lists. The error details include any additional repair diagnostic and warn when a restart may be needed.
 - The CLI buffers each command's stdout until the action returns so it can replace the result with an interrupt report. A signal received before the CLI commits the result can replace even a successful run. In that case setup still reports the completed steps and exits with 130 or 143. A future command that streams output will need a separate decision about interruption.

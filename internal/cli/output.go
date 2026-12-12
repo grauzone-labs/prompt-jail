@@ -50,7 +50,7 @@ func printReport(w io.Writer, r result) error {
 	return err
 }
 
-// Keep the report with its failure until run knows the final outcome.
+// failedReport keeps the report with its failure until run knows the outcome.
 type failedReport struct {
 	error
 	report result

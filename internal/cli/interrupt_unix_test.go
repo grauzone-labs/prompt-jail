@@ -36,6 +36,7 @@ func TestInterrupt(t *testing.T) {
 		{"setup-wrapped-json", 130},
 		{"setup-term-json", 143},
 		{"setup-text", 130},
+		{"setup-after-failure-text", 130},
 		{"setup-twice-text", 130},
 		{"setup-term-twice-json", 143},
 		{"setup-value-twice-json", 130},
@@ -53,9 +54,15 @@ func TestInterrupt(t *testing.T) {
 				t.Fatalf("want exit %d: %v, %s %s", tc.exit, err, &stdout, &stderr)
 			}
 			if strings.Contains(tc.name, "twice") {
-				if stdout.Len() != 0 || (strings.HasSuffix(tc.name, "json") && stderr.Len() != 0) ||
-					(strings.HasSuffix(tc.name, "text") && !strings.HasSuffix(stderr.String(), "prompt-jail: interrupted again. Exiting immediately.\n")) {
+				if stdout.Len() != 0 || (strings.HasSuffix(tc.name, "json") && stderr.Len() != 0) {
 					t.Errorf("second signal: %s %s", &stdout, &stderr)
+				}
+				if strings.HasSuffix(tc.name, "text") {
+					_, warning, found := strings.Cut(stderr.String(), "prompt-jail: interrupted again.")
+					if !found || strings.Count(warning, "\n") != 1 || !strings.Contains(warning, "a fix may be incomplete") ||
+						!strings.Contains(warning, "Wait for any installer") || !strings.Contains(warning, "prompt-jail setup --dry-run") {
+						t.Errorf("missing forced exit guidance: %s", &stderr)
+					}
 				}
 				return
 			}
@@ -64,7 +71,11 @@ func TestInterrupt(t *testing.T) {
 				if stdout.Len() != 0 {
 					t.Errorf("unexpected stdout %s", &stdout)
 				}
-				for _, part := range []string{"Applied fix for first", "Interrupted fix for second", "Skipped fix for third", "Settings still needs a manual fix.", "restart may be needed", "partial installation", preview} {
+				outcome := "Interrupted fix for second"
+				if tc.name == "setup-after-failure-text" {
+					outcome = "Fix failed for second"
+				}
+				for _, part := range []string{"Applied fix for first", outcome, "Skipped fix for third", "Settings still needs a manual fix.", "restart may be needed", "partial installation", preview} {
 					if !strings.Contains(stderr.String(), part) {
 						t.Errorf("missing %q: %s", part, &stderr)
 					}
@@ -140,6 +151,13 @@ func interruptCommand(scenario string) int {
 	for _, name := range []string{"first", "second", "third"} {
 		checks["podman"] = append(checks["podman"], backend.PrerequisiteCheck{Name: name, Run: func(ctx context.Context) (backend.PrerequisiteResult, error) {
 			inspections++
+			if inspections > 3 && scenario == "setup-after-failure-text" {
+				// Stop during the recheck of a repair that already failed.
+				if inspections == 4 {
+					interrupt(ctx)
+				}
+				return backend.PrerequisiteResult{}, ctx.Err()
+			}
 			if inspections > 3 && late {
 				return backend.PrerequisiteResult{Status: backend.PrerequisiteOK, Reason: "Installed."}, nil
 			}
@@ -156,6 +174,9 @@ func interruptCommand(scenario string) int {
 				}
 				switch name {
 				case "second":
+					if scenario == "setup-after-failure-text" {
+						return errors.New("partial installation")
+					}
 					interrupt(ctx)
 					if scenario == "setup-term-json" || scenario == "setup-text" {
 						return errors.New("partial installation")
@@ -171,7 +192,7 @@ func interruptCommand(scenario string) int {
 			}}}, nil
 		}})
 	}
-	if scenario == "setup-text" {
+	if scenario == "setup-text" || scenario == "setup-after-failure-text" {
 		checks["podman"] = append(checks["podman"], checkResult("Settings", backend.PrerequisiteMissing, "Missing.", "Enable it manually."))
 	}
 	root := newRootCommandWithChecks(checks, prepareSetupPrompt)

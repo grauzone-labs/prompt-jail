@@ -26,7 +26,7 @@ func (e *usageError) Error() string { return e.message }
 // newUsageError reports a command line that cmd did not understand. Text
 // taken from the command line goes into the message with %q, which quotes it
 // and escapes control characters.
-func newUsageError(cmd *cobra.Command, format string, args ...any) error {
+func newUsageError(cmd *cobra.Command, format string, args ...any) *usageError {
 	return &usageError{
 		message:     fmt.Sprintf(format, args...),
 		helpCommand: cmd.CommandPath() + " --help",
@@ -54,7 +54,9 @@ func optionError(cmd *cobra.Command, err error) error {
 	if !known {
 		message = err.Error()
 	}
-	return &usageError{message: message, helpCommand: cmd.CommandPath() + " --help", parseFailed: true}
+	problem := newUsageError(cmd, "%s", message)
+	problem.parseFailed = true
+	return problem
 }
 
 // rootOptionError adds usage to pflag errors that Cobra returned directly.
@@ -152,7 +154,7 @@ func exitCode(err error) int {
 	return commandline.ExitFailure
 }
 
-// The numeric values are private. Only the names in errorCodes are part
+// errorCode indexes the catalogue. Only the names in errorCodes are part
 // of the JSON contract (ADR 0024).
 type errorCode uint8
 
@@ -175,11 +177,11 @@ const (
 var errorCodes = [...]struct{ name, meaning string }{
 	codeUsage:                {"usage", "The command line was not understood."},
 	codeCheckFailed:          {"check_failed", "A check could not determine a prerequisite's status."},
-	codeNoChecks:             {"no_checks", "No checks are available for this selection."},
+	codeNoChecks:             {"no_checks", "The workstation and selected backends have no checks."},
 	codeRepairFailed:         {"repair_failed", "An automatic fix failed."},
 	codePrerequisitesUnmet:   {"prerequisites_unmet", "A prerequisite still needs attention after setup."},
 	codeConfirmationRequired: {"confirmation_required", "Setup needs approval before it can apply fixes."},
-	codeCancelled:            {"cancelled", "Answer declined or unreadable (text mode only)."},
+	codeCancelled:            {"cancelled", "Setup was declined or the answer was too long or unreadable."},
 	codeInterrupted:          {"interrupted", "A signal stopped the command."},
 	codeDefinitionInvalid:    {"definition_invalid", "The definition has errors."},
 	codeFileUnreadable:       {"file_unreadable", "The definition file could not be read."},
@@ -217,12 +219,13 @@ func withCode(code errorCode, err error) error { return &codedError{code, err} }
 func describeFailure(err error) failure {
 	code := codeInternal
 	var interrupted *interruption
+	var usage *usageError
 	var coded *codedError
 	var detailed *detailedError
 	switch {
 	case errors.As(err, &interrupted):
 		code = codeInterrupted
-	case exitCode(err) == commandline.ExitUsage:
+	case errors.As(err, &usage):
 		code = codeUsage
 	case errors.As(err, &coded):
 		code = coded.code

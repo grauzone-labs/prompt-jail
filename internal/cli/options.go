@@ -12,10 +12,11 @@ import (
 // outputFormat is a value of the --output option.
 type outputFormat string
 
+const outputOption = "output"
+
 const (
-	outputOption              = "output"
-	formatText   outputFormat = "text"
-	formatJSON   outputFormat = "json"
+	formatText outputFormat = "text"
+	formatJSON outputFormat = "json"
 )
 
 // String, Type and Set make outputFormat an option value that cobra can
@@ -73,7 +74,7 @@ func (d dryRunOption) Set(value string) error {
 	return nil
 }
 
-// Before cobra runs, respect a real separator but not "--" consumed by
+// beforeSeparator excludes arguments after a real separator. Keep "--" used by
 // an option such as --backend. Consult the flag declarations for options
 // that take a separate argument. Do not parse or change any option here.
 func beforeSeparator(root *cobra.Command, args []string) []string {

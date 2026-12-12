@@ -47,6 +47,8 @@ func noPrerequisiteChecks(name string) error {
 	return fmt.Errorf("%w for %s", errNoPrerequisiteChecks, name)
 }
 
+// inspect returns one backend report per selection, in the same order,
+// including an empty report for each backend that has no checks.
 func (registry prerequisiteRegistry) inspect(ctx context.Context, selected []backendRegistration) prerequisiteReport {
 	report := prerequisiteReport{
 		Shared:   checkPrerequisites(ctx, registry.shared),

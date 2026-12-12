@@ -17,9 +17,11 @@ import (
 
 // Exit codes for the prompt-jail programs.
 const (
-	ExitOK      = 0
-	ExitFailure = 1
-	ExitUsage   = 2
+	ExitOK         = 0
+	ExitFailure    = 1
+	ExitUsage      = 2
+	ExitInterrupt  = 130 // SIGINT, including Ctrl-C and Ctrl-Break on Windows
+	ExitTerminated = 143 // SIGTERM
 )
 
 // BugReport directs users to the project's issue tracker.
