@@ -50,11 +50,10 @@ func TestBackendListShowsWhatEachBackendDeclares(t *testing.T) {
 here     Containers on the workstation  yes             unknown
 there    Containers on a server         no              unknown
 
-This version has no prerequisite checks, so readiness is unknown.
-
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
+This version has no prerequisite checks, so readiness is unknown.
 ` + noDoctorChecksHint,
 			json: `{"backends":[{"name":"here","description":"Containers on the workstation","capabilities":["shared-folders"],"readiness":"unknown"},` +
 				`{"name":"there","description":"Containers on a server","capabilities":[],"readiness":"unknown"}]}` + "\n",
@@ -63,11 +62,10 @@ Capabilities:
 			name: "no backend",
 			text: `BACKEND  DESCRIPTION  SHARED-FOLDERS  READINESS
 
-This version has no prerequisite checks, so readiness is unknown.
-
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
+This version has no prerequisite checks, so readiness is unknown.
 ` + noDoctorChecksHint,
 			json: `{"backends":[]}` + "\n",
 		},
@@ -79,11 +77,10 @@ Capabilities:
 			text: `BACKEND  DESCRIPTION    SHARED-FOLDERS  READINESS
 odd      Something odd  yes             unknown
 
-This version has no prerequisite checks, so readiness is unknown.
-
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
+This version has no prerequisite checks, so readiness is unknown.
 ` + noDoctorChecksHint,
 			json: `{"backends":[{"name":"odd","description":"Something odd","capabilities":["shared-folders"],"readiness":"unknown"}]}` + "\n",
 		},
@@ -116,11 +113,10 @@ func TestBackendListCannotSteerTheTerminalOrFakeALine(t *testing.T) {
 	wantText := `BACKEND      DESCRIPTION                                      SHARED-FOLDERS  READINESS
 evil\x1b[2J  Nothing\nproxmox  LXC containers  yes\u202e\x7f  yes             unknown
 
-This version has no prerequisite checks, so readiness is unknown.
-
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
+This version has no prerequisite checks, so readiness is unknown.
 ` + noDoctorChecksHint
 	if got := printed(t, formatText, result); got != wantText {
 		t.Errorf("as text:\n%q\nwant:\n%q", got, wantText)
@@ -259,8 +255,8 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 		return executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), append([]string{"backend", "list"}, args...))
 	}
 	if got := list(); got.exitCode != 0 || !strings.Contains(got.stdout, "unknown") ||
-		!strings.Contains(got.stdout, "prompt-jail setup --backend podman") || !strings.Contains(got.stdout, "review and apply shared fixes only") {
-		t.Errorf("want a hint limited to shared prerequisites: %+v", got)
+		!strings.Contains(got.stdout, "prompt-jail setup --backend podman") || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "podman --help") {
+		t.Errorf("want setup to offer available fixes for shared prerequisites: %+v", got)
 	}
 	if got := list("--help"); got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") {
 		t.Errorf("help misrepresents available checks: %+v", got)

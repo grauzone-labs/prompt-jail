@@ -30,7 +30,7 @@ func (o *globalOptions) print(w io.Writer, r result) error {
 		_, err := fmt.Fprintln(w, terminal.Text(r.text()))
 		return err
 	}
-	encoded, _, err := encodeResult(r)
+	encoded, err := encodeResult(r)
 	if err != nil {
 		return err
 	}
@@ -38,8 +38,7 @@ func (o *globalOptions) print(w io.Writer, r result) error {
 	return err
 }
 
-// encodeJSON keeps the same character escaping for whole documents and
-// report fields embedded as raw JSON in a failure.
+// encodeJSON uses the same compact encoding for reports and diagnostics.
 func encodeJSON(r any) ([]byte, error) {
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
@@ -77,19 +76,18 @@ type reportGuidance struct {
 	nextStep      string
 }
 
-// encodeResult checks the shape of every command's JSON object. Preserve
-// the original encoding for success and the individual fields for a failed
-// report. Raw messages keep large numbers and nested values intact.
-func encodeResult(r result) ([]byte, map[string]json.RawMessage, error) {
+// encodeResult accepts only objects that leave the error field free.
+// Keep the original bytes so a failure preserves field order and numbers.
+func encodeResult(r result) ([]byte, error) {
 	var fields map[string]json.RawMessage
 	encoded, err := encodeJSON(r)
 	if err != nil || json.Unmarshal(encoded, &fields) != nil || fields == nil {
-		return nil, nil, errors.New("report omitted because it could not be encoded as a JSON object. " + commandline.BugReport)
+		return nil, errors.New("report omitted because it could not be encoded as a JSON object. " + commandline.BugReport)
 	}
 	if _, found := fields["error"]; found {
-		return nil, nil, errors.New(`report omitted because it uses the reserved "error" field. ` + commandline.BugReport)
+		return nil, errors.New(`report omitted because it uses the reserved "error" field. ` + commandline.BugReport)
 	}
-	return encoded, fields, nil
+	return encoded, nil
 }
 
 // publishJSONFailure writes one failure document and returns its exit status.
@@ -97,24 +95,27 @@ func encodeResult(r result) ([]byte, map[string]json.RawMessage, error) {
 // and status and explain the missing report in the error details.
 func publishJSONFailure(stdout io.Writer, cause error) int {
 	problem, status := describeFailure(formatJSON, cause)
-	document := make(map[string]json.RawMessage)
+	var report []byte
 	var failed *failedReport
 	if errors.As(cause, &failed) {
-		_, fields, reportErr := encodeResult(failed.report)
+		var reportErr error
+		report, reportErr = encodeResult(failed.report)
 		if reportErr != nil {
 			problem.Details = append(problem.Details, reportErr.Error())
-		} else {
-			document = fields
 		}
 	}
-	encoded, err := encodeJSON(problem)
+	encoded, err := encodeJSON(struct {
+		Error diagnostic `json:"error"`
+	}{Error: problem})
 	if err != nil {
 		return commandline.ExitFailure
 	}
-	document["error"] = encoded
-	encoded, err = encodeJSON(document)
-	if err != nil {
-		return commandline.ExitFailure
+	// Join two complete objects at their outer braces. Both came from
+	// encodeJSON. An empty object has no fields to prepend.
+	report = bytes.TrimSpace(report)
+	if len(report) > len("{}") {
+		report[len(report)-1] = ','
+		encoded = append(report, encoded[1:]...)
 	}
 	if _, err := stdout.Write(harmlessJSON(encoded)); err != nil {
 		return commandline.ExitFailure

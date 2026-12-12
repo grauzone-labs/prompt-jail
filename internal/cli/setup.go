@@ -12,15 +12,17 @@ import (
 )
 
 func setupReference() string {
-	return `Confirmation and interrupts:
+	return `Confirmation, failures and interrupts:
   Setup discards earlier input. If your terminal cannot discard input,
   setup refuses to ask. If setup cannot read your answer, it applies no fixes.
 
   If an automatic fix fails, setup skips later automatic fixes and rechecks
-  the workstation. Ctrl-C during initial checks or at the prompt prevents
-  all fixes. During a fix, Ctrl-C asks it to stop. Setup then
-  skips later automatic fixes and reports each step without rechecking.
-  It discards any unfinished recheck.
+  the workstation.
+
+  Ctrl-C during the initial checks or at the prompt prevents all fixes.
+  During a fix, Ctrl-C asks it to stop. Setup skips later automatic fixes
+  and reports each step without rechecking. If a recheck is already in
+  progress, setup discards its partial results.
 
   ` + strings.ReplaceAll(forcedExitHelp, "\n", "\n  ") + `
 
@@ -41,10 +43,14 @@ Exit codes:
 ` + usageAndSignalExits + `
 
 JSON fields for scripts:
-  If "backend_checks_available" is false, only shared checks ran. A report
-  interrupted during fixes or rechecking has null "shared" and "checks".
-  For the full field list and warnings, see "Setup output for scripts" at
-  https://github.com/grauzone-labs/prompt-jail#setup-output-for-scripts`
+  A preview includes "backend", "plan" and "backend_checks_available".
+  If the last field is false, only shared checks ran. Initial check errors
+  appear in "check_errors" when present.
+
+  The final report also includes "shared", "checks" and "restart_required".
+  When automatic fixes run, each plan step records its "outcome".
+  An interrupt during fixes or rechecking leaves "shared" and "checks"
+  null. Read "error.details" for repair errors and restart warnings.`
 }
 
 type setupCommand struct {

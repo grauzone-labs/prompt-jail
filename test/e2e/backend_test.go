@@ -12,11 +12,10 @@ podman   Podman on Linux                        yes             unknown
 wslc     WSL Containers on Windows 11           yes             unknown
 proxmox  LXC containers on a Proxmox VE server  no              unknown
 
-This version has no prerequisite checks, so readiness is unknown.
-
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
+This version has no prerequisite checks, so readiness is unknown.
 `
 
 // The README shows the Linux example.

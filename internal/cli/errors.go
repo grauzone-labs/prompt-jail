@@ -18,7 +18,7 @@ type usageError struct {
 	message string
 	// helpCommand is the command line that shows the usage that applies.
 	helpCommand string
-	// An incomplete parse leaves the raw --output scan authoritative.
+	// parseFailed keeps the raw --output choice after an incomplete parse.
 	parseFailed bool
 }
 

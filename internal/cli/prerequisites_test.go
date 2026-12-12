@@ -649,8 +649,10 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 			t.Errorf("missing setup guidance after examples: %q", want)
 		}
 	}
-	if !strings.Contains(fields, "https://github.com/grauzone-labs/prompt-jail#setup-output-for-scripts") {
-		t.Error("link to the field reference for users without a local README")
+	for _, field := range []string{"backend", "plan", "check_errors", "restart_required", "shared", "checks", "outcome"} {
+		if !strings.Contains(fields, `"`+field+`"`) {
+			t.Errorf("missing setup report field %q in help", field)
+		}
 	}
 	if !strings.Contains(reference, "Setup cannot ask") || !strings.Contains(reference, "JSON mode was used without --dry-run or --yes") {
 		t.Error("explain that setup exits 1 when it cannot ask for confirmation")
@@ -658,11 +660,11 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 	if !strings.Contains(reference, "The plan was declined") {
 		t.Error("explain that declining the plan exits with status 1")
 	}
-	if !hasUsage || strings.Contains(beforeUsage, "https://") || !strings.Contains(reference, "#installation-guides") ||
+	if !hasUsage || strings.Contains(beforeUsage, "https://") || !strings.Contains(reference, "https://podman.io/docs/installation") ||
 		!strings.Contains(reference, "Exit codes:") || !strings.Contains(reference, "130") || !strings.Contains(reference, "143") {
 		t.Errorf("want installation links and exit codes after usage: %s", got.stdout)
 	}
-	for _, heading := range []string{"Installation guides", "Exit codes", "JSON fields for scripts"} {
+	for _, heading := range []string{"Installation guides", "Confirmation, failures and interrupts", "Exit codes", "JSON fields for scripts"} {
 		if !strings.Contains(got.stdout, heading+":\n  ") {
 			t.Errorf("want content directly under %q in setup help", heading)
 		}
@@ -683,7 +685,7 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		}
 		intro, guides, found := strings.Cut(empty.stdout, "Installation guides:")
 		if !found || !strings.Contains(intro, `See "Installation guides" below`) ||
-			!strings.Contains(intro, "Options for every command:") || !strings.Contains(guides, "https://github.com/grauzone-labs/prompt-jail#installation-guides") {
+			!strings.Contains(intro, "Options for every command:") || !strings.Contains(guides, "https://podman.io/docs/installation") {
 			t.Errorf("%s help should point directly to installation guides: %s", command, empty.stdout)
 		}
 		if empty.exitCode != 0 || !strings.Contains(empty.stdout, noChecksReadiness) ||
@@ -692,6 +694,11 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		}
 		if !strings.Contains(empty.stdout, "readiness column") || !strings.Contains(empty.stdout, "meets each backend's prerequisites") {
 			t.Errorf("%s help must explain what readiness means in backend list", command)
+		}
+		for _, guide := range []string{"https://learn.microsoft.com/en-us/windows/wsl/wsl-container", "https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements"} {
+			if !strings.Contains(guides, guide) {
+				t.Errorf("%s help must link directly to %s", command, guide)
+			}
 		}
 		checks := prerequisiteChecks{"podman": {checkResult("Tool", backend.PrerequisiteOK, "Present.", "")}}
 		available := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), args)
@@ -814,5 +821,16 @@ func TestSetupApprovalNeverPromptsInJSONMode(t *testing.T) {
 	setup.yes = true
 	if err := setup.approve(cmd, setupPlan{}); err != nil || stderr.Len() != 0 {
 		t.Errorf("explicit JSON approval: %v, stderr %q", err, &stderr)
+	}
+}
+
+func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
+	registry := prerequisiteRegistry{backends: knownBackends()[:1]}
+	for _, command := range []string{"doctor", "setup"} {
+		got := executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), []string{command, "--help"})
+		if got.exitCode != 0 || !strings.Contains(got.stdout, "podman.io/docs/installation") ||
+			strings.Contains(got.stdout, "learn.microsoft.com") || strings.Contains(got.stdout, "proxmox.com") {
+			t.Errorf("%s help should only link to registered backends", command)
+		}
 	}
 }

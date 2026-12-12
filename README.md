@@ -64,15 +64,14 @@ podman   Podman on Linux                        yes             unknown
 wslc     WSL Containers on Windows 11           yes             unknown
 proxmox  LXC containers on a Proxmox VE server  no              unknown
 
-This version has no prerequisite checks, so readiness is unknown.
-
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
+This version has no prerequisite checks, so readiness is unknown.
 For help with prerequisites, run "prompt-jail setup --backend podman --help".
 ```
 
-The command on the last line of the example opens setup help with a link to the [installation guides](#installation-guides).
+The command on the last line opens setup help with direct links to each backend's installation guide.
 
 In general, readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if all shared checks pass. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results.
 
@@ -133,14 +132,6 @@ prompt-jail: unknown command "versio" (did you mean "version"?)
 Run "prompt-jail --help" for usage.
 ```
 
-### Installation guides
-
-This version cannot check prerequisites automatically. To check them yourself, see the official documentation for your backend.
-
-- [Podman installation on Linux](https://podman.io/docs/installation)
-- [WSL Containers on Windows 11](https://learn.microsoft.com/en-us/windows/wsl/wsl-container)
-- [Proxmox VE system requirements](https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements)
-
 ### Setup output for scripts
 
 In text mode, a successful dry run prints the plan on stdout. If a check reports ERROR, the plan goes to stderr. When applying fixes, setup writes the plan and any prompt to stderr.
@@ -187,7 +178,7 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --allow-list bin/allow-list.txt \
     --dns-port 1053 --tls-port 8443 --http-port 8080
 ```
 
-The gateway prints what it allows and where it listens, and runs until you stop it with Ctrl-C. In this example it prints nothing for the connections it forwards or refuses.
+The gateway prints what it allows and where it listens, and runs until you stop it with Ctrl+C. In this example it prints nothing for the connections it forwards or refuses.
 
 ```text
 Allowing 1 host name.
@@ -428,7 +419,7 @@ curl --noproxy '*' -i --user prompt-jail http://editor.sandbox.localhost:7000/
 curl --noproxy '*' -i --user prompt-jail http://editor-next.sandbox.localhost:7000/
 ```
 
-In the second terminal, run `kill -TERM "$gateway_pid"` and `wait "$gateway_pid"`, then remove the private access configuration with `rm -r -- "$demo_access"`. In the first terminal, stop the sample service with Ctrl-C and run `rm -r -- "$demo_site"`.
+In the second terminal, run `kill -TERM "$gateway_pid"` and `wait "$gateway_pid"`, then remove the private access configuration with `rm -r -- "$demo_access"`. In the first terminal, stop the sample service with Ctrl+C and run `rm -r -- "$demo_site"`.
 
 #### Tailscale access
 
@@ -556,7 +547,7 @@ The tests in `internal/gateway/access` check the workstation listener, resource 
 
 Most tests in `internal/helper` start the helper as a separate process with small test programs as its services. Some run the helper's code inside an isolated test process so they can control when a check finishes or when the helper reads a child's exit status. A few tests in `test/e2e` run the built helper. Run the [helper tests](docs/helper.md#tests) on Linux `amd64` or `arm64` as your ordinary user. They need no backend such as Podman. One waits 10 seconds, and `go test -short ./...` skips it.
 
-Three tests in `internal/gateway` are fuzz tests of the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, let Go search for new inputs that break it, until you stop it with Ctrl-C.
+Three tests in `internal/gateway` are fuzz tests of the code that reads what an agent container sends. `go test` runs them with a fixed set of inputs. `go test -fuzz FuzzClientHello ./internal/gateway`, and the same with `FuzzRequestHead` and `FuzzDNSQuery`, let Go search for new inputs that break it, until you stop it with Ctrl+C.
 
 Two fuzz tests in `internal/gateway/access` cover requests from the workstation. Run `go test -run '^$' -fuzz '^FuzzAccessRequestTarget$' ./internal/gateway/access` for request targets, or replace `FuzzAccessRequestTarget` with `FuzzAccessBrowserOrigin` for browser origins.
 

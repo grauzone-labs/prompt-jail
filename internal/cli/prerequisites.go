@@ -111,14 +111,25 @@ func noChecksHelp(registry prerequisiteRegistry) (explanation, installation stri
 	}
 	explanation = `
 
-` + noChecksReadiness + `
 The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.
-See "Installation guides" below for each backend's official documentation.`
-	installation = `
-
-Installation guides:
-  https://github.com/grauzone-labs/prompt-jail#installation-guides`
+` + noChecksReadiness
+	guides := map[string]string{
+		"podman":  "https://podman.io/docs/installation",
+		"wslc":    "https://learn.microsoft.com/en-us/windows/wsl/wsl-container",
+		"proxmox": "https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements",
+	}
+	var links strings.Builder
+	for _, b := range registry.backends {
+		if url := guides[b.Name]; url != "" {
+			fmt.Fprintf(&links, "\n  %s\n    %s", terminal.Line(b.Description), url)
+		}
+	}
+	if links.Len() > 0 {
+		explanation += `
+See "Installation guides" below for official documentation.`
+		installation = "\n\nInstallation guides:" + links.String()
+	}
 	return explanation, installation
 }
 

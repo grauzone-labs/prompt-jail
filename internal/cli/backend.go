@@ -230,25 +230,23 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 
 // readinessHint gives the last line to show when no backend is ready.
 // If the suggested command has no checks, also explain the missing checks
-// beside the table and point the user to the command's help.
+// just before the hint and point the user to the command's help.
 func readinessHint(registry prerequisiteRegistry, operatingSystem string) (note, hint string) {
 	selected, hasDefault := defaultSetupBackend(registry.backends, operatingSystem)
 	command := "prompt-jail doctor"
 	if hasDefault {
 		command = backendCommand("setup", selected.Name)
 	}
-	switch {
-	case !registry.hasChecks(registry.backends...):
+	if !registry.hasChecks(registry.backends...) {
 		return noChecksReadiness, noChecksGuidance(command)
-	case !hasDefault:
-		return "", fmt.Sprintf("Run %q to check prerequisites.", command)
-	case !registry.hasChecks(selected):
-		return noChecksForBackend(selected.Name), noChecksGuidance(command)
-	case len(selected.Prerequisites) == 0:
-		return "", fmt.Sprintf("Run %q to review and apply shared fixes only.", command)
-	default:
-		return "", fmt.Sprintf("Run %q to review and apply fixes.", command)
 	}
+	if !hasDefault {
+		return "", fmt.Sprintf("Run %q to check prerequisites.", command)
+	}
+	if !registry.hasChecks(selected) {
+		return noChecksForBackend(selected.Name), noChecksGuidance(command)
+	}
+	return "", fmt.Sprintf("Run %q to review available fixes.", command)
 }
 
 // text lays out a table with one line for every backend and one column for
@@ -274,10 +272,6 @@ func (r backendListResult) text() string {
 		fmt.Fprintln(table, "\t"+listed.Readiness.text())
 	}
 	table.Flush()
-	if r.readinessNote != "" {
-		b.WriteString("\n" + terminal.Line(r.readinessNote) + "\n")
-	}
-
 	b.WriteString("\nCapabilities:\n")
 	meanings := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	for _, capability := range backend.KnownCapabilities() {
@@ -286,7 +280,11 @@ func (r backendListResult) text() string {
 	meanings.Flush()
 
 	if r.hint != "" {
-		b.WriteString("\n" + terminal.Line(r.hint))
+		b.WriteByte('\n')
+		if r.readinessNote != "" {
+			b.WriteString(terminal.Line(r.readinessNote) + "\n")
+		}
+		b.WriteString(terminal.Line(r.hint))
 	}
 	return b.String()
 }

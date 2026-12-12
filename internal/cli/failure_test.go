@@ -496,3 +496,25 @@ func TestOnlyOutermostDiagnosticSuppliesDetails(t *testing.T) {
 		t.Errorf("want the wrapped code with only the outer diagnostic, got %+v (exit %d)", problem, status)
 	}
 }
+
+func TestFailureAddsErrorAfterTheReportFields(t *testing.T) {
+	type emptyReport struct {
+		outsideText `json:"-"`
+	}
+	for _, report := range []result{doctorResult{}, setupResult{}, emptyReport{}, outsideText{Value: "raw }<&>\n\x1b"}} {
+		var success, failure bytes.Buffer
+		opts := globalOptions{output: formatJSON}
+		if err := opts.print(&success, report); err != nil {
+			t.Fatal(err)
+		}
+		status := publishJSONFailure(&failure, &failedReport{error: errInspectionFailed, report: report})
+		requireFailure(t, execution{stdout: failure.String(), exitCode: status}, "check_failed", 1)
+		prefix := strings.TrimSuffix(success.String(), "}\n")
+		if prefix != "{" {
+			prefix += ","
+		}
+		if !strings.HasPrefix(failure.String(), prefix+`"error":`) {
+			t.Errorf("%T: want original field order before error, got %s", report, &failure)
+		}
+	}
+}
