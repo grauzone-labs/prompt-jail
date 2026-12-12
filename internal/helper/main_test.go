@@ -1,11 +1,14 @@
 //go:build linux && !android && (amd64 || arm64)
 
-// The tests in this package run the helper the way an agent container does:
+// Most tests in this package run the helper the way an agent container does:
 // as a process of its own, with services below it. They watch it from the
 // outside: through its management endpoint, through the signals they send
 // it, and through what it prints and how it ends.
 //
-// No test needs a container or root. The helper under test is this test
+// Some tests run helper code in an isolated test process so they can
+// control when a check finishes or a child is collected. See inBothPlaces.
+//
+// No test needs a container or root. The separate helper is this test
 // program itself, started again with the word runAsHelper in front of the
 // helper's options; the services it supervises are this test program too,
 // started with the word runAsService. So the tests need nothing but Go.

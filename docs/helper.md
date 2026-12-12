@@ -123,8 +123,8 @@ The helper acts on these signals:
 
 During startup the helper keeps listening for stop signals, even if the [account and program checks](#how-a-service-runs) are blocked. It continues to forward signals to running services. A separate queue for stop signals keeps a burst of forwarded signals from crowding them out.
 
-- Before each service launch and before serving the management endpoint, the helper checks for a queued stop. If a stop signal arrives just after that check, the step may already be underway when the helper reads the signal.
-- When the helper reads a stop signal, it begins shutdown immediately. It stops all running services, including any that just started, and starts nothing else. It does not wait for a blocked check to finish. A check that finishes later cannot start a service.
+- Before launching each service or serving the management endpoint, the helper checks for a queued stop. If it finds one, it skips that step and begins shutdown immediately.
+- A stop signal that arrives during a launch also starts shutdown immediately. The helper stops all running services, including any that just started. It does not wait for a blocked check to finish. Once shutdown begins, a late check cannot start a service and the helper cannot begin serving the management endpoint.
 
 Only the services get time to end. When the first process of a container ends, Linux kills every process left in the container, including the agent and any processes a service left behind.
 
@@ -379,13 +379,13 @@ go test ./internal/helper
 
 Most tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
 
-The tests hold the program check open to verify that the helper still handles signals, collects ended processes and answers `service list`. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To check the four restart cases, run the focused test.
+Some tests run helper code inside an isolated test process. They hold the program check open to verify that the helper still handles signals, collects ended processes and answers `service list`. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To check the four restart cases, run the focused test.
 
 ```sh
 go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup
 ```
 
-Under each of `beside_other_processes` and `as_process_1`, the verbose output shows the results for `empty`, `empty_at_deadline`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. See [Investigate a restart timeout](#investigate-a-restart-timeout) for the actual error and service state.
+Under each of `beside_other_processes` and `as_process_1`, the verbose output shows the results for `empty`, `empty_at_deadline`, `timeout` and `shutdown`. The first two cases check that a start proceeds when the helper collects the last process or discovers at the deadline that the group is empty. The [troubleshooting example](#investigate-a-restart-timeout) shows the error message and service state after a timeout.
 
 The main reaping and signal tests, including the tests for restarts, slow program checks and stop signals during startup, run twice. The first run uses the helper as an ordinary process. The second runs the helper as process 1 of its own process namespace, as it would run in an agent container.
 
