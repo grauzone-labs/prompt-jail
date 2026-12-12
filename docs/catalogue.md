@@ -1,24 +1,22 @@
 # Catalogue
 
-The catalogue is a signed collection of [definitions](definitions.md) that describe software for a sandbox. You can browse it without creating a sandbox or installing anything.
+The catalogue is a signed list of [definitions](definitions.md) for sandbox software. Browse it without creating a sandbox or installing anything.
 
 - `prompt-jail agent list --available` lists AI coding agents.
 - `prompt-jail module list` lists modules, ready-made sets of software for a task.
 
-Both commands show the catalogue version and source. Neither command lists tools. If you have a tool's local YAML file, [preview its definition](definitions.md#preview-a-definition).
+Neither command lists tools. For a tool, [preview its local definition](definitions.md#preview-a-definition).
 
 ## Where the catalogue comes from
 
-The **embedded baseline** is the signed catalogue included in the CLI.
+- A **source build** says `no catalogue server configured`. It reads the **embedded baseline**, the signed catalogue in the CLI. The repository ships an empty baseline, so both lists are empty.
+- A **configured build** downloads the full catalogue by default and verifies it with a built-in public key.
 
-- A **source build** always reads the baseline. Its heading says `no catalogue server configured`. The repository ships an empty baseline, so both lists are empty.
-- A **configured build** includes a server URL, a trusted public key and a signed baseline. By default, each list command downloads the full catalogue.
-
-The optional `--offline` flag skips the download and reads the baseline. Use `prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
+The optional `--offline` flag skips the download and reads the baseline. Try `prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
 
 ## Reading JSON output
 
-Run `prompt-jail module list --offline --output json`. A source build prints the following result.
+A source build prints this for `prompt-jail module list --offline --output json`.
 
 ```json
 {"source":"embedded","catalogue_version":1,"server_configured":false,"fallback":false,"modules":[]}
@@ -27,14 +25,14 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 | JSON field | Meaning |
 | --- | --- |
 | `source` | `remote` for a verified download or `embedded` for the baseline. |
-| `catalogue_version` | The publisher assigns a higher number to each new catalogue revision, independently of the CLI version. Compare it with the value from `--offline` to see if a download is newer than the embedded baseline. |
+| `catalogue_version` | Each revision gets a higher number, independent of the CLI version. Compare it with the value from `--offline` to see if a download is newer than the baseline. |
 | `server_configured` | Whether this build has a catalogue server configured, even with `--offline`. |
 | `fallback` | `true` only after automatic fallback to the baseline. |
 | `agents` or `modules` | Entries sorted by `name`, with `version` and `description`. |
 
 ## Troubleshooting downloads
 
-**Warning with a list (exit 0).** The CLI shows the possibly outdated baseline if a hostname lookup or connection attempt fails. It also uses the baseline if the connection closes or times out before a reply. For example, a failed connection prints this warning on standard error.
+**Warning with a list (exit 0).** If a hostname lookup or connection attempt fails, or the connection closes or times out before a reply, the CLI shows the baseline and warns on standard error.
 
 ```text
 prompt-jail: warning: could not connect to the catalogue server or proxy. Using the embedded baseline, which may be out of date.
@@ -60,11 +58,7 @@ Find the message after `catalogue download failed:` in the table. Retry later fo
 
 ### Rejected catalogues
 
-For `invalid embedded baseline`, see [build errors](#build-errors).
-
-The publisher supplies signed catalogues and can correct rejected downloads. If you don't know the publisher, use the support channel for the CLI you installed.
-
-For a rejected download, use `--offline` and send the full error and `prompt-jail version` output to the publisher.
+The publisher supplies signed catalogues. If a download is rejected, use `--offline` and send the full error and `prompt-jail version` output to the publisher. If you don't know the publisher, use the support channel for the CLI you installed.
 
 In `catalogue download failed: catalogue definition 2: the file "requirements.txt" is missing`, the second definition names a file the publisher left out. Numbers and names in these examples vary.
 
@@ -82,7 +76,14 @@ For `catalogue must use schema 1`, ask the publisher to correct the schema. For 
 
 ### Build errors
 
-If you see `invalid embedded baseline` or an error about the catalogue server settings, URL or public key, request a corrected build through the support channel for the CLI you installed. Offline mode still checks the built-in settings and baseline.
+If you see any of these messages, request a corrected build through the support channel for the CLI you installed. Offline mode still checks the built-in settings and baseline.
+
+- `invalid embedded baseline`
+- `invalid embedded catalogue server settings`
+- `catalogue server URL is invalid`
+- `catalogue server URL must use HTTPS without user information or a fragment`
+- `catalogue public key is not base64-encoded`
+- `catalogue public key must be a DER-encoded ECDSA P-256 public key`
 
 ### Proxy settings and time limits
 

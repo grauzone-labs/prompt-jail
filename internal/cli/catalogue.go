@@ -63,21 +63,12 @@ func newCatalogueListCommand(options *globalOptions, kind definition.Kind, listU
 		Args:  noArguments,
 		Short: fmt.Sprintf("List %ss available in the catalogue", kind),
 		Long: fmt.Sprintf(`List available %ss from the verified catalogue.
-
-A source build says "no catalogue server configured" and always uses the
-signed embedded baseline.
-
-Downloads in configured builds
-Each list command downloads the full catalogue unless you use --offline.
+Source builds say "no catalogue server configured" and use the embedded
+baseline. Configured builds download the catalogue unless you use --offline.
 
 If a hostname lookup or connection attempt fails, or the connection closes
 or times out before a reply, the CLI warns and shows the possibly outdated
-baseline ("fallback": true in JSON).
-
-The command stops on HTTP errors, redirects, certificate failures, other
-request errors and invalid or incomplete downloads. Retry with --offline.
-If "could not finish the request" persists after checking your network
-and proxy settings, ask network support, then the catalogue publisher.
+baseline. Other failures stop the command, including HTTP and certificate errors.
 
 Troubleshooting and who to contact
 %s`, kind, catalogueGuide),

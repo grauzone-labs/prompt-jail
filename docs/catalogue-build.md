@@ -98,7 +98,7 @@ The Go overlay (`overlay.json`) substitutes your baseline and settings without e
 
 If the check fails, inspect `server.json` for a direct HTTPS URL without credentials or a fragment and a base64-encoded DER public key. For `invalid embedded baseline`, check the document and its signing key.
 
-Build the CLI once and whenever the embedded URL, key or baseline changes. For routine publication, skip to [Check the download](#check-the-download).
+Build the CLI once and whenever the embedded URL, key or baseline changes. For routine publication, skip to [Publish a revision](#publish-a-revision).
 
 ### Build a new CLI
 
@@ -129,9 +129,13 @@ Without the overlay, even a CLI stamped with a release version is a source build
 )
 ```
 
+### Publish a revision
+
+Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build directory off the server.
+
 ### Check the download
 
-Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build directory off the server. Verify the downloaded version after every publication. Use your CLI's path for `bin/prompt-jail`. The check fails on fallback.
+Verify the downloaded version after every publication. Use your CLI's path for `bin/prompt-jail`. The check fails on fallback.
 
 ```bash
 (
