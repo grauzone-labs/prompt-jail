@@ -147,7 +147,8 @@ func parse(data []byte) (Revision, error) {
 }
 
 // checkFiles requires exactly the paths returned by Definition.RequiredFiles,
-// including any file with zero bytes.
+// including any file with zero bytes. RequiredFiles returns sorted, unique
+// paths, so the search for extra files can use binary search.
 func checkFiles(paths []string, files map[string][]byte) error {
 	for _, path := range paths {
 		if files[path] == nil {

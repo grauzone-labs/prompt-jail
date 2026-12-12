@@ -97,7 +97,7 @@ func (c client) load(ctx context.Context) (Revision, error) {
 		return embedded, nil
 	}
 	if err == nil {
-		err = checkVersion(remote, embedded)
+		err = checkRevisionOrder(remote, embedded)
 	}
 	if err != nil {
 		return Revision{}, fmt.Errorf("%w: %w", ErrRemote, err)
@@ -106,7 +106,7 @@ func (c client) load(ctx context.Context) (Revision, error) {
 	return remote, nil
 }
 
-func checkVersion(remote, embedded Revision) error {
+func checkRevisionOrder(remote, embedded Revision) error {
 	if remote.version < embedded.version {
 		return fmt.Errorf("downloaded catalogue version %d is older than embedded version %d", remote.version, embedded.version)
 	}

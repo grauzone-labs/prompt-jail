@@ -94,6 +94,8 @@ signature bundle.
 
 [ADR 0021](adr/0021-signed-catalogue-published-separately-with-gated-bumps.md)
 explains how the catalogue is published separately from the CLI.
+[ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md)
+explains the signature coverage, trust root and limits of offline use.
 Catalogue publication and release automation are planned. The following
 manual example uses Bash on Linux, Go, Cosign 3.1.6, OpenSSL and jq.
 Run it from the repository root with `catalogue_dir` set to the absolute

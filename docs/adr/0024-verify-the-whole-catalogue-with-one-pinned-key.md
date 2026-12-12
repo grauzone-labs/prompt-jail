@@ -1,0 +1,21 @@
+---
+status: proposed
+---
+
+# Verify the whole catalogue with one pinned key
+
+[ADR 0021](0021-signed-catalogue-published-separately-with-gated-bumps.md) calls for a signed catalogue that also works offline. Changing a lockfile or a file named by a definition can change an install even when the YAML stays the same. Sign one catalogue document containing the YAML and every named file, and verify both downloads and the embedded baseline against the same ECDSA P-256 public key included in the CLI.
+
+## Considered options
+
+- **Sign each definition's YAML alone.** A changed file beside it would still pass.
+- **Sign a list of file digests and fetch the files separately.** This reduces download size for listing, but requires additional requests and a way to keep all the verified files together for offline use.
+- **Trust a public key supplied by the catalogue server.** Anyone who could replace a download could also supply a matching key. The build pins the key independently so that control of the server alone cannot authorise changes.
+- **Require a transparency log.** A log could provide independent evidence of publication. A pinned key lets the CLI verify a keyed Cosign signature offline without a second trust root. The CLI ignores log entries, timestamps and key hints in the bundle.
+
+## Consequences
+
+- A configured build needs the catalogue server URL, a public key obtained independently of the server and a baseline signed with the matching private key. Changing the trusted key requires a new build. The [build procedure](../catalogue.md#sign-a-catalogue-and-build-the-cli) supplies all three inputs in one Go build overlay so they can be checked together without changing the source build.
+- Each download includes all files. The complete response must fit in 16 MiB after decompression. The digest of a single entry covers its exact YAML and all its named files, so an install can bind to the bytes that were previewed.
+- For a read-only list, an outage at the catalogue server leaves the user in the same position as a failed connection. The list commands therefore use the verified embedded baseline on HTTP 5xx and warn when they fall back. Access denials, certificate errors and failed signature checks stop the command. Automatic fallback is off by default for other callers.
+- The embedded baseline sets a version floor. A download at that version must match its document exactly. The CLI keeps no history and revisions have no expiry. A server can replay an older signed revision above the floor, and anyone who blocks the connection can force the list commands back to the baseline. A verified revision can therefore predate an urgent security fix.
