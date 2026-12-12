@@ -91,7 +91,7 @@ The helper reads the file once, when it starts. A service that is added to the f
 
 Before each launch, the helper runs the **account and program checks**. It looks up the user account named in `user` and checks that the program is a regular file marked as executable. If either check fails, the service enters the `failed` state immediately.
 
-Some problems appear only when the program runs as the service's user. For example, that user may lack permission to enter a folder on the program's path. In that case the service briefly appears as `running` before it becomes `failed`. In both cases the `error` field and a line in the helper's log explain why.
+Some problems appear only when the program runs as the service's user. For example, that user may lack permission to enter a folder on the program's path. In that case the service briefly appears as `running` before it becomes `failed`. Whether a check fails or the program cannot run as the service's user, the `error` field and a line in the helper's log explain why.
 
 ### The states of a service
 
