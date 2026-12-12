@@ -121,7 +121,9 @@ go build -overlay "$catalogue_dir/overlay.json" \
   -o bin/ ./cmd/...
 ```
 
-After either build, verify the embedded version offline.
+After either build, check the baseline version and that a server is configured.
+A version stamp alone leaves the server unconfigured. Do not distribute
+the CLI if this check fails.
 
 ```sh
 (

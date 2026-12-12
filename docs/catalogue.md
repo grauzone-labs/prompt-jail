@@ -39,7 +39,8 @@ Check `server_configured` in `prompt-jail module list --offline --output json`.
 
 Your **CLI provider** distributed your copy of `prompt-jail`. The **catalogue publisher**
 serves the signed revisions. If you don’t know who publishes the signed catalogue,
-ask your CLI provider.
+ask your CLI provider. For **network support**, contact whoever manages your
+network or proxy.
 
 **Warning with a list (exit 0).** The CLI used the embedded baseline, which may
 be stale. Check the warning on standard error.
@@ -57,19 +58,20 @@ Use `--offline` for the baseline. If that fails too, [check your build](#build-e
 
 | Error message excerpt | What to do |
 | --- | --- |
-| `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. Report persistent errors to the server or proxy administrator. |
-| `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask your network administrator to check the certificate. |
+| `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. If the error persists, contact network support. |
+| `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask network support to check the certificate. |
 | `catalogue server returned HTTP 301`, `HTTP 302`, `HTTP 303`, `HTTP 307` or `HTTP 308` | The CLI refuses redirects. Ask the catalogue publisher to serve the file at the configured URL. |
 | `catalogue server returned HTTP 401` or `catalogue server returned HTTP 403` | Ask the catalogue publisher to check whether the configured URL allows downloads without signing in. |
 | `catalogue server returned HTTP 404` | Ask the catalogue publisher to check that the file is available at the configured URL. |
-| `proxy returned HTTP 403` | Ask your proxy administrator whether the proxy allows HTTPS connections to the catalogue server. |
+| `proxy returned HTTP 403` | Ask network support whether the proxy allows HTTPS connections to the catalogue server. |
 | `proxy returned HTTP 407` | Check your proxy sign-in details and retry. |
 | `HTTP 500`, `HTTP 502`, `HTTP 503` or `HTTP 504` from the server or proxy | Retry later or use `--offline` to see the baseline now. |
 | `unsupported catalogue schema` | Ask the catalogue publisher to keep serving schema 1 at the configured URL. Use `--offline` in the meantime. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 
-Report other HTTP codes to the server or proxy administrator. If only
-the downloaded catalogue fails verification, contact the catalogue publisher.
+Report other HTTP codes from the catalogue server to the catalogue publisher
+and codes from the proxy to network support. If only the downloaded catalogue
+fails verification, contact the catalogue publisher.
 Include the output of `prompt-jail version` and the full error.
 
 <details>
