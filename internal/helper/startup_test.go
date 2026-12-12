@@ -167,8 +167,6 @@ func TestServicesFileThatIsNotUnderstoodIsRefused(t *testing.T) {
 		{"empty", "", "the file is empty"},
 		{"not JSON", "services: []",
 			"not valid JSON in line 1: invalid character 's' looking for beginning of value"},
-		{"a literal newline inside a string", "{\"serv\nices\":[]}",
-			"not valid JSON in line 1: invalid character '\\n' in string"},
 		{"a comma too many, on the third line", "{\n\"services\": [\n{\"name\": \"database\",}\n]}",
 			"not valid JSON in line 3: invalid character '}' looking for beginning of object key string"},
 		{"cut off", `{"services":[`, "not valid JSON: the file ends in the middle"},
@@ -203,9 +201,9 @@ func TestServicesFileThatIsNotUnderstoodIsRefused(t *testing.T) {
 		check(tc.name, tc.content, tc.want)
 	}
 
-	// The legacy JSON decoder (GOEXPERIMENT=nojsonv2) reports field paths
-	// without list indices. Read the path directly so the test expects
-	// exactly one message.
+	// The legacy JSON decoder (GOEXPERIMENT=nojsonv2) omits list indices
+	// from field paths and words some syntax errors differently. Use the
+	// field path to choose the exact message for the active decoder.
 	numericCommand := declared(`{"name":"web","command":42,"user":"root"}`)
 	var probe struct {
 		Services []declaredService `json:"services"`
@@ -217,11 +215,14 @@ func TestServicesFileThatIsNotUnderstoodIsRefused(t *testing.T) {
 	const nameType = `the field "name" must be a text in quotes`
 	const commandType = `the field "command" must be a list of texts in quotes: the program and its arguments`
 	for _, tc := range []struct {
-		name      string
-		content   string
-		withIndex string
-		legacy    string
+		name    string
+		content string
+		current string
+		legacy  string
 	}{
+		{"a literal newline inside a string", "{\"serv\nices\":[]}",
+			"not valid JSON in line 1: invalid character '\\n' in string",
+			"not valid JSON in line 1: invalid character '\\n' in string literal"},
 		{"a service that is no object", declared(entry("database") + `,"web-interface"`),
 			"line 1: service 2 must be an object, in { and }", "line 1: each service must be an object, in { and }"},
 		{"a number starting the next line", declared("{\"name\":\n5}"),
@@ -233,7 +234,7 @@ func TestServicesFileThatIsNotUnderstoodIsRefused(t *testing.T) {
 		{"a command that is a number", numericCommand,
 			"line 1: service 1: " + commandType, "line 1: " + commandType},
 	} {
-		want := tc.withIndex
+		want := tc.current
 		if typeError.Field == "services.command" {
 			want = tc.legacy
 		}
