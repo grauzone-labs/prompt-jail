@@ -1,13 +1,11 @@
 # Catalogue errors and warnings
 
-For a list with a warning, see [connection warnings](#connection-warnings).
-If you got no list, [try offline mode](catalogue.md#troubleshooting-downloads).
-Check [build errors](#build-errors) if offline mode fails too.
+A [list command](catalogue.md) with a [warning](#connection-warnings) already shows the baseline.
+For [download errors](#download-errors), retry with `--offline`. If that fails, see [build errors](#build-errors).
 
 Your **CLI provider** distributed your copy of `prompt-jail`. The **catalogue publisher**
-serves the signed revisions. If you don’t know who publishes the signed catalogue,
-ask your CLI provider. For **network support**, contact whoever manages your
-network or proxy.
+serves signed revisions. If you’re unsure who publishes the signed catalogue, ask your CLI provider.
+For **network support**, contact whoever manages your network or proxy.
 
 ## Connection warnings
 
@@ -20,15 +18,15 @@ network or proxy.
 | Error message excerpt | What to do |
 | --- | --- |
 | `could not complete the exchange with the catalogue server or proxy` | Ask network support to check the connection and proxy settings. If both work, contact the catalogue publisher. |
-| `could not verify the TLS certificate for the catalogue connection` | Sign in to your network if required. If retrying fails, ask network support to check the certificate. |
-| `catalogue server returned HTTP 301`, `HTTP 302`, `HTTP 303`, `HTTP 307` or `HTTP 308` | Ask the catalogue publisher to serve the file without redirecting. |
-| `catalogue server returned HTTP 401` or `catalogue server returned HTTP 403` | Ask the catalogue publisher to allow downloads without sign-in. |
+| `could not verify the TLS certificate for the catalogue connection` | Sign in if required. If the error persists, ask network support to check the certificate. |
+| `catalogue server returned HTTP 301`, `HTTP 302`, `HTTP 303`, `HTTP 307` or `HTTP 308` | Ask the catalogue publisher for a direct download. |
+| `catalogue server returned HTTP 401` or `catalogue server returned HTTP 403` | Ask the catalogue publisher to allow anonymous downloads. |
 | `catalogue server returned HTTP 404` | Ask the catalogue publisher to check the URL. |
-| `proxy returned HTTP 403` | Ask network support whether the proxy allows HTTPS connections to the catalogue server. |
-| `proxy returned HTTP 407` | Check your proxy sign-in details and retry. |
-| `HTTP 500`, `HTTP 502`, `HTTP 503` or `HTTP 504` from the server or proxy | Retry later or use `--offline` to see the baseline now. |
-| `catalogue must use schema 1` | Ask the catalogue publisher to supply schema 1 in place of a missing, null or zero value. |
-| `unsupported catalogue schema` | Use `--offline`. Ask your CLI provider for a compatible version or the catalogue publisher for schema 1 at the configured URL. |
+| `proxy returned HTTP 403` | Ask network support whether the proxy permits HTTPS to the catalogue server. |
+| `proxy returned HTTP 407` | Check proxy credentials and retry. |
+| `HTTP 500`, `HTTP 502`, `HTTP 503` or `HTTP 504` from the server or proxy | Retry later or use `--offline`. |
+| `catalogue must use schema 1` | Ask the catalogue publisher to set `schema` to 1. |
+| `unsupported catalogue schema` | Use `--offline`. Request a compatible CLI from your CLI provider or schema 1 from the catalogue publisher. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 
 Report other HTTP codes from the server to the catalogue publisher and from
@@ -36,8 +34,8 @@ the proxy to network support.
 
 ## Rejected catalogues
 
-For rejected downloads, contact the catalogue publisher.
-Include `prompt-jail version` output and the full error. Names and numbers in the excerpts are examples.
+Send the catalogue publisher the full error and `prompt-jail version` output.
+Names and numbers are examples.
 
 - **Files** — `the file "requirements.txt" is missing`,
   `no step references the file "extra"` or
@@ -58,13 +56,11 @@ Include `prompt-jail version` output and the full error. Names and numbers in th
 
 ## Build errors
 
-If `--offline` also fails, ask your CLI provider for a corrected build.
-If you built it yourself,
+Request a corrected build from your CLI provider or
 [check the embedded settings, key and baseline](catalogue-build.md#build-errors).
 
 ## Proxy settings and time limits
 
 The CLI uses `HTTPS_PROXY` and `NO_PROXY` or their lowercase forms.
-Connecting, negotiating TLS and waiting for headers each have a five-second
-limit. The entire request, including the proxy tunnel and response body,
-has a one-minute deadline.
+Connection, TLS and headers each have a five-second limit. The full request,
+including the proxy tunnel and response body, has one minute.

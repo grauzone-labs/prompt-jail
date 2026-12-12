@@ -1,14 +1,13 @@
 # Building a signed catalogue
 
-[List agents and modules](catalogue.md) or [try a download with Go](#try-a-download-with-go)
-without setting up a server or keys.
+[List agents and modules](catalogue.md) or [try a local download](#try-a-download-with-go).
 
 ## Catalogue document
 
-Use UTF-8 JSON, the purpose and schema below, a positive integer version
-and a definitions array. Unknown fields, duplicate keys and repeated
-kind/name pairs fail. Keep schema 1 at the configured URL. `agent list --available` and
-`module list` reject other schemas. One option is a separate URL for each schema.
+Use UTF-8 JSON with the purpose and schema shown below, a positive integer version
+and a definitions array. The CLI rejects unknown fields, duplicate keys and repeated kind/name pairs.
+Keep serving schema 1 for `agent list --available` and `module list`.
+One option is a separate URL per schema.
 
 ```json
 {
@@ -25,34 +24,33 @@ kind/name pairs fail. Keep schema 1 at the configured URL. `agent list --availab
 }
 ```
 
-The signature covers the [definition](definitions.md) in `yaml` and all of `files`.
-Include exactly the paths named by `lockfile` and `from`, matching case. Encode
-contents in standard base64 (`""` for zero bytes). Here `requirements.txt` contains
-`ruff==0.6.9` plus a newline.
+One signature covers the document, including each [definition](definitions.md) and its `files`.
+Include exactly the `lockfile` and `from` paths, matching case. Use standard
+base64 for contents (`""` for zero bytes). The example encodes `ruff==0.6.9` plus a newline.
 
 ## Sign a catalogue and build the CLI
 
 Use Bash on Linux with Go, jq 1.7 (decimal support), OpenSSL 3 and Cosign 3.1.6.
 
-- Set `catalogue_dir` to the absolute path of a private directory outside the repository.
-  Save the [catalogue document](#catalogue-document) there as `document.json`.
-- Set `catalogue_url` to the direct HTTPS URL for `catalogue.json` (HTTP 200, no redirects).
-- The CLI requires an ECDSA P-256 key. Use a key dedicated to this catalogue.
-  Anyone who can sign arbitrary documents with that key can also sign a catalogue.
+- `catalogue_dir` — Absolute path to a private directory outside the repository.
+  Save the [document](#catalogue-document) there as `document.json`.
+- `catalogue_url` — Direct HTTPS URL for `catalogue.json` (HTTP 200, no redirects).
 
-For new keys, run `cosign generate-key-pair` in a separate empty private directory
-outside the repository. Password-protect `cosign.key` and keep it there. For existing
-keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
+The CLI requires an ECDSA P-256 key. Use a key dedicated to this catalogue.
+Anyone who can sign arbitrary documents with that key can also sign a catalogue.
+
+For a new key, run `cosign generate-key-pair` in a separate empty private directory outside the repository.
+Keep `cosign.key` there, password-protected. For existing keys, obtain `cosign.pub`
+independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
 
 ### Sign a new revision
 
-Skip this step if you have the signed `catalogue.json`. Set `previous_version` to
-the highest version published or shipped (0 for the first revision). Signing requires a higher version.
-Set `signing_dir` to the absolute path of the directory containing `cosign.key`.
+Skip if you already have the signed `catalogue.json`. Set `signing_dir` to the absolute
+directory path for `cosign.key` and `previous_version` to the highest version published
+or shipped (0 initially). The new version must be higher.
 
-Cosign saves the signature and digest in `bundle.json` (Sigstore bundle format v0.3).
-This setup skips the transparency log and timestamp authority.
-See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
+Cosign writes the signature and digest to `bundle.json` (Sigstore bundle format v0.3)
+without a transparency log or timestamp authority. See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
 ```sh
 (
@@ -75,9 +73,9 @@ The 16 MiB limit after decompression leaves less than 9 MiB for raw files.
 
 ### Check the signed catalogue offline
 
-From the repository root, verify size and signature before building or publishing.
+From the repository root, check size and signature. Stop on failure.
 The Go overlay (`overlay.json`) substitutes your baseline and settings without editing
-repository files. `-require-catalogue-server` rejects `null` in `server.json`. Stop on failure.
+repository files. `-require-catalogue-server` rejects `null` in `server.json`.
 
 ```sh
 (
@@ -99,17 +97,16 @@ repository files. `-require-catalogue-server` rejects `null` in `server.json`. S
 )
 ```
 
-After the offline check passes, continue below for your first configured build
-or to change the embedded URL, key or baseline. To publish a new revision for
-an existing CLI, skip to [Check the download](#check-the-download). Use your CLI’s
-path for `bin/prompt-jail` and check after every publication.
+After the offline check passes, continue for a first configured build or a change
+to the embedded URL, key or baseline. To publish for an existing CLI,
+skip to [Check the download](#check-the-download).
 
 ### Build a new CLI
 
-From the repository root, choose one command. Stop on failure.
+Choose one command at the repository root. Stop on failure.
 See [Build](../README.md#build) for the `pjail` alias.
 
-A **local build** needs no release tag.
+**Local build**
 
 ```sh
 go build -overlay "$catalogue_dir/overlay.json" -o bin/ ./cmd/...
@@ -123,8 +120,8 @@ go build -overlay "$catalogue_dir/overlay.json" \
   -o bin/ ./cmd/...
 ```
 
-Check the server settings and baseline version after either build.
-A version stamp alone leaves the server unconfigured. Do not distribute the CLI if this check fails.
+A version stamp alone leaves the server unconfigured.
+After either build, require this check to pass before distribution.
 
 ```sh
 (
@@ -137,9 +134,9 @@ A version stamp alone leaves the server unconfigured. Do not distribute the CLI 
 
 ### Check the download
 
-Publish `catalogue.json` at the configured URL. Keep the private key and build
-directory off the web server. Before distribution, verify the downloaded
-version. This catches fallback if you mistyped the hostname.
+Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build
+directory off the server. Verify the downloaded version after every publication.
+Use your CLI’s path for `bin/prompt-jail`. The check fails on fallback.
 
 ```sh
 (
@@ -164,15 +161,14 @@ and [source build tests](../test/e2e/catalogue_test.go) (`TestCatalogueExplainsE
 
 | Message on standard error | What to check in the build |
 | --- | --- |
-| `invalid embedded catalogue server settings` | Check `server.json` for invalid syntax or unexpected fields. |
-| `catalogue server URL must use HTTPS without user information or a fragment` | Use a direct HTTPS URL with a host and no credentials or fragment. |
-| `catalogue public key is not base64-encoded` or `catalogue public key must be a DER-encoded ECDSA P-256 public key` | Convert the public key to DER and encode it in standard base64. |
-| `invalid embedded baseline` | Check the format and confirm you signed the baseline with the matching private key. |
+| `invalid embedded catalogue server settings` | Check `server.json` syntax and fields. |
+| `catalogue server URL must use HTTPS without user information or a fragment` | Check the host and remove credentials and fragments. |
+| `catalogue public key is not base64-encoded` or `catalogue public key must be a DER-encoded ECDSA P-256 public key` | Encode the DER public key in standard base64. |
+| `invalid embedded baseline` | Check the format and signing key. |
 
 ## Try a download with Go
 
-From the repository root, test a temporary CLI against a local HTTPS server
-with [Go and the project dependencies](../README.md#build).
+With [Go and project dependencies](../README.md#build), run this local HTTPS test from the repository root.
 
 ```sh
 go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
