@@ -275,3 +275,14 @@ func TestJSONResultsReserveErrorForFailures(t *testing.T) {
 		t.Errorf("want only a diagnostic about the reserved field: %s", got.stdout)
 	}
 }
+
+func TestJSONSetupExplainsWhenNoPlanCanBePreviewed(t *testing.T) {
+	root := newRootCommandWithChecks(nil, prepareSetupPrompt)
+	got := executeOn(root, []string{"setup", "--backend", "podman", "--output=json"})
+	requireFailure(t, got, "confirmation_required", 1)
+	for _, want := range []string{"--dry-run", "--yes", "no checks for podman", "no plan to preview"} {
+		if !strings.Contains(got.stdout, want) {
+			t.Errorf("missing %q in %s", want, got.stdout)
+		}
+	}
+}

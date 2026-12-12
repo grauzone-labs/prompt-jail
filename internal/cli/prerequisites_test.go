@@ -704,3 +704,14 @@ func TestSetupKeepsRepairsAlignedWithManualSteps(t *testing.T) {
 		}
 	}
 }
+
+func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
+	registry := prerequisiteRegistry{backends: knownBackends()[:1]}
+	for _, command := range []string{"doctor", "setup"} {
+		got := executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), []string{command, "--help"})
+		if got.exitCode != 0 || !strings.Contains(got.stdout, "podman.io/docs/installation") ||
+			strings.Contains(got.stdout, "learn.microsoft.com") || strings.Contains(got.stdout, "proxmox.com") {
+			t.Errorf("%s help should only link to registered backends", command)
+		}
+	}
+}

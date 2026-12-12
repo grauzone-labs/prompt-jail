@@ -18,8 +18,9 @@ import (
 // DefaultSetupOn is the operating system where setup selects it by default.
 type backendRegistration struct {
 	backend.Declaration
-	Prerequisites  []backend.PrerequisiteCheck
-	DefaultSetupOn setupDefault
+	Prerequisites    []backend.PrerequisiteCheck
+	DefaultSetupOn   setupDefault
+	DocumentationURL string
 }
 
 type setupDefault struct {
@@ -29,7 +30,7 @@ type setupDefault struct {
 
 // knownBackends registers the three phase 1 backends in the order in which
 // their adapters are built (ADR 0011). Each entry holds the declaration,
-// its prerequisite checks, and any operating system that selects it by
+// its documentation and checks, and any operating system that selects it by
 // default in setup. The two backends that run sandboxes on the workstation
 // can share a folder from it. A Proxmox server is another machine. The
 // backend names come from the concept document.
@@ -48,7 +49,8 @@ func knownBackends() []backendRegistration {
 				Description:  "Podman on Linux",
 				Capabilities: []backend.Capability{backend.CanShareFolders},
 			},
-			DefaultSetupOn: setupDefault{goos: "linux", label: "Linux"},
+			DocumentationURL: "https://podman.io/docs/installation",
+			DefaultSetupOn:   setupDefault{goos: "linux", label: "Linux"},
 		},
 		{
 			Declaration: backend.Declaration{
@@ -56,13 +58,15 @@ func knownBackends() []backendRegistration {
 				Description:  "WSL Containers on Windows 11",
 				Capabilities: []backend.Capability{backend.CanShareFolders},
 			},
-			DefaultSetupOn: setupDefault{goos: "windows", label: "Windows"},
+			DocumentationURL: "https://learn.microsoft.com/en-us/windows/wsl/wsl-container",
+			DefaultSetupOn:   setupDefault{goos: "windows", label: "Windows"},
 		},
 		{
 			Declaration: backend.Declaration{
 				Name:        "proxmox",
 				Description: "LXC containers on a Proxmox VE server",
 			},
+			DocumentationURL: "https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements",
 		},
 	}
 }
@@ -236,7 +240,7 @@ func readinessHint(backends []backendRegistration, report prerequisiteReport, op
 	}
 	help := command + " --help"
 	if len(report.findings()) == 0 {
-		return fmt.Sprintf("No prerequisite checks. Run %q.", help)
+		return fmt.Sprintf("This version has no checks. Run %q.", help)
 	}
 	if !hasDefault {
 		return fmt.Sprintf("Run %q to check prerequisites.", command)

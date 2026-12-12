@@ -67,7 +67,7 @@ proxmox  LXC containers on a Proxmox VE server  no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-No prerequisite checks. Run "prompt-jail setup --backend podman --help".
+This version has no checks. Run "prompt-jail setup --backend podman --help".
 ```
 
 This version has no prerequisite checks, so readiness is `unknown` for every backend. In general, readiness is `unknown` if a check reports ERROR or the backend has no checks. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results. When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. When the suggested command has no checks to run, the line points to its help.
@@ -133,7 +133,16 @@ In text mode, a successful dry run prints the plan on stdout. If a check reports
 
 With `--output json`, setup never prompts. Pass `--dry-run` to preview the plan or `--yes` to apply it. Both include the plan in the final report. An automatic fix is also called a repair. If one fails, setup returns `repair_failed` and exits 1.
 
-If you interrupt the initial checks, the JSON object contains only `error`. Once setup starts applying fixes, an interrupt leaves `shared` and `checks` as `null` because no final results are available. Look in `error.details` for errors from automatic fixes or restart warnings. Run `prompt-jail setup --help` for the full list of fields.
+If you interrupt the initial checks, the JSON object contains only `error`. Once setup starts applying fixes, an interrupt leaves `shared` and `checks` as `null` because no final results are available. Look in `error.details` for errors from automatic fixes or restart warnings.
+
+| Setup report field | Meaning |
+| --- | --- |
+| `backend`, `backend_checks_available` | The selected backend and whether it has checks of its own. If the flag is false, only shared checks ran. |
+| `plan` | Each step names the `check` and `fix` and sets `shared`, `automatic`, `requires_admin` and `requires_restart`. Automatic steps include a `source`. |
+| `plan[].outcome` | When automatic fixes run, each step records `applied`, `manual`, `failed`, `interrupted` or `skipped`. An interrupted fix may have made changes. |
+| `check_errors` | Initial checks that reported an error, if any. Each has the same fields as a doctor check and a `shared` flag. |
+| `shared`, `checks` | Outside a dry run, the final workstation and backend results. Each has `name`, `reason`, `fix` and a `status` of `ok`, `missing`, `outdated` or `error`. |
+| `restart_required` | An applied fix needs a restart. Checks waiting for that restart have `restart_pending` set to true. After an interrupt, read `error.details` even if `restart_required` is false. |
 
 ## The gateway
 
@@ -539,9 +548,9 @@ Go reuses the result of an earlier run when nothing has changed, and marks it `(
 
 Every pull request runs `go vet ./...` and `go test -count=1 ./...` on a Linux runner hosted by GitHub; see [.github/workflows/ci.yml](.github/workflows/ci.yml). `-count=1` makes Go run every test, whatever it has cached.
 
-### Test setup in a Linux terminal
+### Test terminal input and Ctrl-C on Linux
 
-The [terminal test](internal/cli/terminal_linux_test.go) checks that typing `y` before the question cannot approve a fix. It also checks that setup refuses if it cannot clear pending input. The test uses a Linux pseudo-terminal. If `/dev/ptmx` cannot be opened, Go skips the test unless `CI` is true (for example, `CI=true` or `CI=1`) or `GITHUB_ACTIONS=true`. In those environments, a missing terminal fails the test.
+The [terminal test](internal/cli/terminal_linux_test.go) checks that typing `y` before the question cannot approve a fix. It also checks that setup refuses if it cannot clear pending input. The test uses a Linux pseudo-terminal. If `/dev/ptmx` cannot be opened, the test skips itself unless `CI` is true (for example, `CI=true` or `CI=1`) or `GITHUB_ACTIONS=true`. In those environments, a missing terminal fails the test.
 
 ```sh
 go test -count=1 -v -run '^TestSetupDiscardsInputBeforeAsking$' ./internal/cli

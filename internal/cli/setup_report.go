@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
@@ -52,6 +53,28 @@ func (p setupPlan) complete(observed setupInspection, applyErr error, format out
 		return report, reportGuidance(format, err, next)
 	}
 	return report, nil
+}
+
+func (p setupPlan) hasNewRepair(inspection setupInspection) bool {
+	for _, group := range inspection.groups() {
+		for _, finding := range group.findings {
+			if !finding.availableRepair() {
+				continue
+			}
+			alreadyApplied := slices.ContainsFunc(p.Steps, func(step setupStep) bool {
+				return step.Outcome == fixApplied && step.Shared == group.shared && step.matchesFix(finding)
+			})
+			if !alreadyApplied {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (step setupStep) matchesFix(finding prerequisiteFinding) bool {
+	return step.Check == finding.Name && step.Fix == finding.Fix &&
+		(finding.repair == nil || step.Source == finding.repair.Source)
 }
 
 // Only a matching unmet prerequisite can be waiting for a restart.

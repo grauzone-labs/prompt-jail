@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"runtime"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -15,26 +14,10 @@ import (
 const setupJSONReference = `
 JSON fields for scripts:
 
-A JSON report includes "backend", "plan" and "backend_checks_available".
-The last field is false when only shared checks ran. Each plan step has
-"check", "fix", "shared", "automatic", "requires_admin" and
-"requires_restart". Automatic steps also give a "source".
-
-Without --dry-run, "shared" and "checks" give the final workstation and
-backend results. Each has "name", "reason", "fix" and a "status" of "ok",
-"missing", "outdated" or "error". During the initial checks, an interrupt
-returns only "error". Once setup starts applying fixes, an interrupt
-sets both lists to null because there is no final inspection.
-If automatic fixes ran, each step records its "outcome" as "applied",
-"manual", "failed", "interrupted" or "skipped". An interrupted automatic
-fix may have changed the workstation.
-
-"restart_required" means an applied fix needs the workstation to restart.
-A check waiting for that restart has "restart_pending" set to true.
-After an interrupt, check "error.details" for errors from automatic fixes
-and possible restart requirements even when "restart_required" is false.
-"check_errors" lists initial checks with "status": "error". Each entry has
-the same fields as a doctor check and a "shared" flag.
+The report includes "backend" and "plan". If "backend_checks_available"
+is false, only shared checks ran. After an interrupt during fixes, "shared"
+and "checks" are null. See "Setup output for scripts" in the README for
+all fields and restart warnings.
 `
 
 func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, preparePrompt promptPreparation) *cobra.Command {
@@ -43,41 +26,24 @@ func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, prep
 	cmd := showsDryRun(&cobra.Command{
 		Use:   "setup [options]",
 		Short: "Preview and apply fixes for a backend's prerequisites",
-		Long: `Preview and apply fixes for a backend and the workstation prerequisites
-shared by all backends. The plan lists the fixes, their sources, and whether
-they need administrator rights or a restart. It also lists manual steps.` + setupDefaultsHelp(registry.backends) + registry.noChecksHelp() + `
-
-Use --dry-run to print the plan and exit 0 without making changes, even
-when a prerequisite is unmet. The dry run exits 1 if a check reports ERROR
-or no checks are available.
-
-In text mode, setup shows the plan on stderr before applying fixes.
-Wait for the question before answering. Setup discards earlier input.
+		Long: `Use --dry-run to preview fixes for the backend and shared workstation
+prerequisites. Run setup without --dry-run to review and apply the plan.
+Wait for the question. Setup discards earlier input.
 If setup cannot read your answer, it applies no fixes.
-Pass --yes to skip the question.
+Use --yes to apply without asking. JSON mode requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + registry.noChecksHelp() + `
 
-With --output json, setup never prompts. Use --dry-run to review the plan
-or --yes to apply it. Choose one even if you expect no fixes. The JSON
-report includes the plan.
+A failed fix stops later fixes. Unless interrupted, setup rechecks after
+attempting fixes. Setup exits 0 if all checks pass or only a restart remains.
+A dry run also exits 0 for missing or outdated prerequisites. No checks,
+a check error, a failed fix, an unmet requirement after setup or missing
+or declined confirmation cause exit 1.
 
-Unless interrupted, setup rechecks prerequisites after attempting fixes.
-A failed fix stops later fixes. Setup exits 1 if no checks are available,
-a check reports ERROR, a fix fails, a prerequisite still needs a fix, or
-confirmation is missing or declined. Setup exits 0 if all checks pass or
-the only remaining step is a restart after an applied fix.
-In text mode, checks that report ERROR appear under "Checks without a result".
-
-Ctrl-C during the initial checks or confirmation stops setup before it
-applies any fixes. Once setup starts applying fixes, Ctrl-C asks the
-running automatic fix to stop. Setup skips later automatic fixes and
-reports each step's outcome without checking again. If a recheck is
-already running, setup discards its partial results.
-
-Setup exits 130 after Ctrl-C and 143 after SIGTERM. On Windows, Ctrl-Break
-also gives 130. A second signal forces prompt-jail to exit and can cut off
-the report. An installer may keep running. Wait for it to finish,
-then run "prompt-jail setup --backend <name> --dry-run" to see what
-remains. Replace <name> with the backend you were setting up.` + backendNamesHelp(registry.backends),
+Press Ctrl-C before confirmation to cancel without applying fixes. During
+a fix, Ctrl-C asks it to stop. Setup skips later fixes and reports each step
+without rechecking. It discards any unfinished recheck. Ctrl-C exits 130,
+as does Ctrl-Break on Windows. SIGTERM exits 143. A second signal forces
+exit and can cut off the report. An installer may keep running. Wait for
+it to finish, then preview again with the same backend and --dry-run.` + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
@@ -138,6 +104,9 @@ func defaultSetupBackend(backends []backendRegistration, operatingSystem string)
 func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globalOptions, selected backendRegistration, yes bool, preparePrompt promptPreparation) error {
 	ctx := cmd.Context()
 	if options.output == formatJSON && !yes && !options.dryRun {
+		if len(registry.shared) == 0 && len(selected.Prerequisites) == 0 {
+			return confirmationRequired(fmt.Sprintf("setup in JSON mode requires --dry-run or --yes. This version has no checks for %s, so there is no plan to preview", selected.Name))
+		}
 		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 	}
 	onInterrupt(ctx, interruptBeforeApply(selected.Name), "")
@@ -246,28 +215,6 @@ func (p setupPlan) hasAutomaticSteps() bool {
 		}
 	}
 	return false
-}
-
-func (p setupPlan) hasNewRepair(inspection setupInspection) bool {
-	for _, group := range inspection.groups() {
-		for _, finding := range group.findings {
-			if !finding.availableRepair() {
-				continue
-			}
-			alreadyApplied := slices.ContainsFunc(p.Steps, func(step setupStep) bool {
-				return step.Outcome == fixApplied && step.Shared == group.shared && step.matchesFix(finding)
-			})
-			if !alreadyApplied {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (step setupStep) matchesFix(finding prerequisiteFinding) bool {
-	return step.Check == finding.Name && step.Fix == finding.Fix &&
-		(finding.repair == nil || step.Source == finding.repair.Source)
 }
 
 type setupInspection struct {

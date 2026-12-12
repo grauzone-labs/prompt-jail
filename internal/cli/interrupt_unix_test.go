@@ -47,7 +47,7 @@ type interruptScenario struct {
 // root, run the single and double Ctrl-C cases with the following command.
 // go test -count=1 -v -run '^TestInterrupt$/^setup-(twice-)?text$' ./internal/cli
 //
-// For the manual runs in the README's "Test setup in a Linux terminal"
+// For the manual runs in the README's "Test terminal input and Ctrl-C on Linux"
 // section, the fake repair waits for keystrokes instead of signalling itself.
 //
 // Signal only a subprocess. A missing handler or a forced exit must not

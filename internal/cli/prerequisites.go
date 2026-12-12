@@ -65,17 +65,17 @@ func (registry prerequisiteRegistry) noChecksHelp() string {
 			return ""
 		}
 	}
-	return `
+	var help strings.Builder
+	help.WriteString(`
 
 This version has no workstation or backend checks, so readiness is unknown
-for every backend. Neither doctor nor setup can verify your workstation.
-See the official documentation for your backend.
-  Podman installation
-    https://podman.io/docs/installation
-  WSL Containers
-    https://learn.microsoft.com/en-us/windows/wsl/wsl-container
-  Proxmox VE system requirements
-    https://www.proxmox.com/en/products/proxmox-virtual-environment/requirements`
+for every backend. For installation help, see the official documentation.`)
+	for _, b := range registry.backends {
+		if b.DocumentationURL != "" {
+			fmt.Fprintf(&help, "\n  %s\n    %s", terminal.Line(b.Description), terminal.Line(b.DocumentationURL))
+		}
+	}
+	return help.String()
 }
 
 // inspect returns one backend report per selection, in the same order,

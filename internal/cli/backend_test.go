@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `No prerequisite checks. Run "prompt-jail doctor --help".
+const noDoctorChecksHint = `This version has no checks. Run "prompt-jail doctor --help".
 `
 
 // These backends are made up, so that the list also shows what the
