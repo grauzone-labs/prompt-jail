@@ -53,6 +53,15 @@ type service struct {
 	status status
 	// run is the running process of the service, or nil.
 	run *run
+	// Concurrent starts share one set of checks and one result, even if
+	// the service exits before both callers get their answers.
+	preparing *startAttempt
+}
+
+type startAttempt struct {
+	done   chan struct{}
+	result status
+	err    error
 }
 
 // run is one run of a service: its process from the start until the helper
@@ -82,8 +91,8 @@ type run struct {
 // from Go: when starting a process fails half-way, Go itself waits for the
 // end of the process it had begun, inside os.StartProcess.
 //
-// While holding the lock, the helper may look up accounts and check program
-// paths. It must not wait for the output reader or for the service to run.
+// Account and program checks run outside the lock. The helper must not
+// wait for the output reader or for the service to run under the lock.
 // Log lines go to a sink that never waits (output.go), and processes start
 // through a launcher before switching to the service's user (launch.go).
 //
@@ -93,7 +102,8 @@ type run struct {
 // but services starts processes so far; before other code does, it needs a
 // way to register a process here, as startLocked does for a service.
 type services struct {
-	mu sync.Mutex
+	mu           sync.Mutex
+	checkProgram func(string) error
 	// declared are the services in the order of the services file.
 	declared []*service
 	// running maps the process ID of every running service to the service.
@@ -112,10 +122,11 @@ type services struct {
 
 func newServices(declarations []declaration, stopTimeout time.Duration, output [2]*os.File, log func(string, ...any)) *services {
 	s := &services{
-		running:     map[int]*service{},
-		stopTimeout: stopTimeout,
-		output:      output,
-		log:         log,
+		checkProgram: checkProgram,
+		running:      map[int]*service{},
+		stopTimeout:  stopTimeout,
+		output:       output,
+		log:          log,
 	}
 	for _, declared := range declarations {
 		s.declared = append(s.declared, &service{
@@ -134,7 +145,7 @@ var errUnknownService = errors.New("no such service")
 // helper is shutting down.
 var errShuttingDown = errors.New("the helper is shutting down")
 
-// find returns the declared service of that name. The caller holds the lock.
+// find returns the declared service of that name. Declarations never change.
 func (s *services) find(name string) (*service, error) {
 	for _, service := range s.declared {
 		if service.Name == name {
@@ -144,43 +155,55 @@ func (s *services) find(name string) (*service, error) {
 	return nil, errUnknownService
 }
 
-// startDeclared starts one service during initial startup. The caller can
-// check for signals before starting the next service, even if this one failed.
-func (s *services) startDeclared(index int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.startLocked(s.declared[index])
+// start starts the service of that name, unless it runs already.
+func (s *services) start(name string) (status, error) {
+	service, err := s.find(name)
+	if err != nil {
+		return status{}, err
+	}
+	return s.startService(service)
 }
 
-// start starts the service of that name, unless it runs already, and
-// returns its state. If the service is stopping, start waits for it to
-// end before trying again. During shutdown, start returns errShuttingDown.
-func (s *services) start(name string) (status, error) {
+// startService is shared by initial startup and management requests.
+func (s *services) startService(service *service) (status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for {
-		s.mu.Lock()
-		service, err := s.find(name)
-		if err != nil {
-			s.mu.Unlock()
-			return status{}, err
-		}
 		if s.closing.Load() {
-			s.mu.Unlock()
 			return status{}, errShuttingDown
 		}
 		if stopping := service.run; stopping != nil && stopping.stopRequested {
 			s.mu.Unlock()
 			<-stopping.ended
+			s.mu.Lock()
 			continue
 		}
 		if service.run != nil {
-			running := service.status
-			s.mu.Unlock()
-			return running, nil
+			return service.status, nil
 		}
-		err = s.startLocked(service)
-		started := service.status
+		if pending := service.preparing; pending != nil {
+			s.mu.Unlock()
+			<-pending.done
+			s.mu.Lock()
+			return pending.result, pending.err
+		}
+
+		// Reserve the start before dropping the lock. No other request can
+		// launch this service while its checks are in progress.
+		attempt := &startAttempt{done: make(chan struct{})}
+		service.preparing = attempt
 		s.mu.Unlock()
-		return started, err
+		process, err := prepareProcess(service.declaration, s.checkProgram)
+		s.mu.Lock()
+		service.preparing = nil
+		defer close(attempt.done)
+		if s.closing.Load() {
+			attempt.err = errShuttingDown
+		} else {
+			attempt.err = s.startLocked(service, process, err)
+			attempt.result = service.status
+		}
+		return attempt.result, attempt.err
 	}
 }
 
@@ -190,8 +213,11 @@ func (s *services) start(name string) (status, error) {
 // A service runs from here on, although its process is still the launcher.
 // If the launcher cannot turn into the program, cleanUpOne finds out and
 // reports the service as failed.
-func (s *services) startLocked(service *service) error {
-	process, err := startProcess(service.declaration, s.output)
+func (s *services) startLocked(service *service, prepared preparedProcess, err error) error {
+	var process started
+	if err == nil {
+		process, err = prepared.startProcess(s.output)
+	}
 	if err != nil {
 		service.status = status{Name: service.Name, State: stateFailed, Error: err.Error()}
 		s.log("service %q could not be started: %v", service.Name, err)

@@ -221,7 +221,7 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 			case receivedSignal = <-received:
 			default:
 				if next < len(declarations) {
-					supervised.startDeclared(next)
+					supervised.startService(supervised.declared[next])
 					next++
 				} else {
 					starting = false
