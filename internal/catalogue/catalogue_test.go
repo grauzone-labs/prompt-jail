@@ -40,7 +40,7 @@ func TestCatalogueEntryPreservesDefinitionAndCompanionBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	revision, err := parse(document, Embedded)
+	revision, err := parse(document)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestCatalogueEntryPreservesDefinitionAndCompanionBytes(t *testing.T) {
 	if got := fmt.Sprintf("%x", entry.Digest()); got != wantDigest {
 		t.Errorf("entry digest = %s, want %s", got, wantDigest)
 	}
-	changed, err := parse(bytes.Replace(document, []byte("AP8K"), []byte("AP8L"), 1), Embedded)
+	changed, err := parse(bytes.Replace(document, []byte("AP8K"), []byte("AP8L"), 1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ hosts:
 	if err != nil {
 		t.Fatal(err)
 	}
-	revision, err := parse(document, Remote)
+	revision, err := parse(document)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,8 +133,27 @@ func (f catalogueRoundTrip) RoundTrip(req *http.Request) (*http.Response, error)
 	return f(req)
 }
 
-func testClient(address string, transport http.RoundTripper) client {
-	return client{address: address, publicKey: sourcePublicKey, baseline: baseline, transport: transport}
+func testClient(serverURL string, transport http.RoundTripper) client {
+	return client{serverURL: serverURL, publicKey: sourcePublicKey, baseline: baseline, transport: transport}
+}
+
+func TestCatalogueRejectsInvalidBuildSettingsEvenOffline(t *testing.T) {
+	for _, tc := range []struct {
+		serverURL string
+		key       string
+		want      string
+	}{
+		{"", sourcePublicKey, "catalogue server URL"},
+		{"https://catalogue.invalid/", "", "public key"},
+		{"http://catalogue.invalid/", sourcePublicKey, "catalogue server URL"},
+		{"https://user@catalogue.invalid/", sourcePublicKey, "catalogue server URL"},
+		{"https://catalogue.invalid/#fragment", sourcePublicKey, "catalogue server URL"},
+	} {
+		c := client{serverURL: tc.serverURL, publicKey: tc.key, baseline: baseline, offline: true}
+		if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("load with URL %q returned %v, want an error about %s", tc.serverURL, err, tc.want)
+		}
+	}
 }
 
 func TestCatalogueCancellationDoesNotSuggestRetry(t *testing.T) {
@@ -153,7 +172,7 @@ func TestCatalogueConnectionClosedBeforeHeaders(t *testing.T) {
 	c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
 		return nil, io.EOF
 	}))
-	if _, err := c.load(t.Context()); !errors.Is(err, ErrConnection) || !strings.Contains(err.Error(), "before the response headers") {
+	if _, err := c.load(t.Context()); !errors.Is(err, ErrConnection) || !strings.Contains(err.Error(), "before the server replied") {
 		t.Fatalf("got %v, want a failed connection without fallback", err)
 	}
 }
@@ -163,8 +182,8 @@ func TestCatalogueDNSFailure(t *testing.T) {
 		return nil, &net.DNSError{Err: "no such host", Name: req.URL.Hostname()}
 	}))
 	revision, err := c.load(t.Context())
-	if err != nil || revision.Source != Embedded {
-		t.Fatalf("got source %q, error %v, want the baseline", revision.Source, err)
+	if err != nil || revision.Source() != Fallback {
+		t.Fatalf("got source %q, error %v, want the baseline", revision.Source(), err)
 	}
 }
 
@@ -201,8 +220,8 @@ func TestCatalogueSlowBody(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(&slowBody{ctx: req.Context()})}, nil
 		}))
 		revision, err := c.load(t.Context())
-		if err != nil || revision.Source != Remote {
-			t.Fatalf("got source %q, error %v, want the verified download", revision.Source, err)
+		if err != nil || revision.Source() != Remote {
+			t.Fatalf("got source %q, error %v, want the verified download", revision.Source(), err)
 		}
 	})
 }
@@ -229,8 +248,8 @@ func TestCatalogueRequestDeadline(t *testing.T) {
 					t.Fatalf("deadline after %v, want %v", elapsed, want)
 				}
 				if phase == "before headers" {
-					if err != nil || revision.Source != Embedded {
-						t.Fatalf("got source %q, error %v, want the baseline", revision.Source, err)
+					if err != nil || revision.Source() != Fallback {
+						t.Fatalf("got source %q, error %v, want the baseline", revision.Source(), err)
 					}
 				} else if err == nil || !strings.Contains(err.Error(), "complete catalogue response") {
 					t.Fatalf("got %v, want an incomplete response error", err)
@@ -240,7 +259,7 @@ func TestCatalogueRequestDeadline(t *testing.T) {
 	}
 }
 
-func TestCatalogueServerStatus(t *testing.T) {
+func TestCatalogueFallsBackOnlyOnServerErrors(t *testing.T) {
 	for _, status := range []int{302, 401, 403, 404, 429, 500, 502, 503, 504} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -253,8 +272,8 @@ func TestCatalogueServerStatus(t *testing.T) {
 			c := testClient(server.URL, server.Client().Transport)
 			revision, err := c.load(t.Context())
 			if status >= 500 {
-				if err != nil || revision.Source != Embedded || !revision.Fallback {
-					t.Fatalf("HTTP %d: source %q, fallback %v, error %v, want the baseline", status, revision.Source, revision.Fallback, err)
+				if err != nil || revision.Source() != Fallback {
+					t.Fatalf("HTTP %d: source %q, error %v, want the baseline", status, revision.Source(), err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("HTTP %d", status)) {
 				t.Fatalf("got %v, want HTTP %d error", err, status)
@@ -263,7 +282,7 @@ func TestCatalogueServerStatus(t *testing.T) {
 	}
 }
 
-func TestProxyFailures(t *testing.T) {
+func TestCatalogueFallsBackOnProxyOutagesButRejectsDenials(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		status  int
@@ -299,8 +318,8 @@ func TestProxyFailures(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || revision.Source != Embedded {
-				t.Fatalf("got source %q, error %v, want the baseline", revision.Source, err)
+			if err != nil || revision.Source() != Fallback {
+				t.Fatalf("got source %q, error %v, want the baseline", revision.Source(), err)
 			}
 		})
 	}
@@ -321,7 +340,7 @@ func TestCatalogueRejectsAmbiguousDocuments(t *testing.T) {
 		{"duplicate component", `{"schema":1,"version":1,"definitions":[` + entry + "," + entry + "]}", "more than once"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := parse([]byte(tc.document), Remote); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := parse([]byte(tc.document)); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error containing %q", err, tc.want)
 			}
 		})

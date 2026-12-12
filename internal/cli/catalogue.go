@@ -16,9 +16,11 @@ import (
 
 func newAgentCommand(options *globalOptions) *cobra.Command {
 	cmd := commandGroup(&cobra.Command{
-		Use:     "agent [command] [options]",
-		Short:   "Commands about AI coding agents",
-		Long:    "An agent is an AI coding program that runs in a sandbox.",
+		Use:   "agent [command] [options]",
+		Short: "Commands about AI coding agents",
+		Long: `An agent is an AI coding program that runs in a sandbox.
+
+Use agent list --available to see the catalogue. This command does not list installed agents.`,
 		Example: "  prompt-jail agent list --available",
 	})
 	list := newCatalogueListCommand(options, definition.KindAgent, "list --available")
@@ -29,7 +31,7 @@ func newAgentCommand(options *globalOptions) *cobra.Command {
 			return err
 		}
 		if !available {
-			return newUsageError(cmd, "agent list requires --available to list agents in the catalogue")
+			return newUsageError(cmd, "agent list requires --available because it currently lists only catalogue entries")
 		}
 		return nil
 	}
@@ -66,7 +68,8 @@ server use the baseline directly.
 
 Certificate errors, redirects, HTTP 4xx responses and failed verification
 stop the command with exit code 1. Use --offline to skip the download
-and list the verified embedded baseline.
+and list the verified embedded baseline. See docs/catalogue.md for the
+full list of download and proxy outcomes.
 
 With --output json, the result has "source", "catalogue_version",
 "fallback" and "%ss". Only an automatic fallback sets "fallback" to true.`, kind, kind, kind),
@@ -76,7 +79,7 @@ With --output json, the result has "source", "catalogue_version",
 			if err != nil {
 				return catalogueError(err)
 			}
-			if revision.Fallback {
+			if revision.Source() == catalogue.Fallback {
 				printWarning(cmd.ErrOrStderr(), "the catalogue server is unavailable. Using the embedded baseline, which may be out of date.")
 			}
 			return options.print(cmd.OutOrStdout(), newCatalogueListResult(kind, revision))
@@ -110,8 +113,6 @@ type listedComponent struct {
 
 type catalogueListResult struct {
 	source     catalogue.Source
-	fallback   bool
-	noServer   bool
 	version    uint64
 	kind       definition.Kind
 	components []listedComponent
@@ -119,8 +120,7 @@ type catalogueListResult struct {
 
 func newCatalogueListResult(kind definition.Kind, revision catalogue.Revision) catalogueListResult {
 	r := catalogueListResult{
-		source: revision.Source, version: revision.Version,
-		fallback: revision.Fallback, noServer: revision.NoServer, kind: kind,
+		source: revision.Source(), version: revision.Version(), kind: kind,
 	}
 	for _, item := range revision.List(kind) {
 		r.components = append(r.components, listedComponent(item))
@@ -131,15 +131,19 @@ func newCatalogueListResult(kind definition.Kind, revision catalogue.Revision) c
 // MarshalJSON names the list after its kind ("agents" or "modules").
 // JSON v2 writes an empty slice as [], including for an empty baseline.
 func (r catalogueListResult) MarshalJSON() ([]byte, error) {
+	source := "embedded"
+	if r.source == catalogue.Remote {
+		source = "remote"
+	}
 	return json.Marshal(struct {
-		Source           catalogue.Source             `json:"source"`
+		Source           string                       `json:"source"`
 		CatalogueVersion uint64                       `json:"catalogue_version"`
 		Fallback         bool                         `json:"fallback"`
 		List             map[string][]listedComponent `json:",embed"`
 	}{
-		Source:           r.source,
+		Source:           source,
 		CatalogueVersion: r.version,
-		Fallback:         r.fallback,
+		Fallback:         r.source == catalogue.Fallback,
 		List:             map[string][]listedComponent{string(r.kind) + "s": r.components},
 	})
 }
@@ -147,13 +151,13 @@ func (r catalogueListResult) MarshalJSON() ([]byte, error) {
 func (r catalogueListResult) text() string {
 	var b strings.Builder
 	source := "verified download from the catalogue server"
-	if r.source == catalogue.Embedded {
+	if r.source != catalogue.Remote {
 		source = "embedded baseline"
 	}
 	fmt.Fprintf(&b, "Catalogue version %d (%s)\n\n", r.version, source)
 	if len(r.components) == 0 {
 		fmt.Fprintf(&b, "No %ss in this catalogue.", r.kind)
-		if r.noServer {
+		if r.source == catalogue.Unconfigured {
 			b.WriteString("\nThis build has no catalogue server configured and lists only the embedded baseline.")
 		}
 		return b.String()

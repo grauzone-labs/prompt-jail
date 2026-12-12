@@ -16,7 +16,7 @@ import (
 // Release builds stamp these with the catalogue server URL and the
 // base64-encoded DER public key. An unstamped build has only the baseline.
 var (
-	releaseURL       string
+	releaseServerURL string
 	releasePublicKey string
 )
 
@@ -27,16 +27,16 @@ const (
 )
 
 // ErrConnection is a connection failure that does not indicate an outage.
-var ErrConnection = errors.New("the catalogue connection failed before the response headers arrived")
+var ErrConnection = errors.New("the catalogue connection failed before the server replied")
 
 var errUnavailable = errors.New("catalogue server is unavailable")
 
 func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, error) {
 	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, c.address, nil)
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, c.serverURL, nil)
 	if err != nil {
-		return Revision{}, errors.New("catalogue endpoint is invalid")
+		return Revision{}, errors.New("catalogue server URL is invalid")
 	}
 	request.Header.Set("Accept", "application/json")
 	transport := c.transport
@@ -84,7 +84,7 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 	if err != nil {
 		return Revision{}, errors.New("could not read the complete catalogue response")
 	}
-	return verifyAndParse(body, key, Remote)
+	return verifyAndParse(body, key)
 }
 
 func newTransport() *http.Transport {
@@ -128,10 +128,10 @@ func unreachable(err error) bool {
 	return false
 }
 
-func checkEndpoint(address string) error {
-	endpoint, err := url.Parse(address)
+func checkServerURL(serverURL string) error {
+	endpoint, err := url.Parse(serverURL)
 	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" {
-		return errors.New("catalogue endpoint must be an HTTPS URL without user information or a fragment")
+		return errors.New("catalogue server URL must use HTTPS without user information or a fragment")
 	}
 	return nil
 }

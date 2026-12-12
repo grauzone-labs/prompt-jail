@@ -20,21 +20,25 @@ import (
 type Source string
 
 const (
-	Embedded Source = "embedded"
-	Remote   Source = "remote"
+	Remote       Source = "remote"       // A verified download.
+	Offline      Source = "offline"      // The caller disabled downloads.
+	Unconfigured Source = "unconfigured" // The build has no catalogue server.
+	Fallback     Source = "fallback"     // The catalogue server was unavailable.
 )
 
 // Revision holds one verified catalogue revision.
 type Revision struct {
-	Version uint64
-	Source  Source
-	// Fallback is true only when an attempted download was unavailable.
-	Fallback bool
-	// NoServer records that the build contains only the embedded baseline.
-	NoServer bool
-	entries  []Entry
-	digest   [sha256.Size]byte
+	version uint64
+	source  Source
+	entries []Entry
+	digest  [sha256.Size]byte
 }
+
+// Source reports how Load obtained this revision.
+func (r Revision) Source() Source { return r.source }
+
+// Version returns the version in the signed document.
+func (r Revision) Version() uint64 { return r.version }
 
 // List returns the summaries for kind sorted by component name.
 func (r Revision) List(kind definition.Kind) []Summary {
@@ -92,7 +96,7 @@ func documentError(err error) error {
 	return errors.New("catalogue document is not valid JSON")
 }
 
-func parse(data []byte, source Source) (Revision, error) {
+func parse(data []byte) (Revision, error) {
 	var document struct {
 		Schema      uint64               `json:"schema"`
 		Version     uint64               `json:"version"`
@@ -105,7 +109,7 @@ func parse(data []byte, source Source) (Revision, error) {
 		return Revision{}, errors.New("catalogue must use schema 1 and contain a positive version and a definitions array")
 	}
 
-	revision := Revision{Version: document.Version, Source: source}
+	revision := Revision{version: document.Version}
 	type component struct {
 		kind definition.Kind
 		name string

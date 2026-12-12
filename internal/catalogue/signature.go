@@ -34,7 +34,7 @@ type signedCatalogue struct {
 	} `json:"bundle"`
 }
 
-func verifyAndParse(body []byte, key *ecdsa.PublicKey, source Source) (Revision, error) {
+func verifyAndParse(body []byte, key *ecdsa.PublicKey) (Revision, error) {
 	if len(body) > maxDownload {
 		return Revision{}, errors.New("signed catalogue exceeds the 16 MiB limit")
 	}
@@ -47,7 +47,7 @@ func verifyAndParse(body []byte, key *ecdsa.PublicKey, source Source) (Revision,
 	if err != nil {
 		return Revision{}, err
 	}
-	revision, err := parse(signed.Catalogue, source)
+	revision, err := parse(signed.Catalogue)
 	if err != nil {
 		return Revision{}, err
 	}

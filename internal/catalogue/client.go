@@ -29,12 +29,12 @@ type Options struct {
 // fetch the catalogue over HTTPS. Both use the same pinned public key.
 // Offline mode skips the request and still verifies the baseline.
 func Load(ctx context.Context, options Options) (Revision, error) {
-	c := client{address: releaseURL, publicKey: releasePublicKey, baseline: baseline, offline: options.Offline}
+	c := client{serverURL: releaseServerURL, publicKey: releasePublicKey, baseline: baseline, offline: options.Offline}
 	return c.load(ctx)
 }
 
 type client struct {
-	address   string
+	serverURL string
 	publicKey string
 	baseline  []byte
 	offline   bool
@@ -42,21 +42,25 @@ type client struct {
 }
 
 func (c client) load(ctx context.Context) (Revision, error) {
-	if c.address == "" && c.publicKey == "" {
+	if c.serverURL == "" && c.publicKey == "" {
 		c.publicKey = sourcePublicKey
-	} else if err := checkEndpoint(c.address); err != nil {
+	} else if err := checkServerURL(c.serverURL); err != nil {
 		return Revision{}, err
 	}
 	key, err := parsePublicKey(c.publicKey)
 	if err != nil {
 		return Revision{}, err
 	}
-	embedded, err := verifyAndParse(c.baseline, key, Embedded)
+	embedded, err := verifyAndParse(c.baseline, key)
 	if err != nil {
 		return Revision{}, fmt.Errorf("invalid embedded baseline: %w", err)
 	}
-	embedded.NoServer = c.address == ""
-	if c.offline || embedded.NoServer {
+	if c.serverURL == "" {
+		embedded.source = Unconfigured
+		return embedded, nil
+	}
+	if c.offline {
+		embedded.source = Offline
 		return embedded, nil
 	}
 	remote, err := c.fetch(ctx, key)
@@ -64,7 +68,7 @@ func (c client) load(ctx context.Context) (Revision, error) {
 		return Revision{}, ctx.Err()
 	}
 	if errors.Is(err, errUnavailable) {
-		embedded.Fallback = true
+		embedded.source = Fallback
 		return embedded, nil
 	}
 	if err == nil {
@@ -73,15 +77,16 @@ func (c client) load(ctx context.Context) (Revision, error) {
 	if err != nil {
 		return Revision{}, fmt.Errorf("%w: %w", ErrRemote, err)
 	}
+	remote.source = Remote
 	return remote, nil
 }
 
 func checkVersion(remote, embedded Revision) error {
-	if remote.Version < embedded.Version {
-		return fmt.Errorf("downloaded catalogue version %d is older than embedded version %d", remote.Version, embedded.Version)
+	if remote.version < embedded.version {
+		return fmt.Errorf("downloaded catalogue version %d is older than embedded version %d", remote.version, embedded.version)
 	}
-	if remote.Version == embedded.Version && remote.digest != embedded.digest {
-		return fmt.Errorf("downloaded catalogue differs from the embedded baseline at version %d", embedded.Version)
+	if remote.version == embedded.version && remote.digest != embedded.digest {
+		return fmt.Errorf("downloaded catalogue differs from the embedded baseline at version %d", embedded.version)
 	}
 	return nil
 }

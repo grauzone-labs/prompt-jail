@@ -20,7 +20,7 @@ import (
 	"testing"
 )
 
-func TestCatalogueGuideJSON(t *testing.T) {
+func TestCatalogueGuideMatchesJSONOutput(t *testing.T) {
 	blocks := guideBlocks(t, filepath.Join(repositoryRoot, "docs", "catalogue.md"), "json")
 	if len(blocks) != 1 {
 		t.Fatalf("got %d JSON examples, want one", len(blocks))
@@ -67,7 +67,7 @@ func TestAgentListRequiresAvailable(t *testing.T) {
 	}
 }
 
-func TestConfiguredCatalogue(t *testing.T) {
+func TestConfiguredCatalogueListsOnlyVerifiedDefinitions(t *testing.T) {
 	// These tests use run with a configured binary because promptJail
 	// uses the source baseline and has no catalogue server.
 	fixture := newCatalogueFixture(t)
@@ -115,7 +115,8 @@ func (fixture *catalogueFixture) listVerified(t *testing.T) {
 	}
 	wantItems := []string{
 		`[{"name":"test-agent","version":"2.4","description":"An agent in the catalogue fixture"}]`,
-		`[{"name":"test-module","version":"1.0","description":"A module in the catalogue fixture"}]`,
+		`[{"name":"alpha","version":"2","description":"First module"},` +
+			`{"name":"test-module","version":"1.0","description":"A module in the catalogue fixture"}]`,
 	}
 	for i, tc := range catalogueListCommands {
 		out := run(t, fixture.buildDir, "prompt-jail", tc.args...)
@@ -150,7 +151,8 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 			`  - pip:\n      package: ruff\n      version: '0.6.9'\n      lockfile: requirements.txt\n` +
 			`  - files:\n      - from: files/example.conf\n        to: /etc/example.conf\n",` +
 			`"files":{"package-lock.json":"e30K","requirements.txt":"cnVmZj09MC42LjkK","files/example.conf":"AAEC"}},` +
-			`{"yaml":"schema: 1\nkind: agent\nname: test-agent\nversion: '2.4'\ndescription: An agent in the catalogue fixture\n"}]}`),
+			`{"yaml":"schema: 1\nkind: agent\nname: test-agent\nversion: '2.4'\ndescription: An agent in the catalogue fixture\n"},` +
+			`{"yaml":"schema: 1\nkind: module\nname: alpha\nversion: '2'\ndescription: First module\n"}]}`),
 	}
 	fixture.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fixture.requests.Add(1)
@@ -177,7 +179,7 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 		t.Fatal(err)
 	}
 	const pkg = "github.com/grauzone-labs/prompt-jail/internal/catalogue."
-	flags := "-X " + pkg + "releaseURL=" + fixture.server.URL + "/catalogue.json" +
+	flags := "-X " + pkg + "releaseServerURL=" + fixture.server.URL + "/catalogue.json" +
 		" -X " + pkg + "releasePublicKey=" + base64.StdEncoding.EncodeToString(publicKey)
 	// Exercise the release build with a signed, non-empty baseline. Its
 	// definitions differ from the remote ones so a fallback is visible.
