@@ -298,6 +298,28 @@ func TestAccessBoundsIdleConnections(t *testing.T) {
 	}
 }
 
+func TestAccessReloadNamesChangedEndpointFields(t *testing.T) {
+	config := testConfig()
+	config.UserFacingSSHPort = 2222
+	server, err := newServer(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(next Config, fields string) {
+		t.Helper()
+		want := "cannot change " + fields + " while the access listener is open. Restart the gateway to apply the change"
+		if err := server.Update(next); err == nil || err.Error() != want {
+			t.Errorf("reload error = %v, want %q", err, want)
+		}
+	}
+	next := testConfig() // The replacement file omits the original port.
+	next.UserFacingSSH = true
+	check(next, "user_facing_ssh_port")
+	next.Listen = netip.MustParseAddrPort("127.0.0.4:7000")
+	next.AgentContainer = netip.MustParseAddr("127.0.0.5")
+	check(next, "listen, agent_container, user_facing_ssh_port")
+}
+
 func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -327,7 +349,7 @@ func TestAccessKeepsThePreviousPolicyWhenAnUpdateIsInvalid(t *testing.T) {
 	}
 	rejected.Routes = nil
 	rejected.Listen = netip.MustParseAddrPort("127.0.0.4:0")
-	if err := server.Update(rejected); err == nil || !strings.Contains(err.Error(), "when the access listener opens") {
+	if err := server.Update(rejected); err == nil || !strings.Contains(err.Error(), "cannot change listen while the access listener is open") {
 		t.Errorf("reload with a different listener address = %v, want an explanation of when endpoints are set", err)
 	}
 	rejected = testConfig()
