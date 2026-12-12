@@ -1,12 +1,8 @@
 # Catalogue errors and warnings
 
-When you [list agents or modules](catalogue.md), check whether a list appeared.
-
-- **Warning with a list (exit 0).** You already have the embedded baseline.
-  It may be out of date. See [connection warnings](#connection-warnings).
-- **Error with no list (exit 1).** Retry with `--offline` to see the baseline.
-  If that fails too, see [build errors](#build-errors). Sign in to your network
-  if required before retrying online.
+For a list with a warning, see [connection warnings](#connection-warnings).
+If you got no list, [try offline mode](catalogue.md#troubleshooting-downloads).
+Check [build errors](#build-errors) if offline mode fails too.
 
 Your **CLI provider** distributed your copy of `prompt-jail`. The **catalogue publisher**
 serves the signed revisions. If you don’t know who publishes the signed catalogue,
@@ -24,13 +20,14 @@ network or proxy.
 | Error message excerpt | What to do |
 | --- | --- |
 | `could not complete the exchange with the catalogue server or proxy` | Ask network support to check the connection and proxy settings. If both work, contact the catalogue publisher. |
-| `could not verify the TLS certificate for the catalogue connection` | Ask network support to check the certificate if retrying fails. |
+| `could not verify the TLS certificate for the catalogue connection` | Sign in to your network if required. If retrying fails, ask network support to check the certificate. |
 | `catalogue server returned HTTP 301`, `HTTP 302`, `HTTP 303`, `HTTP 307` or `HTTP 308` | Ask the catalogue publisher to serve the file without redirecting. |
 | `catalogue server returned HTTP 401` or `catalogue server returned HTTP 403` | Ask the catalogue publisher to allow downloads without sign-in. |
 | `catalogue server returned HTTP 404` | Ask the catalogue publisher to check the URL. |
 | `proxy returned HTTP 403` | Ask network support whether the proxy allows HTTPS connections to the catalogue server. |
 | `proxy returned HTTP 407` | Check your proxy sign-in details and retry. |
 | `HTTP 500`, `HTTP 502`, `HTTP 503` or `HTTP 504` from the server or proxy | Retry later or use `--offline` to see the baseline now. |
+| `catalogue must use schema 1` | Ask the catalogue publisher to supply schema 1 in place of a missing, null or zero value. |
 | `unsupported catalogue schema` | Use `--offline`. Ask your CLI provider for a compatible version or the catalogue publisher for schema 1 at the configured URL. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 
@@ -53,9 +50,8 @@ Include `prompt-jail version` output and the full error. Names and numbers in th
   `signed catalogue exceeds the 16 MiB limit` (after decompression).
 - **Version** — `downloaded catalogue version 1 is older than embedded version 2` or
   `downloaded catalogue differs from the embedded baseline at version 2`.
-- **Required fields** — `catalogue purpose must be prompt-jail/catalogue`,
-  `catalogue must use schema 1` or
-  `catalogue must contain a positive version and a definitions array`.
+- **Required fields** — `catalogue purpose must be prompt-jail/catalogue`
+  or `catalogue must contain a positive version and a definitions array`.
 - **JSON** — `catalogue document` followed by `is not valid JSON`,
   `has invalid JSON at byte offset`, `has an invalid value at byte offset`,
   `has an unknown field at byte offset` or `has a duplicate field at byte offset`.

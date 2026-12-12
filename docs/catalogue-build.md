@@ -1,15 +1,14 @@
 # Building a signed catalogue
 
-[Try a download with Go](#try-a-download-with-go) without setting up a server or keys.
-See the [catalogue guide](catalogue.md) for list commands.
+[List agents and modules](catalogue.md) or [try a download with Go](#try-a-download-with-go)
+without setting up a server or keys.
 
 ## Catalogue document
 
-Use UTF-8 JSON with the purpose and schema below, a positive integer version
-and a definitions array. Unknown fields, duplicate keys and repeated kind/name
-pairs fail. Keep schema 1 at the configured URL. `agent list --available` and
-`module list` reject other schemas even when signed. One option is to serve
-newer schemas at a separate URL.
+Use UTF-8 JSON, the purpose and schema below, a positive integer version
+and a definitions array. Unknown fields, duplicate keys and repeated
+kind/name pairs fail. Keep schema 1 at the configured URL. `agent list --available` and
+`module list` reject other schemas. One option is a separate URL for each schema.
 
 ```json
 {
@@ -33,7 +32,7 @@ contents in standard base64 (`""` for zero bytes). Here `requirements.txt` conta
 
 ## Sign a catalogue and build the CLI
 
-Use Bash on Linux with Go, jq, OpenSSL 3 and Cosign 3.1.6.
+Use Bash on Linux with Go, jq 1.7 (decimal support), OpenSSL 3 and Cosign 3.1.6.
 
 - Set `catalogue_dir` to the absolute path of a private directory outside the repository.
   Save the [catalogue document](#catalogue-document) there as `document.json`.
@@ -41,23 +40,28 @@ Use Bash on Linux with Go, jq, OpenSSL 3 and Cosign 3.1.6.
 - The CLI requires an ECDSA P-256 key. Use a key dedicated to this catalogue.
   Anyone who can sign arbitrary documents with that key can also sign a catalogue.
 
-For a new key, run `cosign generate-key-pair` in a separate empty private directory
+For new keys, run `cosign generate-key-pair` in a separate empty private directory
 outside the repository. Password-protect `cosign.key` and keep it there. For existing
 keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
 
 ### Sign a new revision
 
-Skip signing if you already have the matching `catalogue.json`. Otherwise increase
-the version above all published and shipped versions. Set `signing_dir` to the
-absolute path of the directory containing `cosign.key`. Enter its password when asked.
+Skip this step if you have the signed `catalogue.json`. Set `previous_version` to the highest version published
+or shipped (0 for the first revision). Signing requires a higher version.
+Set `signing_dir` to the absolute path of the directory containing `cosign.key`.
 
-Cosign writes the signature in Sigstore bundle format v0.3 without contacting
-a transparency log or timestamp authority. See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
+Cosign saves the signature and digest in `bundle.json` (Sigstore bundle format v0.3).
+This setup skips the transparency log and timestamp authority.
+See [ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
 ```sh
 (
   set -e
   cd "${catalogue_dir:?}"
+  jq -e --argjson previous "${previous_version:?}" '
+    (.version | type) == "number" and ($previous | type) == "number"
+    and $previous >= 0 and .version > $previous
+  ' document.json || exit 1
   cosign signing-config create --out signing-config.json
   cosign sign-blob --key "${signing_dir:?}/cosign.key" --signing-config signing-config.json \
     --bundle bundle.json document.json
@@ -71,9 +75,9 @@ decompression leaves less than 9 MiB for file contents.
 
 ### Check the signed catalogue offline
 
-From the repository root, check the signature and size before building or publishing.
-The Go overlay supplies the baseline and server settings. `-require-catalogue-server` rejects `null`
-in `server.json`. Stop on failure. Check the version increment separately.
+From the repository root, verify size and signature before building or publishing.
+The Go overlay (`overlay.json`) substitutes your baseline and settings without editing
+repository files. `-require-catalogue-server` rejects `null` in `server.json`. Stop on failure.
 
 ```sh
 (
@@ -95,17 +99,17 @@ in `server.json`. Stop on failure. Check the version increment separately.
 )
 ```
 
-After the offline check passes, continue below for your first configured build
-or to change the URL, trusted key or embedded baseline. For a catalogue-only
-update, skip the build and use your configured CLI’s path in place of `bin/prompt-jail`.
+After the offline check passes, continue for your first configured build
+or when changing the URL, key or baseline. Otherwise skip the build and substitute
+your configured CLI’s path for `bin/prompt-jail`.
 [Check the download](#check-the-download) after every publication.
 
 ### Build a new CLI
 
-Choose one build command from the repository root. Stop if it fails.
+From the repository root, choose one command. Stop on failure.
 See [Build](../README.md#build) for the `pjail` alias.
 
-For a **local build**, use the verified overlay without a release tag.
+A **local build** needs no release tag.
 
 ```sh
 go build -overlay "$catalogue_dir/overlay.json" -o bin/ ./cmd/...
@@ -119,9 +123,9 @@ go build -overlay "$catalogue_dir/overlay.json" \
   -o bin/ ./cmd/...
 ```
 
-After either build, check the baseline version and that a server is configured.
-A version stamp alone leaves the server unconfigured. Do not distribute
-the CLI if this check fails.
+Check the server settings and baseline version after either build.
+A version stamp alone leaves the
+server unconfigured. Do not distribute the CLI if this check fails.
 
 ```sh
 (
@@ -135,8 +139,8 @@ the CLI if this check fails.
 ### Check the download
 
 Publish `catalogue.json` at the configured URL. Keep the private key and build
-directory off the web server. Before distributing the CLI, verify the downloaded
-version. This check also catches fallback caused by a mistyped hostname.
+directory off the web server. Before distribution, verify the downloaded
+version. This catches fallback if you mistyped the hostname.
 
 ```sh
 (
@@ -161,10 +165,10 @@ and [source build tests](../test/e2e/catalogue_test.go) (`TestCatalogueExplainsE
 
 | Message on standard error | What to check in the build |
 | --- | --- |
-| `invalid embedded catalogue server settings` | Check the JSON in `server.json` for invalid syntax or unexpected fields. |
-| `catalogue server URL must use HTTPS without user information or a fragment` | Supply a direct HTTPS URL with a host and no credentials or fragment. |
+| `invalid embedded catalogue server settings` | Check `server.json` for invalid syntax or unexpected fields. |
+| `catalogue server URL must use HTTPS without user information or a fragment` | Use a direct HTTPS URL with a host and no credentials or fragment. |
 | `catalogue public key is not base64-encoded` or `catalogue public key must be a DER-encoded ECDSA P-256 public key` | Convert the public key to DER and encode it in standard base64. |
-| `invalid embedded baseline` | Check the rest of the message for a format or signature error. Verify that the baseline was signed with the matching private key. |
+| `invalid embedded baseline` | Check the format and confirm you signed the baseline with the matching private key. |
 
 ## Try a download with Go
 
@@ -174,8 +178,6 @@ with [Go and the project dependencies](../README.md#build).
 ```sh
 go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
 ```
-
-The test uses its own catalogue and signing key. Look for these results in the log.
 
 | Test | Result |
 | --- | --- |
