@@ -126,8 +126,8 @@ func Start(cfg Config) (*Broker, error) {
 	b := &Broker{
 		providers: cfg.Providers, tokens: make(map[string]*brokerCredential),
 		audit: cfg.Audit, failed: make(chan struct{}), cancel: cancel,
-		connectedRequests: newRequestTicker(),
-		refusedRequests:   newRequestTicker(),
+		connectedRequests: time.NewTicker(connectedInterval),
+		refusedRequests:   time.NewTicker(refusalInterval),
 		transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 				host, port, err := net.SplitHostPort(address)
@@ -220,7 +220,8 @@ func (b *Broker) fail(err error) {
 	})
 }
 
-// Close ends the broker's requests and discards all held tokens.
+// Close cancels requests and clears the stored authorization buffers.
+// Copies in Go's HTTP and TLS stacks can outlive those buffers.
 func (b *Broker) Close() {
 	b.closeOnce.Do(func() {
 		b.cancel()
@@ -235,7 +236,7 @@ func (b *Broker) Close() {
 		b.transport.CloseIdleConnections()
 		b.mu.Lock()
 		for _, credential := range b.tokens {
-			clear(credential.token)
+			clear(credential.authorization)
 		}
 		clear(b.tokens)
 		b.mu.Unlock()

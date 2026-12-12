@@ -212,8 +212,8 @@ func TestBrokerReportsAccessRejectionForTheCurrentToken(t *testing.T) {
 	}), "")
 	b.manage(t, http.MethodPut, provider.ID, token)
 	body, got := b.request(t, http.MethodGet, b.gitURL+"/git/github.com/team/project.git/info/refs?service=git-upload-pack", nil)
-	if got != http.StatusBadGateway || strings.Contains(body, token) {
-		t.Fatal("authentication failure did not produce a generic Git response")
+	if got != http.StatusBadGateway || strings.Contains(body, token) || !strings.Contains(body, "denied access") || !strings.Contains(body, "broker status") {
+		t.Fatal("authentication failure did not produce safe access guidance")
 	}
 	status, err := b.management.Status(t.Context())
 	if err != nil || len(status.Providers) != 1 || !status.Providers[0].HasToken || status.Providers[0].LastResult != "access-rejected" {

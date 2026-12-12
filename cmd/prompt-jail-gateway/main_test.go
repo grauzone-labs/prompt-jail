@@ -62,6 +62,7 @@ func TestReadProvidersExplainsConfigurationErrors(t *testing.T) {
 	}{
 		{"unknown-field", `[{"organization":"team"}]`, "id, kind, host and organisation"},
 		{"host-is-url", `[{"id":"work","host":"https://github.com"}]`, "without a scheme, port or path"},
+		{"unsupported-kind", `[{"id":"work","kind":"gitlab","host":"gitlab.com","organisation":"team"}]`, "unsupported Git provider kind"},
 		{"kind-mismatch", `[{"id":"work","kind":"github-enterprise","host":"github.com","organisation":"team"}]`, "must be github"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

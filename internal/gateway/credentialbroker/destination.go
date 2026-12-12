@@ -57,9 +57,12 @@ func (p Provider) normalize() (Provider, error) {
 		return Provider{}, errors.New("a Git provider needs a valid organisation")
 	}
 	p.Organisation = strings.ToLower(p.Organisation)
+	if p.Kind != github && p.Kind != githubEnterprise && p.Kind != azureDevOps {
+		return Provider{}, errors.New("unsupported Git provider kind. Use github, github-enterprise or azure-devops")
+	}
 	kind, legacyOrg := providerKind(host)
 	if kind == "" {
-		return Provider{}, errors.New("this host is unsupported as a Git provider")
+		return Provider{}, errors.New("subdomains of github.com are unsupported as Git providers")
 	}
 	if p.Kind != kind {
 		return Provider{}, errors.New("the Git provider kind for this host must be " + kind)

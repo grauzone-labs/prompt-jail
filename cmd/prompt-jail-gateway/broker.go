@@ -71,6 +71,7 @@ const brokerUsage = `Usage:
 These commands run as the gateway user on Linux.
 put hands over or replaces a token from standard input, with 1 to 4096
 visible ASCII characters. It refuses terminal input.
+delete withdraws the token for a connected Git provider.
 status prints provider and audit status as JSON.
 rotate-audit prints the location of the previous audit file.
 
@@ -105,7 +106,7 @@ func runBrokerCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			return commandline.ExitFailure, err
 		}
 		if !rotation.Durable {
-			fmt.Fprintln(stderr, "prompt-jail-gateway: warning: the audit file was rotated. Git is unavailable until the audit directory can be synced to disk.")
+			credentialbroker.AuditStatus{DirectorySyncPending: true}.WriteWarnings(stderr)
 		}
 		if _, err := fmt.Fprintln(stdout, rotation.Archive); err != nil {
 			return commandline.ExitFailure, errors.New("cannot write the credential broker audit archive path")
@@ -141,9 +142,10 @@ func putBrokerToken(client *credentialbroker.ManagementClient, id string, stdin 
 		}
 	}
 	// The channel may append one line ending. Count it separately from the token.
-	token, err := io.ReadAll(io.LimitReader(stdin, credentialbroker.MaxTokenBytes+3))
-	defer clear(token)
-	if err != nil || len(token) > credentialbroker.MaxTokenBytes+2 {
+	var input [credentialbroker.MaxTokenBytes + 3]byte
+	defer clear(input[:])
+	token, err := credentialbroker.ReadTokenInput(stdin, input[:])
+	if err != nil {
 		return errors.New("cannot read a token within the size limit from standard input")
 	}
 	token = bytes.TrimSuffix(bytes.TrimSuffix(token, []byte("\n")), []byte("\r"))

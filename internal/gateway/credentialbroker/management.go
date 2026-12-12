@@ -1,6 +1,7 @@
 package credentialbroker
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -20,14 +21,14 @@ var errInvalidSocketPath = errors.New("use an absolute, clean path for the crede
 // ProviderStatus reports token presence and the latest provider result for the
 // current token. Tokens and upstream response text are never returned.
 type ProviderStatus struct {
-	ID         string `json:"id"`
-	HasToken   bool   `json:"hasToken"`
-	LastResult string `json:"lastResult,omitempty"`
+	ID         string         `json:"id"`
+	HasToken   bool           `json:"hasToken"`
+	LastResult ProviderResult `json:"lastResult,omitempty"`
 }
 
 type brokerCredential struct {
-	token      []byte // Protected by Broker.mu.
-	lastResult string // Protected by Broker.mu.
+	authorization []byte         // Protected by Broker.mu.
+	lastResult    ProviderResult // Protected by Broker.mu.
 }
 
 // BrokerStatus reports token presence and audit file usage.
@@ -69,7 +70,7 @@ func (b *Broker) serveManagement(w http.ResponseWriter, r *http.Request) {
 	case http.MethodDelete:
 		b.mu.Lock()
 		if credential := b.tokens[id]; credential != nil {
-			clear(credential.token)
+			clear(credential.authorization)
 		}
 		delete(b.tokens, id)
 		b.mu.Unlock()
@@ -126,8 +127,12 @@ func (b *Broker) writeStatus(w http.ResponseWriter) {
 }
 
 func (b *Broker) putToken(w http.ResponseWriter, r *http.Request, id string) {
-	token, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxTokenBytes))
-	defer func() { clear(token) }()
+	// Read one extra byte to detect overflow without ever growing a buffer.
+	const prefix = "git:"
+	var plain [len(prefix) + MaxTokenBytes + 1]byte
+	defer clear(plain[:])
+	copy(plain[:], prefix)
+	token, err := ReadTokenInput(r.Body, plain[len(prefix):])
 	if err != nil || !validToken(token) {
 		http.Error(w, errInvalidToken.Error(), http.StatusBadRequest)
 		return
@@ -138,12 +143,29 @@ func (b *Broker) putToken(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	if credential := b.tokens[id]; credential != nil {
-		clear(credential.token)
+		clear(credential.authorization)
 	}
-	b.tokens[id] = &brokerCredential{token: token}
-	token = nil
+	// Both GitHub and Azure DevOps accept a nonempty Basic user name.
+	auth := base64.StdEncoding.AppendEncode([]byte("Basic "), plain[:len(prefix)+len(token)])
+	b.tokens[id] = &brokerCredential{authorization: auth}
 	b.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ReadTokenInput reads into the caller's fixed buffer until a clean EOF.
+// Leave one extra byte for overflow detection and clear the buffer after use.
+func ReadTokenInput(r io.Reader, buf []byte) ([]byte, error) {
+	for used := 0; used < len(buf); {
+		n, err := r.Read(buf[used:])
+		used += n
+		if err == io.EOF && used < len(buf) {
+			return buf[:used], nil
+		}
+		if err != nil || n == 0 {
+			break
+		}
+	}
+	return nil, errInvalidToken
 }
 
 func validToken(token []byte) bool {

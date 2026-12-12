@@ -1,10 +1,13 @@
 package credentialbroker
 
 import (
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func managementTestPath(t *testing.T) (string, string) {
@@ -96,4 +99,19 @@ func TestManagementLeavesAnActiveSocketAndReplacesAStoppedOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	conn.Close()
+}
+
+func TestReadTokenInputRequiresCleanEnd(t *testing.T) {
+	var buf [5]byte
+	if token, err := ReadTokenInput(iotest.OneByteReader(strings.NewReader("abcd")), buf[:]); err != nil || string(token) != "abcd" {
+		t.Fatalf("short reads did not return a complete token: %v", err)
+	}
+	for _, reader := range []io.Reader{
+		io.MultiReader(strings.NewReader("abc"), iotest.ErrReader(io.ErrUnexpectedEOF)),
+		strings.NewReader("abcde"),
+	} {
+		if _, err := ReadTokenInput(reader, buf[:]); err == nil {
+			t.Error("accepted a partial or oversized token")
+		}
+	}
 }

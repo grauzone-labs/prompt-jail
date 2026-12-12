@@ -114,7 +114,7 @@ func TestBrokerConnectionLimits(t *testing.T) {
 
 func TestGitRequestPacing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := &Broker{connectedRequests: newRequestTicker(), refusedRequests: newRequestTicker()}
+		b := &Broker{connectedRequests: time.NewTicker(connectedInterval), refusedRequests: time.NewTicker(refusalInterval)}
 		defer b.connectedRequests.Stop()
 		defer b.refusedRequests.Stop()
 		start := time.Now()
@@ -128,6 +128,14 @@ func TestGitRequestPacing(t *testing.T) {
 		}
 		if !b.waitForGitRequest(t.Context(), true) || time.Since(start) != time.Second {
 			t.Fatal("refusals used the connected request's slot")
+		}
+		for range 4 {
+			if !b.waitForGitRequest(t.Context(), true) {
+				t.Fatal("connected admission was cancelled")
+			}
+		}
+		if elapsed := time.Since(start); elapsed != 2*time.Second {
+			t.Fatalf("four more connected requests took %v, want one second", elapsed-time.Second)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()

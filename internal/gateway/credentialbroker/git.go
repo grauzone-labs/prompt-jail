@@ -9,21 +9,34 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 )
 
 var discardHTTPLog = log.New(io.Discard, "", 0)
 
+// ProviderResult is a fixed status label safe to show on the management channel.
+type ProviderResult string
+
+const (
+	resultAccessRejected        ProviderResult = "access-rejected"
+	resultCertificateRejected   ProviderResult = "certificate-rejected"
+	resultUnreachable           ProviderResult = "unreachable"
+	resultRepositoryUnavailable ProviderResult = "repository-unavailable"
+	resultRequestRefused        ProviderResult = "request-refused"
+	resultUnexpectedResponse    ProviderResult = "unexpected-response"
+	resultGitResponse           ProviderResult = "git-response"
+)
+
 const gitRequestTimeout = 30 * time.Minute
 const auditUnavailable = "the gateway could not write the credential broker audit event. Ask the gateway operator to run broker status."
 
 // Pace admission before taking a token or the audit lock. Each queue is
 // bounded by the listener limits. Management commands use neither queue.
-func newRequestTicker() *time.Ticker {
-	return time.NewTicker(time.Second / 20)
-}
+const (
+	connectedInterval = time.Second / 4
+	refusalInterval   = time.Second / 20
+)
 
 func (b *Broker) waitForGitRequest(ctx context.Context, connected bool) bool {
 	ticker := b.refusedRequests
@@ -78,12 +91,12 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	event.Provider = provider
 	b.mu.RLock()
 	credential := b.tokens[provider]
-	var token []byte
+	var authorization string
 	if credential != nil {
-		token = slices.Clone(credential.token)
+		// net/http needs an immutable header independent of later withdrawal.
+		authorization = string(credential.authorization)
 	}
 	b.mu.RUnlock()
-	defer clear(token)
 	if credential == nil {
 		event.Event = auditMissingToken
 		if b.recordAuditOrRefuse(w, event) {
@@ -96,7 +109,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	if !b.recordAuditOrRefuse(w, event) {
 		return
 	}
-	result := b.forwardGit(w, r, address, dest, token)
+	result := b.forwardGit(w, r, address, dest, authorization)
 	b.mu.Lock()
 	if b.tokens[provider] == credential {
 		credential.lastResult = result
@@ -104,7 +117,7 @@ func (b *Broker) serveGit(w http.ResponseWriter, r *http.Request) {
 	b.mu.Unlock()
 }
 
-func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.URL, dest destination, token []byte) string {
+func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.URL, dest destination, authorization string) ProviderResult {
 	ctx, cancel := context.WithTimeout(r.Context(), gitRequestTimeout)
 	defer cancel()
 	address.Path += "/" + dest.operation
@@ -113,8 +126,7 @@ func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.
 		Method: r.Method, URL: &address, Header: make(http.Header),
 		Body: r.Body, ContentLength: r.ContentLength,
 	}).WithContext(ctx)
-	// A nonempty user name works with GitHub and with Azure DevOps PATs.
-	req.SetBasicAuth("git", string(token))
+	req.Header.Set("Authorization", authorization)
 	req.Header.Set("Accept", dest.responseMediaType)
 	if userAgent := r.UserAgent(); gitUserAgent(userAgent) {
 		req.Header.Set("User-Agent", userAgent)
@@ -139,34 +151,35 @@ func (b *Broker) forwardGit(w http.ResponseWriter, r *http.Request, address url.
 		var certificateError *tls.CertificateVerificationError
 		if errors.As(err, &certificateError) {
 			http.Error(w, "the gateway could not verify the Git provider certificate", http.StatusBadGateway)
-			return "certificate-rejected"
+			return resultCertificateRejected
 		}
 		http.Error(w, "the gateway could not reach the Git provider", http.StatusBadGateway)
-		return "unreachable"
+		return resultUnreachable
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusNotFound {
 			http.Error(w, "the Git provider could not find this repository or the token cannot access it", http.StatusNotFound)
-			return "repository-unavailable"
+			return resultRepositoryUnavailable
+		}
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			http.Error(w, "the Git provider denied access. Ask the gateway operator to check the token and run broker status.", http.StatusBadGateway)
+			return resultAccessRejected
 		}
 		http.Error(w, "the Git provider refused this request", http.StatusBadGateway)
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return "access-rejected"
-		}
-		return "request-refused"
+		return resultRequestRefused
 	}
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || mediaType != dest.responseMediaType {
 		http.Error(w, "the Git provider did not return a Git response", http.StatusBadGateway)
-		return "unexpected-response"
+		return resultUnexpectedResponse
 	}
 	w.Header().Set("Content-Type", mediaType)
 	if _, err := io.Copy(w, resp.Body); err != nil {
 		// Mark a partial stream as incomplete even on a chunked response.
 		panic(http.ErrAbortHandler)
 	}
-	return "git-response"
+	return resultGitResponse
 }
 
 func gitUserAgent(value string) bool {
