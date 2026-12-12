@@ -61,18 +61,27 @@ type service struct {
 	previous *processGroup
 }
 
-// processGroup tracks the remaining members after the leader was collected.
-type processGroup struct {
-	owner *service
-	id    int
-	empty chan struct{}
-}
-
 // startAttempt publishes one result to all overlapping start requests.
 type startAttempt struct {
 	done   chan struct{}
 	result status
 	err    error
+}
+
+// wait returns the shared result or reports that shutdown interrupted the start.
+func (a *startAttempt) wait(closing <-chan struct{}) (status, error) {
+	select {
+	case <-a.done:
+	case <-closing:
+		// If both channels are closed, the result was published before
+		// shutdown or already reports shutdown. It wins either way.
+		select {
+		case <-a.done:
+		default:
+			return status{}, errShuttingDown
+		}
+	}
+	return a.result, a.err
 }
 
 // run is one run of a service: its process from the start until the helper
@@ -135,7 +144,7 @@ type services struct {
 	running map[int]*service
 	// draining maps the IDs of groups whose leaders have been collected
 	// to the remaining groups. Only a new start waits for one of them.
-	draining map[int]*processGroup
+	draining processGroups
 	// Closing this channel also wakes starts waiting for a previous run.
 	closing chan struct{}
 	// output holds the writing ends of the pipes for stdout and stderr.
@@ -148,7 +157,7 @@ func newServices(declarations []declaration, output [2]*os.File, config serviceC
 		serviceConfig: config,
 		output:        output,
 		closing:       make(chan struct{}),
-		draining:      make(map[int]*processGroup),
+		draining:      make(processGroups),
 		running:       make(map[int]*service),
 	}
 	for _, d := range declarations {
@@ -221,17 +230,12 @@ func (s *services) startService(service *service) (status, error) {
 	}
 	if pending := service.pendingStart; pending != nil {
 		s.mu.Unlock()
-		select {
-		case <-pending.done:
-			return pending.result, pending.err
-		case <-s.closing:
-			return status{}, errShuttingDown
-		}
+		return pending.wait(s.closing)
 	}
 
 	attempt := &startAttempt{done: make(chan struct{})}
 	service.pendingStart = attempt
-	group := s.remainingGroupLocked(service)
+	group := s.draining.remaining(service)
 	s.mu.Unlock()
 
 	prepared, err := s.prepareStart(service.declaration, group)
@@ -262,7 +266,7 @@ func (s *services) prepareStart(service declaration, group *processGroup) (prepa
 			return preparedProcess{}, errShuttingDown
 		case <-time.After(s.stopTimeout):
 			s.mu.Lock()
-			remaining := s.remainingGroupLocked(group.owner)
+			remaining := s.draining.remaining(group.owner)
 			s.mu.Unlock()
 			if remaining != nil {
 				return preparedProcess{}, fmt.Errorf("processes of the previous run remain in process group %d after %v", group.id, s.stopTimeout)
@@ -297,7 +301,7 @@ func (s *services) startLocked(service *service, prepared preparedProcess) (stat
 	service.run = &run{started: process, ended: make(chan struct{})}
 	// A new leader proves that Linux has released this number, even if
 	// another parent collected the last member of the previous group.
-	s.releaseReusedIDLocked(process.pid)
+	s.draining.releaseReusedID(process.pid)
 	s.running[process.pid] = service
 	s.log("starting service %q as process %d", service.Name, process.pid)
 	return service.status, nil
@@ -437,14 +441,8 @@ func (s *services) cleanUpOne() bool {
 		// holds its ID until Wait4 collects it, so the ID cannot refer to
 		// a different group here. The group may already be empty.
 		syscall.Kill(-pid, syscall.SIGKILL)
-	} else if len(s.draining) != 0 {
-		// This adopted child might be the last member of a group. Read
-		// its group before Wait4 removes the child's process table entry.
-		// Only that group's waiter needs a check after collection.
-		// Even an unrelated child can have reused a leader's ID.
-		// Record that fact while the child's ID still proves reuse.
-		s.releaseReusedIDLocked(pid)
-		groupID, _ = syscall.Getpgid(pid)
+	} else {
+		groupID = s.draining.beforeCollection(pid)
 	}
 	// Ask for the result of exactly this process. That removes its entry.
 	var result syscall.WaitStatus
@@ -453,15 +451,11 @@ func (s *services) cleanUpOne() bool {
 		_, err = syscall.Wait4(pid, &result, 0, nil)
 	}
 	if !isService {
-		if old := s.draining[groupID]; old != nil && originalGroupGone(groupID) {
-			s.releaseGroupLocked(old)
-		}
+		s.draining.memberCollected(groupID)
 		return true
 	}
 	delete(s.running, pid)
-	if !originalGroupGone(pid) {
-		s.rememberGroupLocked(service, pid)
-	}
+	s.draining.leaderCollected(service, pid)
 	ended := service.run
 	service.run = nil
 	if ended.kill != nil {
@@ -490,54 +484,6 @@ func (s *services) cleanUpOne() bool {
 	ended.final = service.status
 	close(ended.ended)
 	return true
-}
-
-// originalGroupGone checks a group after its leader has been collected.
-// A negative ID addresses a group. Signal zero asks whether it has any
-// members without sending a signal. A permission error cannot establish
-// that the group is empty, so in doubt we keep the start waiting.
-func originalGroupGone(id int) bool {
-	if errors.Is(syscall.Kill(-id, 0), syscall.ESRCH) {
-		return true
-	}
-	// Linux cannot reuse leader 42's ID while group 42 still exists.
-	// If we can look up process 42 again after collecting the leader,
-	// the original group is gone. Any new group 42 belongs to someone else.
-	_, err := syscall.Getpgid(id)
-	numberReused := err == nil
-	return numberReused
-}
-
-// rememberGroupLocked indexes one record two ways. A start knows the
-// service, while reaping knows the group ID. Only this method and
-// releaseGroupLocked change these links, both under mu.
-func (s *services) rememberGroupLocked(owner *service, id int) {
-	group := &processGroup{owner: owner, id: id, empty: make(chan struct{})}
-	owner.previous = group
-	s.draining[id] = group
-}
-
-// remainingGroupLocked also catches groups emptied outside our reaping.
-func (s *services) remainingGroupLocked(owner *service) *processGroup {
-	if group := owner.previous; group != nil && originalGroupGone(group.id) {
-		s.releaseGroupLocked(group)
-	}
-	return owner.previous
-}
-
-// releaseReusedIDLocked handles a known process ID. If this number also
-// identifies a group we still track, that group must have emptied.
-func (s *services) releaseReusedIDLocked(pid int) {
-	if old := s.draining[pid]; old != nil {
-		s.releaseGroupLocked(old)
-	}
-}
-
-// releaseGroupLocked forgets the old group and wakes its waiting start.
-func (s *services) releaseGroupLocked(group *processGroup) {
-	group.owner.previous = nil
-	delete(s.draining, group.id)
-	close(group.empty)
 }
 
 // endedChild returns the ID of a child process that has ended and is not

@@ -27,7 +27,7 @@ prompt-jail-helper [options]
 | `--services <file>` | Read the services to supervise from the [services file](#the-services-file). Without the option, the helper supervises no service. |
 | `--management-listen <address>` | Serve the [management endpoint](#the-management-endpoint) on this address, such as `10.89.0.2:2222` or `[::1]:2222`. `0.0.0.0` and `[::]` are wildcard addresses. Use a specific IP to limit where the endpoint listens. Needs `--management-key`. |
 | `--management-key <file>` | Read the [management key](#the-management-key) from this file. Needs `--management-listen`. |
-| `--stop-timeout <time>` | How long the helper waits after SIGTERM before sending SIGKILL. The process itself can take longer to end. The same limit applies separately when a new start waits for the previous process group to empty. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
+| `--stop-timeout <time>` | How long the helper waits after SIGTERM before sending SIGKILL. Also limits the [restart wait](#requests) for the previous process group. A number with a unit, such as `500ms`, `5s` or `1m30s`. The default is `5s`. |
 | `-h`, `--help` | Show the help. |
 | `--version` | Show the version. It is the version of `prompt-jail` from the same build. |
 
@@ -106,7 +106,7 @@ To stop a service, the helper sends its process the signal SIGTERM, which asks a
 
 When the process of a service has ended, whether on request or by itself, the service has ended. The helper then sends SIGKILL to whatever is left of the service's process group. At this point `service stop` answers and `service list` shows `stopped` or `exited` with the original exit code or signal. During shutdown the helper waits for each service's own process to end. It can then exit even if other members of the group remain.
 
-A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only when that group is empty. The [start request](#requests) fails if the group still has members after `--stop-timeout`.
+A new run could need a resource that another process in the group still holds, such as a port. The helper starts the service again only when that group is empty. If the [restart wait](#requests) times out, the start fails.
 
 A descendant that has left the service's process group, for example by starting a session of its own, can keep running after the service ends, including after a successful `service stop`. When the helper runs as the first process of the container, Linux ends any such processes that are still running when the helper exits.
 
@@ -176,11 +176,11 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 
 If the service is still stopping, `service start` first waits for the service's process to end. The stop timeout determines when the helper sends SIGKILL. Linux may take longer to end the process, so this first wait has no fixed deadline.
 
-After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise a separate wait of up to `--stop-timeout` begins. Concurrent starts share the same attempt and result.
+After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise the **restart wait** begins. The helper waits up to `--stop-timeout` for the group to empty, regardless of how long the stop took. Concurrent starts share the same attempt and result.
 
 - If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
 - If shutdown begins during the wait, the start returns exit status `4`.
-- If you send `service stop` during the group wait, it reports the current state, usually `stopped` or `exited` with the previous exit code or signal. The previous run has already ended, so the stop does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
+- If you send `service stop` during the restart wait, it reports the current state, usually `stopped` or `exited` with the previous exit code or signal. The previous run has already ended, so the stop does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
 
 A result is one JSON object on one line. `<service>` is an object with these fields:
 
@@ -213,7 +213,12 @@ OpenSSH returns the exit status from the helper when it receives one. The client
 
 ### Investigate a restart timeout
 
-Run `ps -e -o pid,pgid,stat,comm` in the same process namespace as the helper. In a sandbox, run it inside the agent container. This command uses the Linux version of `ps` from procps. Look for the reported ID in the `PGID` column. A `D` in `STAT` means an uninterruptible wait, often for disk I/O. The processes may have ended by the time you look.
+Use the `ps` command from procps to look for remaining processes. It must be installed where the helper runs. The management endpoint cannot run `ps`.
+
+- If you started the helper [by hand](#try-it-by-hand), run `ps -e -o pid,pgid,stat,comm` in another terminal on the same machine.
+- If you run the helper in a container, use the container's view of process IDs. For example, for a Podman container named `demo` with procps installed, run [`podman exec demo ps -e -o pid,pgid,stat,comm`](https://docs.podman.io/en/latest/markdown/podman-exec.1.html).
+
+Look for the process group ID from the error in the `PGID` column. A [`D` in `STAT`](https://man7.org/linux/man-pages/man1/ps.1.html#PROCESS_STATE_CODES) means an uninterruptible wait, often for disk I/O. The processes may have ended by the time you look.
 
 ## Try it by hand
 

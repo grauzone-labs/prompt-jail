@@ -109,6 +109,9 @@ func exitCodeOfWrite(_ int, err error) int {
 	return exitOK
 }
 
+// forwardQueueSize limits the backlog of signals for running services.
+const forwardQueueSize = 32
+
 // runHelper starts services one at a time, then serves the management
 // endpoint if enabled. The signal loop stays active even when a service's
 // account or program check is blocked.
@@ -196,7 +199,7 @@ func runHelper(parsed options, output [2]*sink, config serviceConfig) (runErr er
 	// SIGPWR for shutdown and SIGINT for a restart.
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT, syscall.SIGPWR)
-	forward := make(chan os.Signal, 32)
+	forward := make(chan os.Signal, forwardQueueSize)
 	signal.Notify(forward, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2, syscall.SIGPIPE)
 
 	if len(supervised.declared) == 0 {

@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// ForwardQueueSize lets the startup test exceed the actual queue capacity.
+const ForwardQueueSize = forwardQueueSize
+
 // ProgramCheckPause holds one service's program check open. Each test
 // releases it once. A duplicate launch would try to close Blocked twice.
 type ProgramCheckPause struct {
@@ -108,8 +111,12 @@ func (h *ServiceHarness) RememberGroup(t *testing.T, name string, id int) <-chan
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.s.mu.Lock()
-	defer h.s.mu.Unlock()
-	h.s.rememberGroupLocked(owner, id)
+	return h.s.rememberGroupForTest(owner, id)
+}
+
+func (s *services) rememberGroupForTest(owner *service, id int) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.draining.remember(owner, id)
 	return owner.previous.empty
 }

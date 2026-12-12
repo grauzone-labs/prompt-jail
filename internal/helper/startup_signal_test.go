@@ -13,7 +13,7 @@ import (
 )
 
 // Send twice as many signals as the helper's forwarding queue holds.
-const startupBurst = 64
+const startupBurst = 2 * helper.ForwardQueueSize
 
 // A blocked program check must not hold up the signal loop. Send enough
 // signals to fill the forwarding queue if the loop has stopped reading.

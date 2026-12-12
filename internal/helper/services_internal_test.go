@@ -46,12 +46,34 @@ func TestReusedGroupNumberDoesNotDelayAStart(t *testing.T) {
 		database := declaration{Name: "database", User: account.Username, Command: []string{missing}}
 		s := oneService(t, database)
 		owner := s.declared[0]
-		s.mu.Lock()
-		s.rememberGroupLocked(owner, other.Process.Pid)
-		s.mu.Unlock()
+		s.rememberGroupForTest(owner, other.Process.Pid)
 		then := time.Now()
 		if got := s.answerRequest("service start database"); !strings.Contains(got.stderr, missing) || !time.Now().Equal(then) {
 			t.Errorf("start should check the program without waiting for another group, got %+v after %v", got, time.Since(then))
 		}
 	})
+}
+
+func TestShutdownInterruptsAJoinedStartStillCheckingItsProgram(t *testing.T) {
+	attempt := startAttempt{done: make(chan struct{})}
+	closing := make(chan struct{})
+	close(closing)
+	if _, err := attempt.wait(closing); err != errShuttingDown {
+		t.Errorf("joined start during shutdown = %v, want %v", err, errShuttingDown)
+	}
+}
+
+// A caller that joined a start can wake up after both the launch and a
+// subsequent shutdown. Every caller must see the result already published.
+func TestJoinedStartsKeepTheirResultAcrossShutdown(t *testing.T) {
+	started := status{Name: "database", State: stateRunning, PID: 42}
+	attempt := startAttempt{done: make(chan struct{}), result: started}
+	closing := make(chan struct{})
+	close(attempt.done)
+	close(closing)
+	for range 64 {
+		if got, err := attempt.wait(closing); err != nil || got != started {
+			t.Fatalf("joined start = %+v, %v, want %+v", got, err, started)
+		}
+	}
 }
