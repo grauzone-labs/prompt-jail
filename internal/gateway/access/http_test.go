@@ -567,6 +567,40 @@ func TestAccessUsesTheStandardProxyAuthenticationChallenge(t *testing.T) {
 	}
 }
 
+func TestAccessIsolatesGatewayErrorsOnToolOrigins(t *testing.T) {
+	upstream := serveTestTool(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	server := proxyAccessTo(t, upstream)
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+	for _, status := range []int{401, 403, 404, 502} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			req := newToolRequest(t, server, "/")
+			switch status {
+			case 401:
+				req.Header.Del("Authorization")
+			case 403:
+				req.Header.Set("Service-Worker", "script")
+			case 404:
+				req.Host = "unknown.localhost"
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != status {
+				t.Fatalf("status = %d, want %d", resp.StatusCode, status)
+			}
+			const want = "default-src 'none'; sandbox; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+			if got := resp.Header.Get("Content-Security-Policy"); got != want {
+				t.Errorf("error page policy = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestAccessRefusesServiceWorkerScriptsBeforeProxying(t *testing.T) {
 	var hits atomic.Int32
 	upstream := serveTestTool(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -117,6 +117,9 @@ func accessError(w http.ResponseWriter, message string, status int) {
 	// net/http may try to drain the rest of the body before writing the
 	// response or reusing the connection. Stop waiting for unwanted bytes.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+	// Errors share the tool's origin. Keep tool pages from embedding or
+	// scripting an error document that lacks the tool response policy.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "close")
 	http.Error(w, message, status)
