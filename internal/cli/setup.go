@@ -13,8 +13,9 @@ import (
 
 func setupReference() string {
 	return `Confirmation, failures and interrupts:
-  Setup discards earlier input. If your terminal cannot discard input,
-  setup refuses to ask. If setup cannot read your answer, it applies no fixes.
+  Setup clears queued input typed before the question. If your terminal
+  cannot discard pending input, setup refuses to ask. If setup cannot
+  read your answer, it applies no fixes.
 
   If an automatic fix fails, setup skips later automatic fixes and rechecks
   the workstation.
@@ -63,7 +64,7 @@ type setupCommand struct {
 func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, preparePrompt promptPreparation) *cobra.Command {
 	var name string
 	setup := setupCommand{options: options, registry: registry, preparePrompt: preparePrompt}
-	explanation, installation := noChecksHelp(registry)
+	explanation, installation := prerequisiteHelp(registry)
 	cmd := showsDryRun(&cobra.Command{
 		Use:   "setup [options]",
 		Short: "Preview and apply fixes for a backend's prerequisites",

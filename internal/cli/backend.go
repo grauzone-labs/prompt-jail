@@ -239,17 +239,13 @@ func readinessHint(registry prerequisiteRegistry, operatingSystem string) string
 	command := "prompt-jail doctor"
 	if hasDefault {
 		command = backendCommand("setup", selected.Name)
-	}
-	if !registry.hasChecks(registry.backends...) {
-		return fmt.Sprintf("No prerequisite checks yet. Add --help to %q.", command)
-	}
-	if !hasDefault {
+		if registry.hasChecks(selected) {
+			return fmt.Sprintf("Run %q to review available fixes.", command)
+		}
+	} else if registry.hasChecks(registry.backends...) {
 		return fmt.Sprintf("Run %q to check prerequisites.", command)
 	}
-	if !registry.hasChecks(selected) {
-		return fmt.Sprintf("No checks for %s. Add --help to %q.", selected.Name, command)
-	}
-	return fmt.Sprintf("Run %q to review available fixes.", command)
+	return fmt.Sprintf("For help with prerequisites, run %q.", helpCommand(command))
 }
 
 // text lays out a table with one line for every backend and one column for

@@ -23,6 +23,9 @@ type interruptReporter interface {
 }
 
 type interruptState struct {
+	// The listener cannot read globalOptions while cobra is still parsing.
+	// Keep the raw fallback until parsing succeeds, then publish the same
+	// flag value that commands use. A partial parse must never replace it.
 	jsonOutput   atomic.Bool
 	forcedAdvice atomic.Pointer[string]
 	reporter     interruptReporter

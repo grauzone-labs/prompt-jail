@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `No prerequisite checks yet. Add --help to "prompt-jail doctor".
+const noDoctorChecksHint = `For help with prerequisites, run "prompt-jail doctor --help".
 `
 
 // These backends are made up, so that the list also shows what the
@@ -237,7 +237,7 @@ func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
 	b[0].DefaultSetupOn.goos = runtime.GOOS
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
 	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
-	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "No checks for podman. Add --help to \"prompt-jail setup --backend podman\".\n") {
+	if got.exitCode != 0 || !strings.HasSuffix(got.stdout, "For help with prerequisites, run \"prompt-jail setup --backend podman --help\".\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 }
@@ -268,10 +268,10 @@ func TestBackendListChoosesHelpForEachOperatingSystem(t *testing.T) {
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `No prerequisite checks yet. Add --help to "` + tc.command + `".`
+			hint := `For help with prerequisites, run "` + tc.command + ` --help".`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
-				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, result.hint)
+				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])
 			}
 			if raw := printed(t, formatJSON, result); strings.Contains(raw, "prompt-jail") || strings.Contains(raw, "No prerequisite checks") {
 				t.Errorf("JSON included human guidance: %s", raw)

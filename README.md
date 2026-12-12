@@ -67,10 +67,10 @@ proxmox  LXC containers on a Proxmox VE server  no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-No prerequisite checks yet. Add --help to "prompt-jail setup --backend podman".
+For help with prerequisites, run "prompt-jail setup --backend podman --help".
 ```
 
-This version has no prerequisite checks, so readiness is unknown. On Linux, run `prompt-jail setup --backend podman --help` for direct links to the installation guides.
+This version has no prerequisite checks, so readiness is unknown. The command on the last line opens setup help, which links to the installation guides.
 
 In general, readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if all shared checks pass. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results.
 
@@ -113,7 +113,7 @@ Every command follows the same rules:
 | `--output json` | For scripts, success and failure both print one JSON object on one line on stdout and leave stderr empty. The default is plain text (`--output text`). |
 | Options starting with `-test.` | The CLI rejects words such as `-test.v` anywhere before the `--` separator so a copied or mistyped option cannot go unnoticed. For a file whose name starts with `-test.`, prefix it with `./` or use the separator, as in `prompt-jail definition preview -- -test.yaml`. |
 | Help with examples | `prompt-jail help [command]` and `prompt-jail [command] --help` show what a command does, examples and its options. Help is always plain text. |
-| Errors | In text mode, errors and failure reports go to stderr and stdout stays empty. An error explains what went wrong and names a command that can fix it when one is available. An invalid command line points to the relevant help. JSON failures include an `error` object alongside any report fields, with a stable `code`, a `message` and a `details` array of strings (empty if none). See `prompt-jail --help` for all codes. |
+| Errors | In text mode, errors and failure reports go to stderr and stdout stays empty. An invalid command line points to the relevant help. When no prerequisite checks are available, text mode gives the reason and JSON also names the help command. JSON failures include an `error` object alongside any report fields, with a stable `code`, a `message` and a `details` array of strings (empty if none). See `prompt-jail --help` for all codes. |
 | Ctrl-C | Press Ctrl-C to stop the command. In JSON mode, the error code is `interrupted`. Press Ctrl-C again to force an immediate exit, which can leave output empty or incomplete in either mode. SIGTERM works the same way, as does Ctrl-Break on Windows. |
 | Exit codes | `0` means success and `1` means failure. `2` means the command line was not understood and nothing ran. Ctrl-C (SIGINT) gives `130`. On Windows, Ctrl-Break also gives `130`. SIGTERM gives `143`. If two signals arrive, the first determines the exit code. |
 

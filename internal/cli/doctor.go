@@ -15,7 +15,7 @@ Exit codes:
 
 func newDoctorCommand(options *globalOptions, registry prerequisiteRegistry) *cobra.Command {
 	var name string
-	explanation, installation := noChecksHelp(registry)
+	explanation, installation := prerequisiteHelp(registry)
 	cmd := readOnly(&cobra.Command{
 		Use:   "doctor [options]",
 		Short: "Check what you need before using a backend",
@@ -24,11 +24,11 @@ a technology that runs sandboxes, such as Podman on Linux. Prerequisites
 include installed programs and system settings the backend needs.
 
 Doctor runs the workstation checks that apply to every backend, plus the
-checks available for each backend. Use --backend to select one backend.` + explanation + `
+checks available for each backend. Use --backend to select one backend.
 
 Each check reports OK, MISSING or OUTDATED, with a reason and guidance on
 what to fix. ERROR means a check could not determine the status. Use
-"prompt-jail setup --backend podman --dry-run" to preview fixes for Podman.
+"prompt-jail setup --backend podman --dry-run" to preview fixes for Podman.` + explanation + `
 
 With --output json, an inspection report has "shared" for workstation
 checks and "backends", with a "backend" name and "checks" list in each entry.

@@ -644,7 +644,7 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 		t.Error("introduce preview and approval before usage")
 	}
 	_, afterExamples, _ := strings.Cut(reference, "Examples:")
-	for _, want := range []string{"cannot discard", "Ctrl-C", "skips later automatic fixes", "without rechecking"} {
+	for _, want := range []string{"input typed before the question", "cannot discard", "Ctrl-C", "skips later automatic fixes", "without rechecking"} {
 		if !strings.Contains(afterExamples, want) {
 			t.Errorf("missing setup guidance after examples: %q", want)
 		}
@@ -702,8 +702,8 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		}
 		checks := prerequisiteChecks{"podman": {checkResult("Tool", backend.PrerequisiteOK, "Present.", "")}}
 		available := executeOn(newRootCommandWithChecks(checks, prepareSetupPrompt), args)
-		if !strings.HasSuffix(available.stdout, "\n") {
-			t.Errorf("%s help without guides must end on a complete line", command)
+		if !strings.HasSuffix(available.stdout, "\n") || !strings.Contains(available.stdout, "https://podman.io/docs/installation") {
+			t.Errorf("%s help must keep the installation guide when checks are available", command)
 		}
 		if available.exitCode != 0 || strings.Contains(available.stdout, unavailable) {
 			t.Errorf("%s help claims no checks when a check is registered", command)
@@ -838,7 +838,7 @@ func TestNoChecksHelpOnlyNamesRegisteredBackends(t *testing.T) {
 func TestHelpExplainsSharedChecksBeforeUsingThem(t *testing.T) {
 	doctor := execute([]string{"doctor", "--help"}).stdout
 	before, _, found := strings.Cut(doctor, "The readiness column")
-	if !found || !strings.Contains(before, "Doctor runs the workstation checks") {
+	if !found || !strings.Contains(before, "Doctor runs the workstation checks") || !strings.Contains(before, "Each check reports") {
 		t.Error("describe what doctor checks before explaining backend list")
 	}
 	setup := execute([]string{"setup", "--help"}).stdout
@@ -849,7 +849,7 @@ func TestHelpExplainsSharedChecksBeforeUsingThem(t *testing.T) {
 
 func TestEveryBackendHasAnInstallationGuide(t *testing.T) {
 	for _, b := range knownBackends() {
-		_, guides := noChecksHelp(prerequisiteRegistry{backends: []backendRegistration{b}})
+		_, guides := prerequisiteHelp(prerequisiteRegistry{backends: []backendRegistration{b}})
 		if !strings.Contains(guides, b.Description+"\n    https://") {
 			t.Errorf("missing installation guide for %s", b.Name)
 		}

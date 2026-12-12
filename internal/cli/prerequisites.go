@@ -96,16 +96,16 @@ func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) 
 
 const noChecksReadiness = "This version has no prerequisite checks, so readiness is unknown."
 
-// noChecksHelp explains the no-checks hint without running checks for help.
-func noChecksHelp(registry prerequisiteRegistry) (explanation, installation string) {
-	if registry.hasChecks(registry.backends...) {
-		return "", ""
-	}
-	explanation = `
+// prerequisiteHelp lists guides for the registered backends. Explain unknown
+// readiness only when there are no checks, without running checks for help.
+func prerequisiteHelp(registry prerequisiteRegistry) (explanation, installation string) {
+	if !registry.hasChecks(registry.backends...) {
+		explanation = `
 
 The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.
 ` + noChecksReadiness
+	}
 	var links strings.Builder
 	for _, b := range registry.backends {
 		if b.InstallationGuide != "" {
@@ -113,8 +113,10 @@ workstation meets each backend's prerequisites.
 		}
 	}
 	if links.Len() > 0 {
-		explanation += `
+		if explanation != "" {
+			explanation += `
 See "Installation guides" below for official documentation.`
+		}
 		installation = "\n\nInstallation guides:" + links.String()
 	}
 	return explanation, installation
