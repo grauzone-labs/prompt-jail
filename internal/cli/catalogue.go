@@ -59,16 +59,17 @@ func newCatalogueListCommand(options *globalOptions, kind definition.Kind, listU
 		Use:   listUsage + " [options]",
 		Args:  noArguments,
 		Short: fmt.Sprintf("List %ss available in the catalogue", kind),
-		Long: fmt.Sprintf(`List %ss from the verified catalogue of component definitions.
+		Long: fmt.Sprintf(`List available %ss from the verified catalogue.
 
 The result shows the catalogue version and source, then the name, version
 and description of each %s.
 
 Use --offline to skip the download and list the signed copy in the
-program (the embedded baseline). If the catalogue server is unavailable,
-the command warns you and uses this copy. It may be out of date.
-If the download is incomplete, access is denied or verification fails,
-the command stops with exit code 1. You can still try --offline.
+program (the embedded baseline). If the command cannot reach the
+catalogue server or proxy, it warns you and uses this copy. It may be
+out of date. An HTTP error, an incomplete download or a failed certificate
+or signature check stops the command with exit code 1. You can still
+try --offline.
 
 Builds without a catalogue server always use the embedded baseline.
 

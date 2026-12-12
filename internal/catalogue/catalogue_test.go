@@ -188,7 +188,7 @@ func TestCatalogueRequiresOptInForAutomaticFallback(t *testing.T) {
 		server:   &server{URL: "https://catalogue.invalid/", PublicKey: sourcePublicKey},
 		baseline: baseline,
 		transport: catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			return nil, io.EOF
 		}),
 	}
 	r, err := c.load(t.Context())
@@ -380,7 +380,7 @@ func TestCatalogueLimitsTheDecompressedResponse(t *testing.T) {
 	}
 }
 
-func TestCatalogueFallsBackOnlyOnServerErrors(t *testing.T) {
+func TestCatalogueRejectsRedirectsAndHTTPFailures(t *testing.T) {
 	for _, status := range []int{302, 401, 403, 404, 429, 500, 502, 503, 504} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -391,30 +391,25 @@ func TestCatalogueFallsBackOnlyOnServerErrors(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			c := testClient(server.URL, server.Client().Transport)
-			revision, err := c.load(t.Context())
-			if status >= 500 {
-				if err != nil || revision.Source() != Fallback {
-					t.Fatalf("HTTP %d: source %q, error %v, want the baseline", status, revision.Source(), err)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("HTTP %d", status)) {
+			_, err := c.load(t.Context())
+			if !errors.Is(err, ErrRemote) || !strings.Contains(err.Error(), fmt.Sprintf("HTTP %d", status)) {
 				t.Fatalf("got %v, want HTTP %d error", err, status)
 			}
 		})
 	}
 }
 
-func TestCatalogueFallsBackOnProxyOutagesButRejectsDenials(t *testing.T) {
+func TestCatalogueFallsBackOnlyWhenTheProxyCannotBeReached(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		status  int
-		offline bool
+		name   string
+		status int
 	}{
-		{"unreachable proxy", 0, true},
-		{"bad gateway", http.StatusBadGateway, true},
-		{"unavailable", http.StatusServiceUnavailable, true},
-		{"gateway timeout", http.StatusGatewayTimeout, true},
-		{"access denied", http.StatusForbidden, false},
-		{"authentication required", http.StatusProxyAuthRequired, false},
+		{"unreachable proxy", 0},
+		{"bad gateway", http.StatusBadGateway},
+		{"unavailable", http.StatusServiceUnavailable},
+		{"gateway timeout", http.StatusGatewayTimeout},
+		{"access denied", http.StatusForbidden},
+		{"authentication required", http.StatusProxyAuthRequired},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -433,9 +428,9 @@ func TestCatalogueFallsBackOnProxyOutagesButRejectsDenials(t *testing.T) {
 			transport.Proxy = http.ProxyURL(proxyURL)
 			c := testClient("https://127.0.0.1/catalogue", transport)
 			revision, err := c.load(t.Context())
-			if !tc.offline {
-				if err == nil {
-					t.Fatal("proxy denial was treated as offline")
+			if tc.status != 0 {
+				if !errors.Is(err, ErrRemote) || !strings.Contains(err.Error(), fmt.Sprintf("proxy returned HTTP %d", tc.status)) {
+					t.Fatalf("got %v, want proxy HTTP %d error", err, tc.status)
 				}
 				return
 			}

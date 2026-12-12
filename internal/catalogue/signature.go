@@ -82,7 +82,7 @@ func (s signedCatalogue) verify(key *ecdsa.PublicKey) ([sha256.Size]byte, error)
 	if signature.MessageDigest.Algorithm != "SHA2_256" ||
 		!bytes.Equal(signature.MessageDigest.Digest, digest[:]) ||
 		!ecdsa.VerifyASN1(key, digest[:], signature.Signature) {
-		return [sha256.Size]byte{}, errors.New("catalogue signature does not match the catalogue and public key")
+		return [sha256.Size]byte{}, errors.New("catalogue signature rejected because it does not match the catalogue and public key")
 	}
 	return digest, nil
 }
