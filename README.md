@@ -278,7 +278,7 @@ In `allowlist` or `full` mode, start `prompt-jail-gateway` with `--access-config
 
 Inbound requests and user-facing SSH connections produce no `egress` events. The gateway does not log individual tool HTTP requests. [ADR 0010](docs/adr/0010-audit-log-from-two-sources.md#inbound-access) assigns user-facing SSH connections their own runtime events in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14). An egress audit failure stops the whole gateway, including inbound access.
 
-Keep reading stdout and stderr. With `--access-config`, the gateway waits at most one second per write to either stream, starting with the egress announcements. If it cannot print those startup lines, it exits with code 1. This limit also keeps a blocked reader from stalling shutdown during a reload. After a timeout, later writes to that stream fail immediately. A diagnostic or listener announcement can be lost. If stderr carries audit events, a failed event write stops the gateway.
+Keep reading stdout and stderr. With `--access-config`, the gateway waits at most one second per write to either stream, starting with the egress announcements. If it cannot print those startup lines, it exits with code 1. This limit also keeps a blocked reader from stalling shutdown during a reload. After a timeout, later writes to that stream fail immediately. A diagnostic or the workstation listener announcement can be lost. If the Tailscale announcement fails, the gateway stops before serving the tailnet listener. If stderr carries audit events, a failed event write stops the gateway.
 
 Inbound access requires Unix file permissions and uses `SIGHUP` for reloads. On Windows, omit `--access-config` to run egress.
 
@@ -408,6 +408,8 @@ systemd-ask-password 'Tailscale auth key' | bin/prompt-jail-gateway \
 ```
 
 In network mode `none`, the gateway skips both the key and the access file and never joins.
+
+The gateway waits for the entire announcement to reach stdout before serving the tailnet listener. If that write fails or exceeds one second, the gateway closes its listeners and exits with code 1. Disregard any announcement that arrives late during shutdown. On Unix a closed pipe can instead terminate it with `SIGPIPE`. Restart with a fresh Tailscale auth key.
 
 Wait for `Listening for Tailscale access on`. The gateway prints its Tailscale address, port and a fresh device name beginning with `prompt-jail-`. Use the name to find this gateway in the device list. On another device connected to your tailnet, replace `100.80.20.10` below with the printed address. Keep the brackets around an IPv6 address, for example `[fd7a:115c:a1e0::1]`. If you chose a different port, replace all three occurrences of `7000`. The example uses curl to connect to the gateway while preserving the configured tool name in the HTTP request. Enter the sandbox access token at curl's password prompt. The demo returns `Editor demo`.
 

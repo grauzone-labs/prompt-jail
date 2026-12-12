@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -405,14 +406,93 @@ func TestTailscaleShutdownDiscardsPendingAnnouncement(t *testing.T) {
 	}
 }
 
-func TestTailscaleAnnouncementReportsBrokenOutput(t *testing.T) {
-	reader, writer := io.Pipe()
-	reader.Close()
-	defer writer.Close()
-	var stderr bytes.Buffer
-	announceAccess(writer, &stderr, "Tailscale access", "Listening for Tailscale access")
-	if !strings.Contains(stderr.String(), "cannot announce Tailscale access") {
-		t.Error("missing diagnostic for failed Tailscale announcement")
+// Run the command with its own signal handlers and a private stdin pipe.
+// Bound the child lifetime even if a startup failure leaves the event loop running.
+func inGatewayProcess(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("PJ_TEST_GATEWAY_CASE") == t.Name() {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	pattern := "^" + strings.ReplaceAll(regexp.QuoteMeta(t.Name()), "/", "$/^") + "$"
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.v", "-test.run="+pattern)
+	cmd.Env = append(os.Environ(), "PJ_TEST_GATEWAY_CASE="+t.Name())
+	cmd.Stdin = strings.NewReader(rand.Text())
+	out, err := cmd.CombinedOutput()
+	if err != nil || !bytes.Contains(out, []byte("--- PASS: "+t.Name()+" (")) {
+		t.Fatalf("gateway test process did not pass %s: %v\n%s", t.Name(), err, out)
+	}
+	return false
+}
+
+type shortOutput struct{}
+
+func (shortOutput) Write(p []byte) (int, error) { return len(p) - 1, nil }
+
+type tailnetAnnouncementOnly struct{ sink io.Writer }
+
+func (w tailnetAnnouncementOnly) Write(p []byte) (int, error) {
+	if bytes.HasPrefix(p, []byte("Listening for Tailscale access on ")) {
+		return w.sink.Write(p)
+	}
+	return len(p), nil
+}
+
+type closeProbe struct{ closed bool }
+
+func (c *closeProbe) Close() error {
+	c.closed = true
+	return nil
+}
+
+type pendingTailnetListener struct {
+	closeProbe
+	accepted bool
+}
+
+func (l *pendingTailnetListener) Addr() net.Addr { return &net.TCPAddr{} }
+func (l *pendingTailnetListener) Accept() (net.Conn, error) {
+	l.accepted = true
+	return nil, net.ErrClosed
+}
+
+func TestTailscaleRequiresSuccessfulAnnouncement(t *testing.T) {
+	requireInboundAccess(t)
+	for _, failure := range []string{"closed", "blocked", "short"} {
+		t.Run(failure, func(t *testing.T) {
+			if !inGatewayProcess(t) {
+				return
+			}
+			reader, writer := io.Pipe()
+			defer reader.Close()
+			defer writer.Close()
+			output := tailnetAnnouncementOnly{sink: writer}
+			switch failure {
+			case "closed":
+				reader.Close()
+			case "short":
+				output.sink = shortOutput{}
+			}
+			listener := &pendingTailnetListener{}
+			node := &closeProbe{}
+			join := func(context.Context, tailscaleAuthKey, uint16) (tailnetEndpoint, error) {
+				return tailnetEndpoint{listener: listener, node: node, name: "demo"}, nil
+			}
+			var stderr bytes.Buffer
+			code := runGateway(tailnetArgs(tailscaleAccessFile(t)), output, &stderr, os.Stdin, join)
+			if code != 1 || !strings.Contains(stderr.String(), "cannot announce Tailscale access") {
+				t.Errorf("missing announcement failure or wrong exit code %d", code)
+			}
+			for _, hint := range []string{"The gateway has stopped", "Restart with a fresh Tailscale auth key"} {
+				if !strings.Contains(stderr.String(), hint) {
+					t.Errorf("missing failure guidance %q", hint)
+				}
+			}
+			if listener.accepted || !listener.closed || !node.closed {
+				t.Errorf("Accept called = %t, listener closed = %t, node closed = %t", listener.accepted, listener.closed, node.closed)
+			}
+		})
 	}
 }
 
@@ -462,7 +542,8 @@ func TestTailnetListenerFailureKeepsWorkstationListener(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case <-inbound.announcement:
+	case announcement := <-inbound.announcement:
+		close(announcement.published)
 	case <-time.After(3 * time.Second):
 		t.Fatal("missing Tailscale announcement")
 	}
@@ -518,15 +599,18 @@ func TestWorkstationListenerFailureDoesNotWaitForTailscaleCleanup(t *testing.T) 
 	})
 }
 
-func TestTailscaleHelpExplainsInput(t *testing.T) {
+func TestTailscaleHelpExplainsInputAndAnnouncementFailure(t *testing.T) {
 	var out bytes.Buffer
 	if run([]string{"--help"}, &out, io.Discard) != 0 {
 		t.Fatal("gateway help failed")
 	}
 	text := strings.Join(strings.Fields(out.String()), " ")
-	for _, rule := range []string{"printable ASCII without spaces", "LF only", "4096 bytes", "10 seconds"} {
+	for _, rule := range []string{
+		"printable ASCII without spaces", "LF only", "4096 bytes", "10 seconds",
+		"tailnet listener. On Unix, a closed pipe can instead terminate the gateway with SIGPIPE.",
+	} {
 		if !strings.Contains(text, rule) {
-			t.Errorf("missing Tailscale input rule %q", rule)
+			t.Errorf("missing Tailscale guidance %q", rule)
 		}
 	}
 }

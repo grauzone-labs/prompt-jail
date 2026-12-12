@@ -31,7 +31,7 @@ type inboundAccess struct {
 	server       accessListener
 	history      access.RouteHistory
 	tailscale    *tailscaleAccess
-	announcement <-chan string
+	announcement <-chan tailscaleAnnouncement
 }
 
 func (a *inboundAccess) done() <-chan struct{} {
@@ -103,7 +103,9 @@ func (a *inboundAccess) load(path string, egress access.Reservations, stdout, st
 		return err
 	}
 	a.server = server
-	announceAccess(stdout, stderr, "inbound access", fmt.Sprintf("Listening for access on %v", server.Address()))
+	if err := announceAccess(stdout, fmt.Sprintf("Listening for access on %v", server.Address())); err != nil {
+		fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce inbound access: %s\n", terminal.Line(err.Error()))
+	}
 	a.announcement = a.tailscale.start(server, stderr)
 	if a.tailscale != nil && a.announcement == nil {
 		fmt.Fprintln(stderr, "prompt-jail-gateway: workstation listener reopened."+a.tailscale.recovery())
@@ -111,10 +113,12 @@ func (a *inboundAccess) load(path string, egress access.Reservations, stdout, st
 	return nil
 }
 
-func announceAccess(stdout, stderr io.Writer, name, line string) {
-	if _, err := fmt.Fprintln(stdout, line); err != nil {
-		fmt.Fprintf(stderr, "prompt-jail-gateway: cannot announce %s: %s\n", name, terminal.Line(err.Error()))
+func announceAccess(stdout io.Writer, line string) error {
+	n, err := fmt.Fprintln(stdout, line)
+	if err == nil && n != len(line)+1 {
+		return io.ErrShortWrite
 	}
+	return err
 }
 
 // readAccessFile reads the private JSON file without echoing its values.

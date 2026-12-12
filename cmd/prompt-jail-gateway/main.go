@@ -72,6 +72,9 @@ What the gateway does:
     without spaces, up to 4096 bytes including an optional final newline
     (LF only). Never pass the key as an argument. Network mode none keeps
     both listeners closed and skips the key and the access file.
+    If the gateway cannot print the Tailscale address, port and device
+    name, it exits with code 1 before serving the tailnet listener.
+    On Unix, a closed pipe can instead terminate the gateway with SIGPIPE.
     See "Tailscale access" in the README for setup and connection examples.
 
 Write the allow-list in a text file with one host name per line, such as
@@ -416,8 +419,13 @@ func runGateway(args []string, stdout, stderr io.Writer, input *os.File, join ta
 			return commandline.ExitOK
 		case <-reload:
 			loadInbound()
-		case line := <-inbound.announcement:
-			announceAccess(stdout, stderr, "Tailscale access", line)
+		case announcement := <-inbound.announcement:
+			if err := announceAccess(stdout, announcement.line); err != nil {
+				inbound.stopServing()
+				g.Close()
+				return fail("cannot announce Tailscale access: %s\n%s %s", terminal.Line(err.Error()), stoppedMessage, restartTailscale)
+			}
+			close(announcement.published)
 		case <-inbound.done():
 			inbound.retireStopped(stderr, inbound.retryHint())
 		case <-g.Failed():

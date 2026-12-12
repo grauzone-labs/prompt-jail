@@ -110,11 +110,37 @@ func (a *tailscaleAccess) recovery() string {
 	return " " + restartTailscale
 }
 
-func (a *tailscaleAccess) start(server accessListener, stderr io.Writer) <-chan string {
+// The event loop closes published only after the entire line reaches stdout.
+type tailscaleAnnouncement struct {
+	line      string
+	published chan struct{}
+}
+
+// Shutdown can win before the event loop takes the line or after a
+// failed write. Neither path may accept connections.
+func (e tailnetEndpoint) awaitAnnouncement(ctx context.Context, ready chan<- tailscaleAnnouncement) bool {
+	announcement := tailscaleAnnouncement{
+		line:      fmt.Sprintf("Listening for Tailscale access on %v (%s)", e.address, e.name),
+		published: make(chan struct{}),
+	}
+	select {
+	case ready <- announcement:
+	case <-ctx.Done():
+		return false
+	}
+	select {
+	case <-announcement.published:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (a *tailscaleAccess) start(server accessListener, stderr io.Writer) <-chan tailscaleAnnouncement {
 	if a == nil || a.key == "" {
 		return nil
 	}
-	ready := make(chan string)
+	ready := make(chan tailscaleAnnouncement)
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
 	a.done = make(chan struct{})
@@ -128,15 +154,11 @@ func (a *tailscaleAccess) start(server accessListener, stderr io.Writer) <-chan 
 		stop()
 		if err == nil {
 			defer endpoint.node.Close()
-			// Only the event loop announces a newly bound listener. If it
-			// chooses shutdown instead, nobody can receive the announcement.
-			select {
-			case ready <- fmt.Sprintf("Listening for Tailscale access on %v (%s)", endpoint.address, endpoint.name):
-				server.ServePrivateListener(endpoint.listener)
-			case <-ctx.Done():
+			if !endpoint.awaitAnnouncement(ctx, ready) {
 				endpoint.listener.Close()
 				return
 			}
+			server.ServePrivateListener(endpoint.listener)
 		}
 		if ctx.Err() == nil {
 			fmt.Fprintln(stderr, "prompt-jail-gateway: Tailscale access is closed.", tailscaleFailure(err), restartTailscale)
