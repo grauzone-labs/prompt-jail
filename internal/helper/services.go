@@ -57,12 +57,11 @@ type service struct {
 	// Concurrent starts share one set of checks and one result, even if
 	// the service exits before both callers get their answers.
 	preparing *startAttempt
-	// previous outlives the leader only while members of its group remain.
-	previous *processGroup
 }
 
 // processGroup tracks the remaining members after the leader was collected.
 type processGroup struct {
+	owner *service
 	id    int
 	empty chan struct{}
 }
@@ -101,8 +100,14 @@ type run struct {
 // from Go: when starting a process fails half-way, Go itself waits for the
 // end of the process it had begun, inside os.StartProcess.
 //
-// Account and program checks run outside the lock. The helper must not
-// wait for the output reader or for the service to run under the lock.
+// A start uses the lock in three steps:
+//  1. Wait for a stopping run, unlocking while it ends. Under the lock,
+//     reserve the next start or join the one already in progress.
+//  2. Without the lock, wait for the old group and check the new program
+//     and account. Reaping, stop timers and other requests can proceed.
+//  3. Under the lock, check for shutdown, launch and publish one result.
+//
+// The helper must not wait for output or the service to run under the lock.
 // Log lines go to a sink that never waits (output.go), and processes start
 // through a launcher before switching to the service's user (launch.go).
 //
@@ -119,8 +124,8 @@ type services struct {
 	// running maps the process ID of every running service to the service.
 	running map[int]*service
 	// draining maps the IDs of groups whose leaders have been collected
-	// to their services. Only a new start waits for one of these groups.
-	draining map[int]*service
+	// to the remaining groups. Only a new start waits for one of them.
+	draining map[int]*processGroup
 	// Closing this channel also wakes starts waiting for a previous run.
 	closing chan struct{}
 	// stopTimeout is how long a process may take to end after SIGTERM,
@@ -137,7 +142,7 @@ func newServices(declarations []declaration, stopTimeout time.Duration, output [
 	s := &services{
 		check:       check,
 		closing:     make(chan struct{}),
-		draining:    make(map[int]*service),
+		draining:    make(map[int]*processGroup),
 		running:     map[int]*service{},
 		stopTimeout: stopTimeout,
 		output:      output,
@@ -189,88 +194,82 @@ func (s *services) shuttingDown() bool {
 	}
 }
 
-// waitWithoutLock drops the lock until the event, shutdown or an optional
-// deadline. It returns with the lock held again.
-func (s *services) waitWithoutLock(done <-chan struct{}, deadline <-chan time.Time) error {
-	s.mu.Unlock()
-	select {
-	case <-done:
-	case <-deadline:
-	case <-s.closing:
-	}
-	return s.relockForStart()
-}
-
-// relockForStart takes the lock again after a wait or a program check.
-// Shutdown wins over any result obtained while the lock was released.
-func (s *services) relockForStart() error {
-	s.mu.Lock()
-	if s.shuttingDown() {
-		return errShuttingDown
-	}
-	return nil
-}
-
 // startService is shared by initial startup and management requests.
-// It holds mu on entry to each step and on return from it. Methods ending
-// in Locked keep mu throughout. Both waitWithoutLock and
-// startReserved let other requests, reaping and shutdown proceed.
-// Each time we regain mu, relockForStart checks for shutdown before
-// we can use the result. The reservation protects the service across
-// these gaps, even if another start arrives during a slow check.
+// No call releases a lock held by its caller. See services for the steps.
 func (s *services) startService(service *service) (status, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	for service.run != nil && service.run.stopRequested && !s.shuttingDown() {
+		ended := service.run.ended
+		s.mu.Unlock()
+		select {
+		case <-ended:
+		case <-s.closing:
+		}
+		s.mu.Lock()
+	}
 	if s.shuttingDown() {
+		s.mu.Unlock()
 		return status{}, errShuttingDown
 	}
-	for service.run != nil {
-		if !service.run.stopRequested {
-			return service.status, nil
-		}
-		if err := s.waitWithoutLock(service.run.ended, nil); err != nil {
-			return status{}, err
-		}
+	if service.run != nil {
+		current := service.status
+		s.mu.Unlock()
+		return current, nil
 	}
 	if pending := service.preparing; pending != nil {
-		if err := s.waitWithoutLock(pending.done, nil); err != nil {
-			return status{}, err
+		s.mu.Unlock()
+		select {
+		case <-pending.done:
+			return pending.result, pending.err
+		case <-s.closing:
+			return status{}, errShuttingDown
 		}
-		return pending.result, pending.err
 	}
 
-	// Reserve the start before dropping the lock. No other request can
-	// launch this service while its group drains or its checks run.
 	attempt := &startAttempt{done: make(chan struct{})}
 	service.preparing = attempt
-	attempt.result, attempt.err = s.startReserved(service)
+	group := s.previousGroupLocked(service)
+	s.mu.Unlock()
+
+	prepared, err := s.prepareStart(service.declaration, group)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.shuttingDown():
+		attempt.err = errShuttingDown
+	case err != nil:
+		attempt.result, attempt.err = s.failedStartLocked(service, err)
+	default:
+		attempt.result, attempt.err = s.startLocked(service, prepared)
+	}
 	service.preparing = nil
 	close(attempt.done)
 	return attempt.result, attempt.err
 }
 
-// startReserved enters and returns with mu held. It drops mu separately
-// for the group wait and the account and program checks. Only the owner
-// of service.preparing can start a process or record a failure here.
-func (s *services) startReserved(service *service) (status, error) {
-	if !s.releaseIfEmptyLocked(service) {
-		if err := s.waitWithoutLock(service.previous.empty, time.After(s.stopTimeout)); err != nil {
-			return status{}, err
+// prepareStart waits and checks the program without holding mu. On
+// timeout, take mu briefly to retire a group that emptied without
+// a child exit the helper could observe.
+func (s *services) prepareStart(service declaration, group *processGroup) (preparedProcess, error) {
+	if group != nil {
+		select {
+		case <-group.empty:
+		case <-s.closing:
+			return preparedProcess{}, errShuttingDown
+		case <-time.After(s.stopTimeout):
+			s.mu.Lock()
+			remaining := s.previousGroupLocked(group.owner)
+			s.mu.Unlock()
+			if remaining != nil {
+				return preparedProcess{}, fmt.Errorf("processes of the previous run are still running in group %d after %v", group.id, s.stopTimeout)
+			}
 		}
-		if !s.releaseIfEmptyLocked(service) {
-			return s.failedStartLocked(service, fmt.Errorf("processes of the previous run are still running in group %d after %v", service.previous.id, s.stopTimeout))
-		}
 	}
-
-	s.mu.Unlock()
-	prepared, err := prepareProcess(service.declaration, s.check)
-	if closing := s.relockForStart(); closing != nil {
-		return status{}, closing
+	if s.shuttingDown() {
+		return preparedProcess{}, errShuttingDown
 	}
-	if err != nil {
-		return s.failedStartLocked(service, err)
-	}
-	return s.startLocked(service, prepared)
+	return prepareProcess(service, s.check)
 }
 
 // failedStartLocked reports the same cause to the caller, list and log.
@@ -295,8 +294,8 @@ func (s *services) startLocked(service *service, prepared preparedProcess) (stat
 	service.run = &run{started: process, ended: make(chan struct{})}
 	// A new leader proves that Linux has released this number, even if
 	// another parent collected the last member of the previous group.
-	if owner := s.draining[process.pid]; owner != nil {
-		s.releaseGroupLocked(owner)
+	if old := s.draining[process.pid]; old != nil {
+		s.releaseGroupLocked(old)
 	}
 	s.running[process.pid] = service
 	s.log("starting service %q as process %d", service.Name, process.pid)
@@ -425,7 +424,7 @@ func (s *services) cleanUp() {
 func (s *services) cleanUpOne() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	pid := endedChild()
+	pid, _ := endedChild(unix.WNOHANG)
 	if pid == 0 {
 		return false
 	}
@@ -450,15 +449,14 @@ func (s *services) cleanUpOne() bool {
 		_, err = syscall.Wait4(pid, &result, 0, nil)
 	}
 	if !isService {
-		if owner := s.draining[group]; owner != nil {
-			s.releaseIfEmptyLocked(owner)
+		if old := s.draining[group]; old != nil && groupGone(group) {
+			s.releaseGroupLocked(old)
 		}
 		return true
 	}
 	delete(s.running, pid)
-	if !previousGroupGone(pid) {
-		service.previous = &processGroup{id: pid, empty: make(chan struct{})}
-		s.draining[pid] = service
+	if !groupGone(pid) {
+		s.rememberGroupLocked(service, pid)
 	}
 	ended := service.run
 	service.run = nil
@@ -490,11 +488,11 @@ func (s *services) cleanUpOne() bool {
 	return true
 }
 
-// previousGroupGone checks a group after its leader has been collected.
+// groupGone checks a group after its leader has been collected.
 // A negative ID addresses a group. Signal zero asks whether it has any
 // members without sending a signal. A permission error cannot establish
 // that the group is empty, so in doubt we keep the start waiting.
-func previousGroupGone(id int) bool {
+func groupGone(id int) bool {
 	if errors.Is(syscall.Kill(-id, 0), syscall.ESRCH) {
 		return true
 	}
@@ -507,47 +505,50 @@ func previousGroupGone(id int) bool {
 	return numberReused
 }
 
-// releaseIfEmptyLocked wakes a waiting start when the last member has been
-// collected. Check again on start and at the deadline in case a member
-// left the group without an exit that the helper could observe.
-func (s *services) releaseIfEmptyLocked(service *service) bool {
-	group := service.previous
-	if group == nil {
-		return true
+// rememberGroupLocked keeps one record until reaping wakes the next start.
+func (s *services) rememberGroupLocked(owner *service, id int) {
+	s.draining[id] = &processGroup{owner: owner, id: id, empty: make(chan struct{})}
+}
+
+// previousGroupLocked looks through only the groups still draining.
+// Indexing by group ID makes the more frequent child lookups constant time.
+func (s *services) previousGroupLocked(owner *service) *processGroup {
+	for _, group := range s.draining {
+		if group.owner != owner {
+			continue
+		}
+		if !groupGone(group.id) {
+			return group
+		}
+		s.releaseGroupLocked(group)
+		break
 	}
-	if !previousGroupGone(group.id) {
-		return false
-	}
-	s.releaseGroupLocked(service)
-	return true
+	return nil
 }
 
 // releaseGroupLocked forgets the old group and wakes its waiting start.
-func (s *services) releaseGroupLocked(service *service) {
-	group := service.previous
+func (s *services) releaseGroupLocked(group *processGroup) {
 	delete(s.draining, group.id)
-	service.previous = nil
 	close(group.empty)
 }
 
 // endedChild returns the ID of a child process that has ended and is not
-// cleaned up yet, or 0 if there is none. It only looks: the process stays
-// as it is, so that its ID stays its own until cleanUpOne has dealt with
-// it.
-func endedChild() int {
+// cleaned up yet. With WNOHANG it returns 0 if none is ready. It only
+// looks, so the child keeps its ID until cleanUpOne has dealt with it.
+func endedChild(flags int) (int, error) {
 	for {
 		var info unix.Siginfo
 		// P_ALL: any child. WEXITED: one that has ended. WNOHANG: do not
 		// wait for one. WNOWAIT: leave it as it is.
-		err := unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil)
+		err := unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOWAIT|flags, nil)
 		switch {
 		case errors.Is(err, unix.EINTR): // interrupted: ask again
 			continue
-		case err != nil: // the helper has no children
-			return 0
+		case err != nil:
+			return 0, err
 		}
 		// Linux leaves the ID at 0 when no child has ended.
-		return int((*childInfo)(unsafe.Pointer(&info)).PID)
+		return int((*childInfo)(unsafe.Pointer(&info)).PID), nil
 	}
 }
 

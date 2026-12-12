@@ -187,11 +187,9 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 	// processes has ended. The helper asks for it, and for the signals
 	// below, before it starts the first process, so that it misses none.
 	//
-	// Go drops a signal when the channel for it is full. For SIGCHLD one
-	// place is enough: a waiting SIGCHLD makes the helper clean up every
-	// process that has ended by then, however many signals arrived. The
-	// first stop ends the helper, so it too needs only one place. Keep it
-	// separate so a burst of forwarded signals cannot fill that place.
+	// Go drops a signal when the channel for it is full. The first stop
+	// ends the helper, so one place is enough. Keep it separate so a
+	// burst of forwarded signals cannot fill that place.
 	supervised.watchChildren()
 	// Podman sends SIGTERM to stop the container. LXC on Proxmox sends
 	// SIGPWR for shutdown and SIGINT for a restart.

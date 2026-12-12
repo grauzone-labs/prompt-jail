@@ -39,9 +39,9 @@ func TestReusedGroupNumberDoesNotDelayAStart(t *testing.T) {
 		missing := t.TempDir() + "/missing"
 		database := declaration{Name: "database", User: account.Username, Command: []string{missing}}
 		s := newServices([]declaration{database}, time.Minute, [2]*os.File{}, t.Logf, checkProgram)
-		old := &processGroup{id: other.Process.Pid, empty: make(chan struct{})}
-		s.declared[0].previous = old
-		s.draining[old.id] = s.declared[0]
+		s.mu.Lock()
+		s.rememberGroupLocked(s.declared[0], other.Process.Pid)
+		s.mu.Unlock()
 		then := time.Now()
 		if got := s.answerRequest("service start database"); !strings.Contains(got.stderr, missing) || !time.Now().Equal(then) {
 			t.Errorf("start should check the program without waiting for another group, got %+v after %v", got, time.Since(then))

@@ -11,8 +11,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // ProgramCheckPause holds one service's program check open. Each test
@@ -89,16 +87,8 @@ func (h *TestServices) WatchChildren() { h.s.watchChildren() }
 // ReapChild waits for one exit and lets the helper collect it.
 func (h *TestServices) ReapChild(t *testing.T) {
 	t.Helper()
-	var info unix.Siginfo
-	for {
-		err := unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOWAIT, nil)
-		if err == unix.EINTR {
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		break
+	if _, err := endedChild(0); err != nil {
+		t.Fatal(err)
 	}
 	if !h.s.cleanUpOne() {
 		t.Fatal("the helper did not collect the child")

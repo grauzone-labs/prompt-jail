@@ -174,11 +174,15 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 | `service start <name>` | Starts the service, unless it runs already. | `<service>`, as it is after the start |
 | `service stop <name>` | Stops the service, if it runs, and answers when its process has ended. For a service that does not run, it changes nothing. | `<service>`, as the stop left it |
 
-If the previous run is still stopping, `service start` first waits for that run's main process to end. After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise the helper waits up to `--stop-timeout` for the group to empty. Concurrent starts share the same attempt and result.
+If the previous run is still stopping, `service start` first waits for its main process to end. The stop timeout determines when the helper sends SIGKILL. It cannot guarantee when Linux will finish ending the process, so this first wait has no fixed deadline.
 
-- If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the group number and how long the helper waited. You can try `service start` again.
+After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise a separate wait of up to `--stop-timeout` begins. Concurrent starts share the same attempt and result.
+
+- If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can try `service start` again.
 - If shutdown begins during the wait, the start returns exit status `4`.
 - During the group wait the previous run has ended. A `service stop` request reports the current state, usually `stopped` or `exited` with the previous exit code or signal. It does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
+
+To investigate a timeout, run `ps -e -o pid,pgid,stat,comm` where the helper runs, inside the agent container for a sandbox. This command uses the Linux version of `ps` from procps. Look for the reported ID in the `PGID` column. A `D` in `STAT` means an uninterruptible wait, often for disk I/O. The processes may have ended by the time you look.
 
 A result is one JSON object on one line. `<service>` is an object with these fields:
 

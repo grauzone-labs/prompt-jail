@@ -150,7 +150,8 @@ func wrongValue(wrongType *json.UnmarshalTypeError) string {
 	return prefix + fmt.Sprintf("the field %q must be a text in quotes", field)
 }
 
-// lineOf returns the number of the line that holds the byte at the one-based JSON offset.
+// lineOf finds the byte at a one-based JSON syntax or type error offset.
+// A newline at that position belongs to the line it ends.
 func lineOf(content []byte, offset int64) int {
 	offset = min(max(offset, 1)-1, int64(len(content)))
 	return 1 + bytes.Count(content[:offset], []byte("\n"))

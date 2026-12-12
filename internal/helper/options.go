@@ -22,7 +22,8 @@ type options struct {
 	managementListen string
 	// managementKeyFile is the path of the file with the management key.
 	managementKeyFile string
-	// stopTimeout is how long a service may take to end after SIGTERM.
+	// stopTimeout limits the wait after SIGTERM and, separately, the
+	// wait for the previous process group on restart.
 	stopTimeout time.Duration
 	help        bool
 	version     bool
@@ -88,10 +89,10 @@ after the stop timeout to clean up services, plus up to 3 seconds to drain
 output. Podman waits 10 seconds by default before killing the container.
 
 Signals:
-  SIGTERM, SIGINT, SIGPWR   The helper stops every service and ends: each
-                            service gets SIGTERM, which asks a program to
-                            end, and, if it still runs when the stop timeout
-                            is over, SIGKILL for its process group.
+  SIGTERM, SIGINT, SIGPWR   The helper sends SIGTERM to each service to ask
+                            it to end. If a service still runs after the stop
+                            timeout, the helper sends SIGKILL to its process
+                            group. Once all services end, the helper exits.
   SIGHUP, SIGQUIT,          The helper passes the signal on to every running
   SIGUSR1, SIGUSR2          service.
 
