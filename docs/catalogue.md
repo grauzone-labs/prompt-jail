@@ -1,10 +1,8 @@
 # Catalogue
 
-Run `prompt-jail agent list --available` or `prompt-jail module list` on
-your workstation. The commands need no sandbox. They show the catalogue
-version and source, then the matching agents or modules. Neither
-lists tools. If you have the YAML file for a tool, you can
-[preview its definition](definitions.md#preview-a-definition) locally.
+Run `prompt-jail agent list --available` or `prompt-jail module list` to see
+the catalogue version, source and matching entries. You need no sandbox.
+Neither command lists tools. To inspect a tool, [preview its definition](definitions.md#preview-a-definition).
 
 ## Where the catalogue comes from
 
@@ -21,9 +19,8 @@ or `prompt-jail agent list --available --offline`.
 
 ## Reading JSON output
 
-Run `prompt-jail module list --offline --output json` and check
-`server_configured`. A value of `true` means a configured build. A value
-of `false` means a source build, as in this example.
+Check `server_configured` in `prompt-jail module list --offline --output json`.
+`true` means a configured build. This source build reports `false`.
 
 ```json
 {"source":"embedded","catalogue_version":1,"server_configured":false,"fallback":false,"modules":[]}
@@ -39,21 +36,17 @@ of `false` means a source build, as in this example.
 
 ## Troubleshooting downloads
 
-Your **CLI provider** is the person or team that distributed your copy of
-`prompt-jail`. The **catalogue publisher** makes signed revisions available
-at the URL built into that copy. If you don’t know who publishes the signed
-catalogue, ask your CLI provider.
+Your **CLI provider** distributed your copy of `prompt-jail`. The **catalogue publisher**
+serves the signed revisions. If you don’t know who publishes the signed catalogue,
+ask your CLI provider.
 
-**Warning with a list (exit 0).** The list comes from the embedded baseline
-and may be stale. The warning on standard error explains why.
+**Warning with a list (exit 0).** The CLI used the embedded baseline, which may
+be stale. Check the warning on standard error.
 
-- `hostname lookup failed for the catalogue server or proxy` can mean a
-  misspelled hostname or a DNS outage. Check your proxy settings and ask
-  your CLI provider to confirm the server address if the problem persists.
-- `could not connect to the catalogue server or proxy` means the connection
-  could not be opened.
-- `could not get a reply from the catalogue server or proxy` means the
-  connection dropped or timed out before a reply.
+- `hostname lookup failed` can mean a misspelled hostname or DNS outage.
+  Check proxy settings and ask your CLI provider to confirm the server address.
+- `could not connect` means the connection never opened.
+- `could not get a reply` means it dropped or timed out before a reply.
 
 **Error with no list (exit 1).** HTTP errors from the server or proxy,
 unexpected replies, incomplete data and failed verification stop the command.
@@ -72,11 +65,9 @@ Use `--offline` for the baseline. If that fails too, [check your build](#build-e
 | `unsupported catalogue schema` | Ask the catalogue publisher to keep serving schema 1 at the configured URL. Use `--offline` in the meantime. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 
-Report other HTTP codes to the server or proxy administrator.
-If the CLI rejects a downloaded catalogue but `--offline` works,
-contact the catalogue publisher.
-Send the output of `prompt-jail version` and the full error, including any
-catalogue versions, file names or byte offsets.
+Report other HTTP codes to the server or proxy administrator. If only
+the downloaded catalogue fails verification, contact the catalogue publisher.
+Include the output of `prompt-jail version` and the full error.
 
 <details>
 <summary>Examples of catalogue rejection messages</summary>
@@ -109,12 +100,11 @@ has a one-minute deadline.
 
 ## Limits of verification
 
-The CLI rejects revisions older than its baseline and requires identical
-document bytes at the same version. A valid signature confirms that the
-expected key signed the revision. A newer revision may still exist.
-A server can replay older signed revisions at or above the baseline because
-the CLI keeps no download history. Blocking the connection can force the
-baseline. Either case can hide a security fix.
+Downloads must be newer than the baseline or match its document byte for
+byte at the same version. A signature verifies the bytes against the trusted key.
+The CLI keeps no download history, so a server can replay a signed revision
+at or above the baseline. Blocking the connection can force the baseline.
+Either can hide a security fix.
 
 Each build trusts one key. Changing it requires a new build with a matching
 signed baseline. See [Building a signed catalogue](catalogue-build.md) for

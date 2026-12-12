@@ -5,12 +5,10 @@ For list commands, see the [catalogue guide](catalogue.md).
 
 ## Catalogue document
 
-Use UTF-8 JSON with `purpose` set to `prompt-jail/catalogue`, schema 1, a positive
-integer version and a definitions array. The CLI rejects unknown fields,
-duplicate keys and repeated pairs of kind and name. Keep serving schema 1 at
-the configured URL while supporting this CLI. A different schema stops both
-list commands during a download, even with a valid signature. One option
-is to serve newer schemas at a separate URL.
+Use UTF-8 JSON with the purpose and schema below, a positive integer version
+and a definitions array. Unknown fields, duplicate keys and repeated kind/name
+pairs fail. Keep schema 1 at the configured URL. Both lists reject other schemas
+even when signed. One option is to serve newer schemas at a separate URL.
 
 ```json
 {
@@ -27,10 +25,10 @@ is to serve newer schemas at a separate URL.
 }
 ```
 
-Use the exact [definition](definitions.md) as `yaml`. For each `lockfile` or `from`,
-include the matching case-sensitive path in `files` with its standard base64 contents
-(`""` for zero bytes). Here `requirements.txt` contains `ruff==0.6.9` plus a newline.
-The signature covers all files. Extra or missing paths fail verification.
+The signature covers the [definition](definitions.md) in `yaml` and all of `files`.
+Include exactly the paths named by `lockfile` and `from`, matching case. Encode
+contents in standard base64 (`""` for zero bytes). Here `requirements.txt` contains
+`ruff==0.6.9` plus a newline.
 
 ## Sign a catalogue and build the CLI
 
@@ -150,15 +148,13 @@ version. This check also catches fallback caused by a mistyped hostname.
 
 ## Replace the source baseline
 
-Configured builds use the overlay. To update the source build separately,
-keep `server.json` set to `null` and copy `catalogue.json` to `internal/catalogue/baseline.json`.
-Set `sourcePublicKey` in `internal/catalogue/client.go` to the independently trusted
-public key (base64-encoded DER). Revisions signed with the same key reuse this setting.
+Keep `server.json` set to `null`. Copy `catalogue.json` to `internal/catalogue/baseline.json`
+and set `sourcePublicKey` in `internal/catalogue/client.go` to the independently trusted
+public key (base64-encoded DER). Reuse it for revisions signed with the same key.
 
-Update the [README](../README.md#build) and [JSON example](catalogue.md#reading-json-output).
-Adjust `TestCatalogueExplainsEmptySourceBuild` and `TestCatalogueListsEmbeddedBaseline`
-in [the end-to-end tests](../test/e2e/catalogue_test.go). `TestCatalogueGuideMatchesJSONOutput`
-checks the example against the CLI.
+Update the [README](../README.md#build), [JSON example](catalogue.md#reading-json-output)
+and [source build tests](../test/e2e/catalogue_test.go) (`TestCatalogueExplainsEmptySourceBuild`,
+`TestCatalogueListsEmbeddedBaseline`). `TestCatalogueGuideMatchesJSONOutput` checks the example.
 
 ## Build errors
 
@@ -178,7 +174,7 @@ to test a temporary CLI with generated keys and a local HTTPS server.
 go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
 ```
 
-The log shows when the CLI uses the [example document](#catalogue-document).
+Compare the log with the [example document](#catalogue-document).
 
 | Test | Result |
 | --- | --- |
