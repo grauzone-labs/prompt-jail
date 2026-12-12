@@ -89,7 +89,9 @@ The helper reads the file once, when it starts. A service that is added to the f
 - **The program is the service.** The helper watches the process it started, and the service lasts as long as that process. A program that starts its work in another process and ends at once counts as ended. The helper then ends the processes left in the service's process group. See [How a service ends](#how-a-service-ends). Name the program itself in `command`. When a shell script is needed, let its last line begin with `exec`, which turns the shell into the program.
 - **A session of its own.** Each service runs in a session and a process group of its own. A session is how Linux groups the processes of one login. A new one separates the service from the helper's terminal, if it has one. A process group is a set of processes Linux can signal together. The service's process leads its group. The processes it starts inherit that group and can later leave it.
 
-Before it starts a service, the helper checks that the user exists and that the program is a file that is marked as executable. A service that does not pass is in the state `failed` at once. Something that only shows when the program is run as the service's user, such as a folder that user may not enter, is found a moment after the start: the service is `running` first and `failed` then. In both cases the field `error` and a line of the helper's output say why.
+Before each launch, the helper runs the **account and program checks**. It looks up the user account named in `user` and checks that the program is a regular file marked as executable. If either check fails, the service enters the `failed` state immediately.
+
+Some problems appear only when the program runs as the service's user. For example, that user may lack permission to enter a folder on the program's path. In that case the service briefly appears as `running` before it becomes `failed`. In both cases the `error` field and a line in the helper's log explain why.
 
 ### The states of a service
 
@@ -191,7 +193,7 @@ What `service stop` does depends on how far the start has progressed.
 | --- | --- |
 | While the previous service process is still stopping | The stop waits for that process to end and reports its result. The pending start can still go ahead. |
 | During the restart wait | The stop reports the same state as `service list` and does not cancel the start. The state is `stopped` or `exited` with the previous exit code or signal, or `failed` with the error from the previous failed start. |
-| During the account and program checks | The stop waits for the start to finish and stops the new run if it started. Shutdown releases the waiting stop even if the checks are still blocked. |
+| During the account and program checks | The stop waits for the start to finish and stops the new run if it started. If shutdown interrupts the checks, the stop returns exit status `0` and the unchanged state shown by `service list`. No new run starts. |
 
 A slow check does not delay `service list` or stops for other services. To make sure you stop the new run, wait for `service start` to succeed and then send `service stop`.
 
