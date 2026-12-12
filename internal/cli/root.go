@@ -42,8 +42,8 @@ In text mode, a forced exit prints one final line on stderr.
 
 JSON error codes:` + errorCodesHelp() + `
 
-"cancelled" describes a failed confirmation prompt. JSON mode never
-prompts, so it cannot return that code today.
+The code "cancelled" means confirmation was declined or the answer was
+unusable. JSON mode never prompts, so it cannot return that code today.
 
 Exit codes:
     0  the command succeeded

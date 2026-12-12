@@ -109,7 +109,7 @@ Every command follows the same rules:
 | --- | --- |
 | `--dry-run` | The command shows what it would do and changes nothing. A command that only reads, such as `version`, prints the same with and without it. |
 | `--output json` | For scripts, success and failure both print one JSON object on one line on stdout and leave stderr empty. The default is plain text (`--output text`). |
-| Go test options | The CLI refuses options such as `-test.v` anywhere before the `--` separator. For a file whose name starts with `-test.`, prefix it with `./` or use the separator, as in `prompt-jail definition preview -- -test.yaml`. |
+| Options starting with `-test.` | The CLI rejects words such as `-test.v` anywhere before the `--` separator so a copied or mistyped option cannot go unnoticed. For a file whose name starts with `-test.`, prefix it with `./` or use the separator, as in `prompt-jail definition preview -- -test.yaml`. |
 | Help with examples | `prompt-jail help [command]` and `prompt-jail [command] --help` show what a command does, examples and its options. Help is always plain text. |
 | Errors | In text mode, errors and failure reports go to stderr and stdout stays empty. An error explains what went wrong and names a command that can fix it when one is available. An invalid command line points to the relevant help. JSON failures include an `error` object alongside any report fields, with a stable `code`, a `message` and a `details` array of strings (empty if none). See `prompt-jail --help` for all codes. |
 | Ctrl-C | Press Ctrl-C to cancel the command. Press it again to force an immediate exit, which can leave output empty or incomplete in either mode. SIGTERM works the same way, as does Ctrl-Break on Windows. |

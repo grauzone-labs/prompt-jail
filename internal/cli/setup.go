@@ -1,17 +1,14 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/grauzone-labs/prompt-jail/internal/backend"
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
@@ -31,8 +28,9 @@ Use --dry-run to print the plan and exit 0 without making changes, even
 when a prerequisite is unmet. The dry run exits 1 if a check reports ERROR
 or no checks are available.
 
-In text mode, setup shows the plan on stderr before applying fixes. Answer
-at the terminal after the question appears, or pass --yes to skip it.
+In text mode, setup shows the plan on stderr before applying fixes.
+Wait for the question before answering. Setup discards earlier input.
+Pass --yes to skip the question.
 Checks that report ERROR appear under "Checks without a result".
 
 With --output json, setup never prompts. Use --dry-run to review the plan
@@ -60,15 +58,15 @@ The last field is false when only shared checks ran. Each plan step has
 Without --dry-run, "shared" and "checks" give the final workstation and
 backend results. Each has "name", "reason", "fix" and a "status" of "ok",
 "missing", "outdated" or "error". Setup does not check again after an
-interrupt, so an interrupted repair report sets both lists to null.
+interrupt, so an interrupted setup report sets both lists to null.
 If automatic fixes ran, each step records its "outcome" as "applied",
 "manual", "failed", "interrupted" or "skipped". An interrupted automatic
 fix may have changed the workstation.
 
 "restart_required" means an applied fix needs the workstation to restart.
 A check waiting for that restart has "restart_pending" set to true.
-After an interrupt, check "error.details" for repair errors and possible
-restart requirements even when "restart_required" is false.
+After an interrupt, check "error.details" for errors from automatic fixes
+and possible restart requirements even when "restart_required" is false.
 "check_errors" lists initial checks with "status": "error". Each entry has
 the same fields as a doctor check and a "shared" flag.` + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
@@ -163,7 +161,7 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 			}
 		}
 		advice := fmt.Sprintf("A fix may be incomplete. Wait for any installer to finish, then run %q before retrying.", setupPreviewCommand(selected.Name))
-		onInterrupt(ctx, plan.interruptReport, advice)
+		onInterrupt(ctx, plan.interruptFailure, advice)
 		applyErr = plan.apply(ctx)
 		// A repair may change the workstation before it fails. Inspect it
 		// again to show what still needs attention.
@@ -561,35 +559,7 @@ func setupPreviewCommand(name string) string {
 	return backendCommand("setup", name) + " --dry-run"
 }
 
-type promptPreparation func(io.Reader, io.Writer) error
-
-// prepareSetupPrompt fails closed unless both streams are terminals and
-// queued answers can be discarded. Call just before writing the question.
-func prepareSetupPrompt(in io.Reader, out io.Writer) error {
-	return prepareTerminal(in, out, discardInput)
-}
-
-// prepareTerminal checks both streams before discarding any queued input.
-func prepareTerminal(in io.Reader, out io.Writer, discard func(uintptr) error) error {
-	stdin, inputIsFile := in.(interface{ Fd() uintptr })
-	stderr, outputIsFile := out.(interface{ Fd() uintptr })
-	if !inputIsFile || !outputIsFile || !term.IsTerminal(int(stdin.Fd())) || !term.IsTerminal(int(stderr.Fd())) {
-		// Keep the existing text diagnostic for piped input.
-		return confirmationRequired("setup needs terminal confirmation. Use --yes to apply the plan or --dry-run to preview it")
-	}
-	if discard(stdin.Fd()) != nil {
-		return confirmationRequired("setup cannot clear pending terminal input. " + previewBeforeApproval)
-	}
-	return nil
-}
-
-const previewBeforeApproval = "Review the plan with --dry-run, then apply it with --yes"
-
-func confirmationRequired(message string) error {
-	return withCode(codeConfirmationRequired, errors.New(message))
-}
-
-func (plan *setupPlan) interruptReport(cause error) error {
+func (plan *setupPlan) interruptFailure(cause error) error {
 	report := interruptedSetupReport{setupPlan: *plan, Shared: nil, Checks: nil, restartStatus: plan.restarts()}
 	diagnostic := setupInterrupt(cause, plan.Backend)
 	var details []string
@@ -610,32 +580,4 @@ func (plan *setupPlan) interruptReport(cause error) error {
 // setupInterrupt names the command that can safely check what remains.
 func setupInterrupt(cause error, name string) error {
 	return fmt.Errorf("%w. See what remains with %q", cause, setupPreviewCommand(name))
-}
-
-func confirmSetup(ctx context.Context, in io.Reader, out io.Writer, preparePrompt promptPreparation) error {
-	if err := preparePrompt(in, out); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintln(out, "Apply the fixes prompt-jail can make? [y/N]"); err != nil {
-		return fmt.Errorf("ask for setup confirmation: %w", err)
-	}
-	line, err := interruptibleRead(ctx, func() ([]byte, error) { return bufio.NewReader(in).ReadSlice('\n') })
-	return confirmationAnswer(line, err)
-}
-
-// confirmationAnswer treats a missing or incomplete answer as refusal.
-func confirmationAnswer(line []byte, err error) error {
-	if errors.Is(err, bufio.ErrBufferFull) {
-		return withCode(codeCancelled, errors.New("setup confirmation is too long. No fixes were applied"))
-	}
-	if err != nil && !errors.Is(err, io.EOF) {
-		return withCode(codeCancelled, fmt.Errorf("read setup confirmation: %w", err))
-	}
-	if err == nil {
-		switch strings.ToLower(strings.TrimSpace(string(line))) {
-		case "y", "yes":
-			return nil
-		}
-	}
-	return withCode(codeCancelled, errors.New("setup cancelled. No fixes were applied"))
 }

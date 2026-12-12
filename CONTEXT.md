@@ -133,7 +133,7 @@ A backend's name, description and capabilities, available without contacting the
 _Avoid_: Definition, manifest
 
 **Identifier**:
-The value prompt-jail and an adapter use to refer to a sandbox. It can differ from the name the user gives the sandbox.
+The value prompt-jail and a backend use to refer to a sandbox. It can differ from the name the user gives the sandbox.
 _Avoid_: Sandbox name
 
 **Prerequisite check**:
@@ -141,7 +141,7 @@ A named, read-only inspection of a requirement shared by all backends or specifi
 _Avoid_: Probe
 
 **Repair**:
-A change that `setup` can apply with approval to meet a missing or outdated prerequisite. The CLI calls it an automatic fix. A plan can also include manual fixes that the user must make.
+A change that `setup` can apply with approval to meet a missing or outdated prerequisite. The setup help calls it an automatic fix. A plan can also include manual fixes that the user must make.
 _Avoid_: Auto-fix
 
 **Capability**:

@@ -138,7 +138,8 @@ Readiness includes the shared workstation checks and the backend's checks.
 An ERROR result takes precedence over missing or outdated prerequisites.
 The command exits 0 for all three results. When no backend is ready,
 the last line in text mode points to setup for the default backend, or
-to doctor on systems without a default.
+to doctor on systems without a default. If that command has no checks,
+the line explains why it cannot determine readiness.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -229,29 +230,24 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context) backendLi
 // readinessHint points to setup where it has a default, otherwise to doctor.
 // Distinguish a missing check from a prerequisite that needs attention.
 func (report prerequisiteReport) readinessHint(defaultName string) string {
-	command, purpose := "prompt-jail doctor", "check prerequisites"
-	var hasChecks bool
-	if defaultName == "" {
-		hasChecks = len(report.findings()) > 0
-	} else {
+	command, target := "prompt-jail doctor", ""
+	if defaultName != "" {
 		command = backendCommand("setup", defaultName)
-		purpose = "review and apply fixes"
-		hasChecks = slices.ContainsFunc(report.Backends, func(b backendReport) bool {
-			return b.Backend == defaultName && len(b.Checks) > 0
-		})
-		if !hasChecks && len(report.Shared) > 0 {
-			hasChecks = true
-			purpose = "review only the workstation prerequisites shared by all backends"
-		}
+		target = " for " + defaultName
 	}
-	if !hasChecks {
-		target := ""
-		if defaultName != "" {
-			target = " for " + defaultName
-		}
+	hasBackendChecks := slices.ContainsFunc(report.Backends, func(b backendReport) bool {
+		return (defaultName == "" || b.Backend == defaultName) && len(b.Checks) > 0
+	})
+	switch {
+	case !hasBackendChecks && len(report.Shared) == 0:
 		return fmt.Sprintf("No backend is confirmed ready. This version has no prerequisite checks%s, so %q has nothing to check.", target, command)
+	case defaultName == "":
+		return fmt.Sprintf("Run %q to check prerequisites.", command)
+	case !hasBackendChecks:
+		return fmt.Sprintf("Run %q to review and apply fixes only for workstation prerequisites shared by all backends.", command)
+	default:
+		return fmt.Sprintf("Run %q to review and apply fixes.", command)
 	}
-	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }
 
 // text lays out a table with one line for every backend and one column for

@@ -251,7 +251,7 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 		return executeOn(newRootCommandWithPrerequisites(registry, prepareSetupPrompt), append([]string{"backend", "list"}, args...))
 	}
 	if got := list(); got.exitCode != 0 || !strings.Contains(got.stdout, "unknown") ||
-		!strings.Contains(got.stdout, "prompt-jail setup --backend podman") || !strings.Contains(got.stdout, "only the workstation prerequisites shared by all backends") {
+		!strings.Contains(got.stdout, "prompt-jail setup --backend podman") || !strings.Contains(got.stdout, "review and apply fixes only for workstation prerequisites shared by all backends") {
 		t.Errorf("want a hint limited to shared prerequisites: %+v", got)
 	}
 	if got := list("--help"); got.exitCode != 0 || strings.Contains(got.stdout, "This version has no checks") {
