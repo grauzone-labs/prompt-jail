@@ -28,7 +28,7 @@ The CLI does not yet list installed agents.`,
 	})
 	list := newCatalogueListCommand(options, definition.KindAgent, "list --available")
 	var available bool
-	list.Flags().BoolVar(&available, "available", false, "List agents available in the catalogue")
+	list.Flags().BoolVar(&available, "available", false, "List agents available in the catalogue (required)")
 	checkArgs := list.Args
 	list.Args = func(cmd *cobra.Command, args []string) error {
 		if err := checkArgs(cmd, args); err != nil {
@@ -64,9 +64,11 @@ func newCatalogueListCommand(options *globalOptions, kind definition.Kind, listU
 		Short: fmt.Sprintf("List %ss available in the catalogue", kind),
 		Long: fmt.Sprintf(`List available %ss from the verified catalogue.
 
-A source build says "no catalogue server configured" and uses only the
-signed embedded baseline. A configured build downloads the full catalogue
-unless you use --offline.
+A source build says "no catalogue server configured" and always uses the
+signed embedded baseline.
+
+Downloads in configured builds
+Each list command downloads the full catalogue unless you use --offline.
 
 If a hostname lookup or connection attempt fails, or the connection closes
 or times out before a reply, the CLI warns and shows the possibly outdated

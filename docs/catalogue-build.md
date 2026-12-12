@@ -2,28 +2,10 @@
 
 For list commands and download errors, see the [catalogue guide](catalogue.md).
 
-- To try a nonempty catalogue in a repository checkout, [run the local Go test](#try-a-download-with-go).
-- To diagnose a configured build, [verify the baseline offline](#check-the-signed-catalogue-offline), then [check the download](#check-the-download).
 - To publish a revision or configure a new CLI, [start with the signing instructions](#sign-a-catalogue-and-build-the-cli).
+- To diagnose a configured build, [verify the baseline offline](#check-the-signed-catalogue-offline), then [check the download](#check-the-download).
 - For source builds, [sign the catalogue](#sign-a-catalogue-and-build-the-cli), then [replace the embedded baseline](#replace-the-embedded-baseline-for-source-builds).
-
-## Try a download with Go
-
-With [Go and project dependencies](../README.md#build), run this local HTTPS test from the repository root.
-
-```bash
-go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
-```
-
-| Subtest | Expected result |
-| --- | --- |
-| `verified_definitions` | Downloaded version 3 lists `test-agent`. |
-| `explicit_offline` | Version 2 lists `offline-agent` and `offline-module` without a request. |
-| `same_version_and_document` | The CLI accepts a new signature on the unchanged version 2 document. |
-| `reject_tampering` | Changing the YAML, a lockfile or a file named by a step invalidates the signature. |
-| `reject_invalid_responses` | The CLI rejects invalid definitions, missing or extra files and older revisions. |
-| `reject_untrusted_TLS` | An untrusted certificate stops the download. An explicit `--offline` retry succeeds. |
-| `fallback` | After the server stops, version 2 appears with a warning and `"fallback":true`. |
+- To try a nonempty catalogue in a repository checkout, [run the local Go test](#try-a-download-with-go).
 
 ## Sign a catalogue and build the CLI
 
@@ -179,3 +161,21 @@ go test -count=1 -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalo
 ```
 
 Update the [status and build notes](../README.md#build), [catalogue guide and JSON example](catalogue.md#reading-json-output) and [source build tests](../test/e2e/catalogue_test.go) (`TestCatalogueExplainsEmptySourceBuild`, `TestCatalogueListsEmbeddedBaseline`). `TestCatalogueGuideMatchesJSONOutput` checks the example.
+
+## Try a download with Go
+
+With [Go and project dependencies](../README.md#build), run this local HTTPS test from the repository root.
+
+```bash
+go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
+```
+
+| Subtest | Expected result |
+| --- | --- |
+| `verified_definitions` | Downloaded version 3 lists `test-agent`. |
+| `explicit_offline` | Version 2 lists `offline-agent` and `offline-module` without a request. |
+| `same_version_and_document` | The CLI accepts a new signature on the unchanged version 2 document. |
+| `reject_tampering` | Changing the YAML, a lockfile or a file named by a step invalidates the signature. |
+| `reject_invalid_responses` | The CLI rejects invalid definitions, missing or extra files and older revisions. |
+| `reject_untrusted_TLS` | An untrusted certificate stops the download. An explicit `--offline` retry succeeds. |
+| `fallback` | After the server stops, version 2 appears with a warning and `"fallback":true`. |
