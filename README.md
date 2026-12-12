@@ -393,7 +393,7 @@ To add or remove a route, rotate the token, or switch user-facing SSH on or off,
 
 To move a tool to a different port, remove its old route and add a fresh host name for the new port in the same file. Each gateway process remembers the first agent container IP address and port for each host name, ignoring case and a trailing dot. It rejects the whole update if a name changes destination, even after route removal or token rotation. You can restore the same name at its original destination. The process remembers up to 4096 distinct names and refuses additional names without forgetting earlier ones.
 
-If the access listener fails and you reopen it with a different `agent_container` IP address in the same process, use fresh names for all routes. Any name bound to the old address keeps the listener from reopening.
+If you reopen a failed listener with a different `agent_container` IP address in the same process, use fresh names for routes to the new address. The listener stays closed if the replacement file includes a name bound to the old address. Removed names that are absent from the file do not prevent reopening.
 
 After restarting the gateway process, you can keep a name for the same service in the same sandbox. Give a different service a fresh name, even if it takes over the same address and port. The gateway cannot detect that replacement or remember bindings across processes. Reloading or restarting does not clear browser data. Tool authors should use host-only cookies because cookies scoped to a parent domain can reach sibling tool names.
 
@@ -407,7 +407,7 @@ Tools serve content from the agent container. The gateway removes the tool's bro
 
 The gateway refuses service worker script requests with 403 when it sees `Service-Worker` or `Sec-Fetch-Dest: serviceworker`. Its [worker policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/worker-src) allows dedicated and shared workers only from `blob:` URLs. Browsers that enforce this policy block `data:` workers and even same-origin worker scripts such as `new Worker('/worker.js')`. Tools that require these workers or service workers may lose features. The gateway still allows ordinary page scripts and WebSockets from the tool's own origin.
 
-A service worker installed before these protections can still answer requests after a route is removed, the token changes or the gateway stops. If you used the tool address before these protections, close its tabs and clear that site's data, including service workers, in the browser before using it again. Alternatively, use a fresh tool host name.
+A service worker already registered on the tool's origin can answer requests even after route removal, token rotation or gateway shutdown. Another local server may have used the same scheme, host name and port. If a registration might already exist, use a fresh tool host name or close the tool's tabs and clear that site's data, including service workers, in the browser before opening the tool.
 
 Browser navigation uses the workstation's network outside the sandbox's allow-list. WebRTC and DNS prefetch can also use that network in browsers that ignore the gateway's WebRTC and DNS-prefetch controls. [Content Security Policy](https://www.w3.org/TR/CSP3/#directive-webrtc) · [DNS prefetch control](https://secure-headers-project.owasp.org/response-headers/)
 
