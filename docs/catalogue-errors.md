@@ -1,8 +1,8 @@
 # Catalogue errors and warnings
 
-A [list command](catalogue.md) with a [warning](#connection-warnings) already shows the baseline. For [download errors](#download-errors) or [rejected catalogues](#rejected-catalogues), retry with `--offline`. If that fails, see [build errors](#build-errors).
+A [list command](catalogue.md) with a [warning](#connection-warnings) already shows the baseline. For [download errors](#download-errors) or [rejected catalogues](#rejected-catalogues) from the server, retry with `--offline`. If that fails, see [build errors](#build-errors).
 
-Your **CLI provider** distributed your copy of `prompt-jail`. The **catalogue publisher** serves signed revisions. If you’re unsure who publishes the signed catalogue, ask your CLI provider. For **network support**, contact whoever manages your network or proxy.
+Your **CLI provider** distributed your copy of `prompt-jail`. The **catalogue publisher** serves signed revisions. If you're unsure who publishes the signed catalogue, ask your CLI provider. For **network support**, contact whoever manages your network or proxy.
 
 ## Connection warnings
 
@@ -30,7 +30,9 @@ Report other HTTP codes from the server to the catalogue publisher and from the 
 
 ## Rejected catalogues
 
-Use `--offline` to list the verified baseline. Send the catalogue publisher the full error and `prompt-jail version` output. Names and numbers are examples.
+If the error includes `invalid embedded baseline`, see [build errors](#build-errors). Offline mode needs the same baseline.
+
+For a rejected download, use `--offline` to list the verified baseline. Send the catalogue publisher the full error and `prompt-jail version` output. Names and numbers are examples.
 
 - **Files** — `the file "requirements.txt" is missing`, `no step references the file "extra"` or `the catalogue contains a file that no step references`.
 - **Definitions** — `catalogue definition 1 is invalid` or `catalogue defines module "example" more than once`.

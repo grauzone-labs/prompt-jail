@@ -6,7 +6,7 @@ This guide is for maintainers who sign catalogues or build the CLI. To explore t
 
 Use UTF-8 JSON with the purpose and schema shown below, a positive integer version and a definitions array. The CLI rejects unknown fields, duplicate keys and repeated kind/name pairs.
 
-This CLI’s `agent list --available` and `module list` reject newer schemas. When publishing a new schema, keep serving schema 1 at the existing URL. One option is a separate URL per schema. Changing the built-in URL requires a new CLI build.
+This CLI's `agent list --available` and `module list` reject newer schemas. When publishing a new schema, keep serving schema 1 at the existing URL. One option is a separate URL per schema. Changing the built-in URL requires a new CLI build.
 
 ```json
 {
@@ -117,7 +117,7 @@ A version stamp alone leaves the server unconfigured. After either build, requir
 
 ### Check the download
 
-Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build directory off the server. Verify the downloaded version after every publication. Use your CLI’s path for `bin/prompt-jail`. The check fails on fallback.
+Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build directory off the server. Verify the downloaded version after every publication. Use your CLI's path for `bin/prompt-jail`. The check fails on fallback.
 
 ```sh
 (

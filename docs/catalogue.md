@@ -2,7 +2,7 @@
 
 Run `prompt-jail agent list --available` for available agents or `prompt-jail module list` for modules. Both show the catalogue version and source. You need no sandbox.
 
-Neither command lists tools. If you have a tool’s local YAML file, [preview its definition](definitions.md#preview-a-definition).
+Neither command lists tools. If you have a tool's local YAML file, [preview its definition](definitions.md#preview-a-definition).
 
 ## Where the catalogue comes from
 
