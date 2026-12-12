@@ -96,6 +96,7 @@ func (c client) load(ctx context.Context) (Revision, error) {
 	}
 	if c.options.AllowFallback && errors.Is(err, ErrUnavailable) {
 		embedded.source = Fallback
+		embedded.fallbackCause = err
 		return embedded, nil
 	}
 	if err == nil {

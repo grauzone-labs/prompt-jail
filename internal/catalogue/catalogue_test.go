@@ -10,13 +10,13 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"reflect"
 	"strings"
 	"syscall"
@@ -27,13 +27,17 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/definition"
 )
 
+// The release check uses the same offline verification as a source build
+// and additionally requires the server settings from the build overlay.
+var requireCatalogueServer = flag.Bool("require-catalogue-server", false, "fail if the CLI has no catalogue server configured")
+
 func TestEmbeddedCatalogueVerifiesOffline(t *testing.T) {
 	revision, err := Load(t.Context(), Options{Offline: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("Signed catalogue uses %d of %d bytes (%d bytes remaining)", len(baseline), maxDownload, maxDownload-len(baseline))
-	if os.Getenv("PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER") == "1" && revision.Source() != Offline {
+	if *requireCatalogueServer && revision.Source() != Offline {
 		t.Fatal("release build requires a configured catalogue server")
 	}
 }
@@ -277,6 +281,17 @@ func TestCatalogueFallsBackWhenDNSFails(t *testing.T) {
 	if err != nil || revision.Source() != Fallback {
 		t.Fatalf("got source %q, error %v, want the baseline", revision.Source(), err)
 	}
+	if cause := revision.FallbackCause(); !errors.Is(cause, ErrUnavailable) ||
+		cause.Error() != "hostname lookup failed for the catalogue server or proxy" {
+		t.Fatalf("got %v, want a hostname lookup warning without the address", cause)
+	}
+	c.options.AllowFallback = false
+	_, err = c.load(t.Context())
+	var dns *net.DNSError
+	if !errors.Is(err, ErrUnavailable) || !errors.As(err, &dns) ||
+		!strings.Contains(err.Error(), "hostname lookup failed") || strings.Contains(err.Error(), "catalogue.invalid") {
+		t.Fatalf("got %v, want DNS failure with the cause preserved and hostname omitted", err)
+	}
 }
 
 // stalledBody blocks until the HTTP client's deadline cancels the request.
@@ -479,6 +494,7 @@ func TestCatalogueFallsBackOnlyWhenTheProxyCannotBeReached(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.status == 0 {
+				proxyURL.User = url.UserPassword("test-user", "test-password")
 				proxy.Close()
 			}
 			// Force even the loopback destination through a local proxy.
@@ -494,6 +510,11 @@ func TestCatalogueFallsBackOnlyWhenTheProxyCannotBeReached(t *testing.T) {
 			}
 			if err != nil || revision.Source() != Fallback {
 				t.Fatalf("got source %q, error %v, want the baseline", revision.Source(), err)
+			}
+			var op *net.OpError
+			if cause := revision.FallbackCause(); !errors.As(cause, &op) ||
+				cause.Error() != "could not connect to the catalogue server or proxy" {
+				t.Fatalf("got %v, want the dial failure without proxy details", cause)
 			}
 		})
 	}

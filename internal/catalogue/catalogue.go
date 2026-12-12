@@ -30,12 +30,17 @@ const (
 type Revision struct {
 	version        uint64
 	source         Source
+	fallbackCause  error
 	entries        []Entry
 	documentDigest [sha256.Size]byte
 }
 
 // Source reports how Load obtained this revision.
 func (r Revision) Source() Source { return r.source }
+
+// FallbackCause returns the download failure that led to automatic
+// fallback, or nil when the caller received the requested revision.
+func (r Revision) FallbackCause() error { return r.fallbackCause }
 
 // Version returns the version in the signed document.
 func (r Revision) Version() uint64 { return r.version }

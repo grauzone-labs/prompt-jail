@@ -72,7 +72,7 @@ decompression leaves less than 9 MiB for file contents.
 
 Before publishing or building, run this from the repository root. The Go overlay
 replaces the embedded baseline and server settings for the signature and size checks.
-`PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1` also rejects `null` in `server.json`.
+The test flag `-require-catalogue-server` also rejects `null` in `server.json`.
 **Stop on failure.** This check cannot detect a missed version increment.
 
 ```sh
@@ -89,9 +89,9 @@ replaces the embedded baseline and server settings for the signature and size ch
       "internal/catalogue/server.json": ($dir + "/server.json"),
       "internal/catalogue/baseline.json": ($dir + "/catalogue.json")
     }}' > "$catalogue_dir/overlay.json"
-  PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1 go test -v -count=1 \
+  go test -v -count=1 \
     -overlay "$catalogue_dir/overlay.json" \
-    -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalogue
+    -run '^TestEmbeddedCatalogueVerifiesOffline$' ./internal/catalogue -args -require-catalogue-server
 )
 ```
 

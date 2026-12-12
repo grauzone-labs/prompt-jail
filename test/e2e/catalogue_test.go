@@ -321,7 +321,7 @@ func (fixture *catalogueFixture) checkBaseline(t *testing.T, flags ...string) {
 	t.Helper()
 	var warning string
 	if len(flags) == 0 {
-		warning = "prompt-jail: warning: could not get a reply from the catalogue server or proxy. Using the embedded baseline, which may be out of date.\n"
+		warning = "prompt-jail: warning: could not connect to the catalogue server or proxy. Using the embedded baseline, which may be out of date.\n"
 	}
 	wantItems := []string{
 		`[{"name":"offline-agent","version":"1","description":"Offline agent"}]`,

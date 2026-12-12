@@ -39,10 +39,16 @@ of `false` means a source build, as in this example.
 
 ## Troubleshooting downloads
 
-**Warning with a list (exit 0).** If the server or proxy is unreachable
-or the connection drops or times out before a reply, the CLI warns
-`could not get a reply from the catalogue server or proxy` on standard
-error. The list on standard output comes from the baseline and may be stale.
+**Warning with a list (exit 0).** The list comes from the embedded baseline
+and may be stale. The warning on standard error explains why.
+
+- `hostname lookup failed for the catalogue server or proxy` can mean a
+  misspelled hostname or a DNS outage. Check your proxy settings and ask
+  your CLI provider to confirm the server address if the problem persists.
+- `could not connect to the catalogue server or proxy` means the connection
+  could not be opened.
+- `could not get a reply from the catalogue server or proxy` means the
+  connection dropped or timed out before a reply.
 
 **Error with no list (exit 1).** Errors or unexpected replies from the server
 or proxy, incomplete or invalid data and failed security checks stop the

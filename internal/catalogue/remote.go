@@ -72,13 +72,33 @@ func connectionError(err error) error {
 	if errors.As(err, &proxyError) {
 		return proxyError
 	}
+	var dial *dialError
+	if errors.As(err, &dial) {
+		return dial
+	}
 	var network net.Error
-	if errors.Is(err, ErrUnavailable) || (errors.As(err, &network) && network.Timeout()) ||
+	if (errors.As(err, &network) && network.Timeout()) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || isConnectionReset(err) {
 		return ErrUnavailable
 	}
 	return ErrConnection
 }
+
+// dialError keeps the cause for errors.Is and errors.As without printing
+// the dialled address or any details from the enclosing HTTP request.
+type dialError struct{ cause error }
+
+func (e *dialError) Error() string {
+	var dns *net.DNSError
+	if errors.As(e.cause, &dns) {
+		return "hostname lookup failed for the catalogue server or proxy"
+	}
+	return "could not connect to the catalogue server or proxy"
+}
+
+func (e *dialError) Unwrap() error { return e.cause }
+
+func (e *dialError) Is(target error) bool { return target == ErrUnavailable }
 
 func newTransport(resolver *net.Resolver) *http.Transport {
 	// net/http may let a pending dial outlive the request.
@@ -90,7 +110,7 @@ func newTransport(resolver *net.Resolver) *http.Transport {
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			conn, err := dialer.DialContext(ctx, network, addr)
 			if err != nil {
-				return nil, ErrUnavailable
+				return nil, &dialError{cause: err}
 			}
 			return conn, nil
 		},

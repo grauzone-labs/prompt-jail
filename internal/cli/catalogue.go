@@ -72,8 +72,8 @@ unexpected replies and failed verification stop the command.`, kind),
 				return catalogueError(err)
 			}
 			info := catalogueInfoFor(revision)
-			if info.Fallback {
-				printWarning(cmd.ErrOrStderr(), catalogue.ErrUnavailable.Error()+". Using the embedded baseline, which may be out of date.")
+			if cause := revision.FallbackCause(); cause != nil {
+				printWarning(cmd.ErrOrStderr(), cause.Error()+". Using the embedded baseline, which may be out of date.")
 			}
 			items := listComponents(revision, kind)
 			switch kind {
