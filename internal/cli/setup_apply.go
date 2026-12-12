@@ -43,10 +43,8 @@ func newSetupRun(name string) *setupRun {
 	return &setupRun{plan: setupPlan{Backend: name, Steps: []setupStep{}}}
 }
 
-func (r *setupRun) apply(ctx context.Context, state *interruptState) error {
+func (r *setupRun) apply(ctx context.Context) error {
 	p := &r.plan
-	advice := "A fix may be incomplete. Wait for any installer to finish before retrying. " + remainingFixes(p.Backend)
-	state.setForcedExitAdvice(advice)
 	r.applyStarted = true
 	for i := range p.Steps {
 		if p.Steps[i].Automatic {

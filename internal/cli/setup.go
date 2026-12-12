@@ -129,8 +129,10 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	}
 	state := interruptStateFrom(ctx)
 	changes := newSetupRun(selected.Name)
-	if err := state.trackChanges(changes); err != nil {
-		return err
+	if !options.dryRun {
+		if err := state.trackChanges(changes); err != nil {
+			return err
+		}
 	}
 	observed, err := registry.inspectSetup(ctx, selected)
 	if err != nil {
@@ -157,7 +159,9 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 				return err
 			}
 		}
-		applyErr = changes.apply(ctx, state)
+		advice := "A fix may be incomplete. Wait for any installer to finish before retrying. " + remainingFixes(selected.Name)
+		state.setForcedExitAdvice(advice)
+		applyErr = changes.apply(ctx)
 		// A repair may change the workstation before it fails. Inspect it
 		// again to show what still needs attention.
 		observed, err = registry.inspectSetup(ctx, selected)

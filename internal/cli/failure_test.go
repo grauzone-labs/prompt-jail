@@ -325,17 +325,25 @@ func TestInterruptReportCannotBeReplaced(t *testing.T) {
 	}
 }
 
-func TestSetupWithoutChecksDoesNotSuggestAPreviewOnInterrupt(t *testing.T) {
-	root := newRootCommandWithChecks(nil, prepareSetupPrompt)
-	state := new(interruptState)
-	ctx, stop := context.WithCancelCause(context.WithValue(context.Background(), interruptStateKey{}, state))
-	args := []string{"setup", "--backend", "podman", "--dry-run"}
-	root.SetContext(withTypedWords(ctx, args))
-	root.SetArgs(args)
-	stop(&interruption{130})
-	err := executeCommand(root, args, state)
-	if code, status := classifyFailure(err); code != codeInterrupted || status != 130 || strings.Contains(err.Error(), "--dry-run") {
-		t.Errorf("want an interrupt without a preview suggestion, got %v (exit %d)", err, status)
+func TestInterruptedSetupOmitsPreviewAdviceForDryRunsAndMissingChecks(t *testing.T) {
+	for _, tc := range []struct {
+		option string
+		checks prerequisiteChecks
+	}{
+		{"--yes", nil},
+		{"--dry-run", prerequisiteChecks{"podman": {checkResult("Tool", backend.PrerequisiteOK, "Present.", "")}}},
+	} {
+		root := newRootCommandWithChecks(tc.checks, prepareSetupPrompt)
+		state := new(interruptState)
+		ctx, stop := context.WithCancelCause(context.WithValue(context.Background(), interruptStateKey{}, state))
+		args := []string{"setup", "--backend", "podman", tc.option}
+		root.SetContext(withTypedWords(ctx, args))
+		root.SetArgs(args)
+		stop(&interruption{130})
+		err := executeCommand(root, args, state)
+		if code, status := classifyFailure(err); code != codeInterrupted || status != 130 || strings.Contains(err.Error(), "--dry-run") {
+			t.Errorf("%s: want an interrupt without a preview suggestion, got %v (exit %d)", tc.option, err, status)
+		}
 	}
 }
 
@@ -346,19 +354,24 @@ func TestJSONPreservesPunctuationInDetailedMessages(t *testing.T) {
 	}
 }
 
-func TestSetupRefusesAnUntrackedRepair(t *testing.T) {
+func TestSetupRequiresInterruptTrackingOnlyWhenApplying(t *testing.T) {
 	checks := prerequisiteChecks{"podman": {filePrerequisite("Install", filepath.Join(t.TempDir(), "absent"), func() error {
 		t.Fatal("repair ran without an interrupt report")
 		return nil
 	})}}
-	root := newRootCommandWithChecks(checks, prepareSetupPrompt)
-	args := []string{"setup", "--backend", "podman", "--yes", "--output=json"}
-	root.SetContext(withTypedWords(context.Background(), args))
-	root.SetArgs(args)
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
-	err := root.Execute()
-	if err == nil || !strings.Contains(err.Error(), "interrupt") {
-		t.Errorf("want an explicit failure when setup runs outside run, got %v", err)
+	executeDirectly := func(option string) error {
+		root := newRootCommandWithChecks(checks, prepareSetupPrompt)
+		args := []string{"setup", "--backend", "podman", option, "--output=json"}
+		root.SetContext(withTypedWords(context.Background(), args))
+		root.SetArgs(args)
+		root.SetOut(io.Discard)
+		root.SetErr(io.Discard)
+		return root.Execute()
+	}
+	if err := executeDirectly("--dry-run"); err != nil {
+		t.Errorf("a read-only preview needs no interrupt report: %v", err)
+	}
+	if err := executeDirectly("--yes"); err == nil || !strings.Contains(err.Error(), "interrupt") {
+		t.Errorf("want an explicit failure when applying outside run, got %v", err)
 	}
 }

@@ -2,12 +2,15 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"sync/atomic"
 	"syscall"
+
+	"github.com/spf13/cobra"
 
 	"github.com/grauzone-labs/prompt-jail/internal/commandline"
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
@@ -36,6 +39,19 @@ func interruptStateFrom(ctx context.Context) *interruptState {
 // recordOutput publishes the selected mode to the signal listener.
 func (state *interruptState) recordOutput(format outputFormat) {
 	state.jsonOutput.Store(format == formatJSON)
+}
+
+// recordParsedOutput replaces the raw guess only after cobra has parsed
+// the options. Call before the action for a forced exit, and after ExecuteC
+// for argument errors that bypass the pre-run hook. Both use the same flag.
+func (state *interruptState) recordParsedOutput(cmd *cobra.Command, err error) {
+	var parseErr *optionParseError
+	if cmd.DisableFlagParsing || errors.As(err, &parseErr) {
+		return
+	}
+	root := cmd.Root()
+	format := outputFormat(root.Flag(outputOption).Value.String())
+	state.recordOutput(format)
 }
 
 // trackChanges records one account for the whole command. A second
