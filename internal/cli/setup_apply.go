@@ -43,7 +43,8 @@ func newSetupRun(name string) *setupRun {
 
 // apply refuses to start unless the interrupt handler will report this
 // exact plan. Repair errors stay on the run so setup can recheck and report.
-func (r *setupRun) apply(ctx context.Context, state *interruptState) error {
+func (r *setupRun) apply(ctx context.Context) error {
+	state := interruptStateFrom(ctx)
 	if !state.reports(r) {
 		return internalBug("cannot apply fixes without the setup interrupt report")
 	}

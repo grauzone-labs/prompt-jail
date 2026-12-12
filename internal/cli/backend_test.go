@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `Check each backend's requirements by hand. "prompt-jail doctor" exits 1.
+const noDoctorChecksHint = `Check vendor docs for each backend. Run "prompt-jail doctor" with -h.
 `
 
 // These backends are made up, so that the list also shows what the
@@ -258,7 +258,7 @@ func TestGuidanceTracksAvailableChecks(t *testing.T) {
 	got := run("backend", "list")
 	if got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") ||
 		!strings.Contains(got.stdout, "No prerequisite checks are available for podman, proxmox.") ||
-		!strings.HasSuffix(got.stdout, "Check podman requirements by hand. \"prompt-jail setup --backend podman\" exits 1.\n") {
+		!strings.HasSuffix(got.stdout, "Check vendor docs for podman. Run \"prompt-jail setup --backend podman\" with -h.\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 	help := run("setup", "--help")
@@ -270,7 +270,7 @@ func TestGuidanceTracksAvailableChecks(t *testing.T) {
 	// Adding the default backend's checks must update every path without
 	// changing the CLI or waiting for the other backends to have checks.
 	b[0].Prerequisites = b[1].Prerequisites
-	if got := run("backend", "list"); got.exitCode != 0 || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "by hand") {
+	if got := run("backend", "list"); got.exitCode != 0 || !strings.Contains(got.stdout, "review available fixes") || strings.Contains(got.stdout, "vendor docs") {
 		t.Errorf("want the setup command now that checks apply: %+v", got)
 	}
 	if help := run("setup", "--help"); !strings.Contains(help.stdout, "No prerequisite checks are available for proxmox.") {
@@ -307,13 +307,13 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	registry := prerequisiteRegistry{backends: knownBackends()}
 	for _, tc := range []struct{ system, command, target string }{
-		{"linux", "prompt-jail setup --backend podman", "podman requirements"},
-		{"windows", "prompt-jail setup --backend wslc", "wslc requirements"},
-		{"darwin", "prompt-jail doctor", "each backend's requirements"},
+		{"linux", "prompt-jail setup --backend podman", "podman"},
+		{"windows", "prompt-jail setup --backend wslc", "wslc"},
+		{"darwin", "prompt-jail doctor", "each backend"},
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `Check ` + tc.target + ` by hand. "` + tc.command + `" exits 1.`
+			hint := `Check vendor docs for ` + tc.target + `. Run "` + tc.command + `" with -h.`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])

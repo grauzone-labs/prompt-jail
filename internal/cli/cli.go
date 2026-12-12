@@ -30,10 +30,10 @@
 //     one is available.
 //   - Honor cancellation of cmd.Context(). An interrupt exits with 130
 //     or 143 and supersedes the command's result (ADR 0025). A command
-//     that makes changes takes the interrupt state from cmd.Context()
-//     in its RunE and passes it explicitly to the action. It registers
-//     its interrupt report with trackChanges before applying any fix.
-//     trackChanges fails outside run or when called twice.
+//     that makes changes registers its report before the first change
+//     with interruptStateFrom(ctx).trackChanges. Use the same command
+//     context for registration and applying fixes. trackChanges fails
+//     outside run or when called twice.
 //   - Results and error messages are escaped through terminal.Text,
 //     terminal.Line and harmlessJSON so control characters cannot alter
 //     what the terminal displays. terminal.Text keeps line breaks.

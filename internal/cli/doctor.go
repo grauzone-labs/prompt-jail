@@ -33,7 +33,7 @@ With --output json, an inspection report has "shared" for workstation
 checks and "backends", with a "backend" name and "checks" list in each entry.
 Each check has a "name", "status", "reason" and "fix". The JSON status is
 "ok", "missing", "outdated" or "error". The fix is empty for an OK check.` + backendNamesHelp(registry.backends),
-		Example: `  # Check the workstation and all backends
+		Example: registry.exampleNotice() + `  # Check the workstation and all backends
   prompt-jail doctor
 
   # Check Podman and print the results as JSON

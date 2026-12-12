@@ -89,18 +89,24 @@ const readinessHelp = `
 The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.`
 
+// exampleNotice introduces the examples only when no checks can run.
+func (registry prerequisiteRegistry) exampleNotice() string {
+	if registry.hasApplicableChecks(registry.backends...) {
+		return ""
+	}
+	return "  # These examples exit 1 without running checks or making changes.\n\n"
+}
+
 // checkGuidance explains missing checks in the list and command help.
-// With no checks anywhere, both commands exit before inspecting anything.
 func (registry prerequisiteRegistry) checkGuidance() (listNote, help string) {
 	if !registry.hasApplicableChecks(registry.backends...) {
 		listNote = capitalised(noChecksMessage) + ", so readiness is unknown."
-		return listNote, "\n\n" + listNote + `
-The examples below exit 1 without running checks or making changes.`
+		return listNote, "\n\n" + listNote
 	}
 	var withoutOwnChecks []string
 	for _, registered := range registry.backends {
 		if !registered.hasOwnChecks() {
-			withoutOwnChecks = append(withoutOwnChecks, terminal.Line(registered.Name))
+			withoutOwnChecks = append(withoutOwnChecks, registered.Name)
 		}
 	}
 	if len(withoutOwnChecks) == 0 {
@@ -111,7 +117,7 @@ The examples below exit 1 without running checks or making changes.`
 		prefix = "Only shared workstation checks apply to "
 	}
 	listNote = prefix + strings.Join(withoutOwnChecks, ", ") + "."
-	return listNote, "\n\n" + listNote
+	return listNote, "\n\n" + terminal.Line(listNote)
 }
 
 // inspect returns one backend report per selection, in the same order,

@@ -139,7 +139,7 @@ Use the first matching result below.
 
 The list exits 0 for all three results. When no backend is ready, the last
 line names setup for the default backend or doctor if there is no default.
-Check prerequisites by hand if no checks apply to that selection. Look up
+If no checks apply, use -h for help. Check prerequisites by hand. Look up
 the requirements in the software vendor's documentation and compare them
 with your installed software and settings.
 
@@ -241,11 +241,11 @@ func readinessHint(registry prerequisiteRegistry, operatingSystem string) string
 	}
 	command := backendCommand(subcommand, backendName)
 	if !registry.hasApplicableChecks(backends...) {
-		target := "each backend's requirements"
+		target := "each backend"
 		if backendName != "" {
-			target = backendName + " requirements"
+			target = backendName
 		}
-		return fmt.Sprintf("Check %s by hand. %q exits 1.", target, command)
+		return fmt.Sprintf("Check vendor docs for %s. Run %q with -h.", target, command)
 	}
 	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }

@@ -693,7 +693,9 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		if !strings.HasSuffix(empty.stdout, "\n") {
 			t.Errorf("%s help must end on a complete line", command)
 		}
-		if !strings.Contains(empty.stdout, "exit 1") || !strings.Contains(empty.stdout, "without running checks") {
+		_, examples, found := strings.Cut(empty.stdout, "Examples:\n")
+		beforeCommand, _, _ := strings.Cut(examples, "  prompt-jail ")
+		if !found || !strings.Contains(beforeCommand, "exit 1 without running checks") {
 			t.Errorf("%s help must explain what to expect from the examples", command)
 		}
 		if command == "setup" && !strings.Contains(empty.stdout, "A second signal forces exit and may cut off the report.") {
@@ -790,7 +792,8 @@ func TestSetupAssignsAnOutcomeWhenTheRepairStops(t *testing.T) {
 	if err := state.trackChanges(changes); err != nil {
 		t.Fatal(err)
 	}
-	if err := changes.apply(t.Context(), &state); err != nil {
+	ctx := context.WithValue(t.Context(), interruptStateKey{}, &state)
+	if err := changes.apply(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if got := changes.plan.Steps[0].Outcome; got != fixApplied {
@@ -892,7 +895,8 @@ func TestSetupRefusesUntrackedRepairs(t *testing.T) {
 				t.Fatal("repair ran without its own interrupt report")
 				return nil
 			}}}
-			err := changes.apply(t.Context(), tc.state)
+			ctx := context.WithValue(t.Context(), interruptStateKey{}, tc.state)
+			err := changes.apply(ctx)
 			failure := classifyFailure(err)
 			if failure.code != codeInternal || failure.status != 1 || err == nil || !strings.Contains(err.Error(), "interrupt report") || changes.applyStarted {
 				t.Errorf("want internal failure before repairs, got %v, started=%t", err, changes.applyStarted)

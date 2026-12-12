@@ -73,7 +73,7 @@ shows which fixes need administrator rights or a restart.
 Preview the plan with --dry-run. Once you have reviewed it, run setup and
 answer the question or use --yes to apply fixes without a prompt.
 JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + readinessHelp + checkHelp + backendNamesHelp(registry.backends),
-		Example: `  # Preview what setting up Podman would change
+		Example: registry.exampleNotice() + `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
   # Review the plan and answer y at [y/N] to apply the fixes
@@ -98,7 +98,7 @@ JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(re
 					return newUsageError(cmd, "setup requires --backend on this operating system. %s", backendNamesHint)
 				}
 			}
-			return setup.run(cmd, selected, interruptStateFrom(cmd.Context()))
+			return setup.run(cmd, selected)
 		},
 	})
 	setHelpReference(cmd, setupReference)
@@ -168,14 +168,14 @@ func (setup setupCommand) approve(cmd *cobra.Command, plan setupPlan) error {
 	return confirmSetup(cmd.Context(), cmd.InOrStdin(), cmd.ErrOrStderr(), setup.preparePrompt)
 }
 
-func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration, state *interruptState) error {
+func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration) error {
 	ctx := cmd.Context()
 	if err := setup.checkRequest(selected); err != nil {
 		return err
 	}
 	changes := newSetupRun(selected.Name)
 	if !setup.options.dryRun {
-		if err := state.trackChanges(changes); err != nil {
+		if err := interruptStateFrom(ctx).trackChanges(changes); err != nil {
 			return err
 		}
 	}
@@ -196,7 +196,7 @@ func (setup setupCommand) run(cmd *cobra.Command, selected backendRegistration, 
 		if err := setup.approve(cmd, changes.plan); err != nil {
 			return err
 		}
-		if err := changes.apply(ctx, state); err != nil {
+		if err := changes.apply(ctx); err != nil {
 			return err
 		}
 		// A repair may change the workstation before it fails. Inspect it

@@ -159,7 +159,7 @@ var errorCodes = [errorCodeCount]struct {
 	codeRepairFailed:         {name: "repair_failed", meaning: "An automatic fix failed."},
 	codePrerequisitesUnmet:   {name: "prerequisites_unmet", meaning: "A prerequisite still needs attention after setup."},
 	codeConfirmationRequired: {name: "confirmation_required", meaning: "Setup cannot ask for confirmation."},
-	codeCancelled:            {name: "cancelled", meaning: "Reserved for a refusal or unusable reply (text only)."},
+	codeCancelled:            {name: "cancelled", meaning: "Setup was declined or the answer was unusable."},
 	codeInterrupted:          {name: "interrupted", meaning: "A signal stopped the command."},
 	codeDefinitionInvalid:    {name: "definition_invalid", meaning: "The definition has errors."},
 	codeFileUnreadable:       {name: "file_unreadable", meaning: "The definition could not be read."},

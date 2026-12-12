@@ -110,7 +110,10 @@ func TestJSONFailures(t *testing.T) {
 		})
 	}
 	help := execute([]string{"--help"})
-	_, section, _ := strings.Cut(help.stdout, "JSON error codes:\n")
+	if !strings.Contains(help.stdout, `JSON mode never prompts, so it cannot return "cancelled".`) {
+		t.Error("explain which failure a script cannot receive")
+	}
+	_, section, _ := strings.Cut(help.stdout, "Failure codes:\n")
 	section, _, _ = strings.Cut(section, "\n\n")
 	var listed []string
 	for _, line := range strings.Split(section, "\n") {
@@ -130,9 +133,6 @@ func TestJSONFailures(t *testing.T) {
 		}
 		if fields[0] == "confirmation_required" && !strings.Contains(line, "cannot ask for confirmation") {
 			t.Errorf("the failure to ask does not imply a plan exists: %s", line)
-		}
-		if fields[0] == "cancelled" && (!strings.Contains(line, "Reserved") || !strings.Contains(line, "text only")) {
-			t.Errorf("explain why the code for an interactive answer is listed: %s", line)
 		}
 		listed = append(listed, fields[0])
 	}
@@ -459,13 +459,13 @@ func TestInterruptedSetupDoesNotInheritInspectionGuidance(t *testing.T) {
 func TestRootHelpPutsCommandsBeforeTheReference(t *testing.T) {
 	help := execute([]string{"--help"})
 	_, after, found := strings.Cut(help.stdout, "Commands:\n")
-	for _, section := range []string{"JSON error codes:", "A second signal", "Exit codes:"} {
+	for _, section := range []string{"Failure codes:", "A second signal", "Exit codes:"} {
 		if !found || !strings.Contains(after, section) {
 			t.Errorf("want %q after the command list", section)
 		}
 	}
 	for _, name := range []string{"doctor", "setup", "version", "backend"} {
-		if strings.Contains(execute([]string{name, "--help"}).stdout, "JSON error codes:") {
+		if strings.Contains(execute([]string{name, "--help"}).stdout, "Failure codes:") {
 			t.Errorf("%s inherited the root reference", name)
 		}
 	}
@@ -607,5 +607,16 @@ func TestParsedFormatWinsBeforeAndDuringExecution(t *testing.T) {
 				t.Fatal("JSON panic exposed its payload")
 			}
 		})
+	}
+}
+
+func TestGoTestOptionRefusalDoesNotDependOnSeparator(t *testing.T) {
+	for _, suffix := range [][]string{nil, {"--", "-test.after"}} {
+		args := append([]string{"doctor", "--backend", "-test.value", "--output=json"}, suffix...)
+		got := execute(args)
+		requireFailure(t, got, "usage", 2)
+		if !strings.Contains(got.stdout, "unknown option") || !strings.Contains(got.stdout, "-test.value") {
+			t.Errorf("%q: expected refusal of the first test option, got %s", args, got.stdout)
+		}
 	}
 }

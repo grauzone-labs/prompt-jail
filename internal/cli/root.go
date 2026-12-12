@@ -6,9 +6,10 @@ func rootReference() string {
 	return `With --output json, stdout contains one JSON object and stderr stays empty.
 A failure adds "error" beside any report fields. It contains a stable "code",
 a "message" and "details" (one string per detail line, or an empty array).
-Success has no "error" field. JSON mode never prompts.
+Success has no "error" field.
+JSON mode never prompts, so it cannot return "cancelled".
 
-JSON error codes:` + errorCodesHelp() + `
+Failure codes:` + errorCodesHelp() + `
 
 Press Ctrl-C to stop the command. SIGTERM and, on Windows, Ctrl-Break
 also stop it. In JSON mode the error code is "interrupted".

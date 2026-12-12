@@ -81,20 +81,10 @@ func (d dryRunOption) Set(value string) error {
 // affects diagnostics only. The independent dry-run guard needs cobra's
 // actual parse and must retain the full original command line.
 func scanEarlyOptions(root *cobra.Command, args []string) (outputFormat, error) {
-	var cmd *cobra.Command
-	if slices.Contains(args, "--") {
-		cmd, _, _ = root.Find(args)
-	}
+	args = beforeSeparator(root, args)
 	var refusal error
 	var value string
-	isValue := false
 	for i, word := range args {
-		// An option such as --backend can consume "--" as its value.
-		// Both raw-word rules still apply to option values.
-		if word == "--" && !isValue {
-			break
-		}
-		isValue = !isValue && cmd != nil && takesSeparateValue(cmd, word)
 		if refusal == nil && strings.HasPrefix(word, "-test.") {
 			owner, _, _ := root.Find(args[:i])
 			name, _, _ := strings.Cut(word, "=")
@@ -113,6 +103,26 @@ func scanEarlyOptions(root *cobra.Command, args []string) (outputFormat, error) 
 		return formatJSON, refusal
 	}
 	return formatText, refusal
+}
+
+// beforeSeparator keeps every argument before the first standalone --.
+// Only separator detection needs to distinguish option values, because
+// --backend can consume -- as its value. A -test. word anywhere in the
+// returned slice is still rejected, including a separate option value.
+func beforeSeparator(root *cobra.Command, args []string) []string {
+	if !slices.Contains(args, "--") {
+		return args
+	}
+	cmd, _, _ := root.Find(args)
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			return args[:i]
+		}
+		if cmd != nil && takesSeparateValue(cmd, args[i]) {
+			i++
+		}
+	}
+	return args
 }
 
 // takesSeparateValue reports whether the next word belongs to this option.
