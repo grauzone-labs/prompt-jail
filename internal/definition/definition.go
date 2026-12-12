@@ -92,9 +92,11 @@ func (d *Definition) Clone() *Definition {
 	clone := *d
 	clone.listedBuildHosts = slices.Clone(d.listedBuildHosts)
 	clone.listedRuntimeHosts = slices.Clone(d.listedRuntimeHosts)
-	clone.Steps = slices.Clone(d.Steps)
-	for i, step := range d.Steps {
-		clone.Steps[i] = step.Clone()
+	if d.Steps != nil {
+		clone.Steps = make([]Step, len(d.Steps))
+		for i, step := range d.Steps {
+			clone.Steps[i] = step.Clone()
+		}
 	}
 	clone.Services = slices.Clone(d.Services)
 	for i, service := range clone.Services {

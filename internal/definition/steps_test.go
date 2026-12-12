@@ -956,6 +956,15 @@ func TestRequiredFilesListsEachPathOnce(t *testing.T) {
 	}
 }
 
+func TestDefinitionClonePreservesEmptySteps(t *testing.T) {
+	for _, steps := range [][]Step{nil, {}} {
+		d := &Definition{Steps: steps}
+		if got := d.Clone().Steps; !reflect.DeepEqual(got, steps) {
+			t.Errorf("cloned steps = %#v, want %#v", got, steps)
+		}
+	}
+}
+
 func TestDefinitionCloneOwnsEverySlice(t *testing.T) {
 	original := &Definition{
 		Steps:              allSteps(t),
