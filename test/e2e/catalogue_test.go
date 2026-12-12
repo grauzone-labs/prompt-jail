@@ -129,6 +129,7 @@ func (fixture *catalogueFixture) listVerified(t *testing.T) {
 	body := signedResponse(t, fixture.document, fixture.document, fixture.key)
 	fixture.response.Store(&body)
 	text := run(t, fixture.buildDir, "prompt-jail", "agent", "list", "--available", "--dry-run")
+	t.Log(strings.TrimSpace(text.stdout))
 	want := "Catalogue version 3 (verified download from the catalogue server)\n\n" +
 		"NAME        VERSION  DESCRIPTION\n" +
 		"test-agent  2.4      An agent in the catalogue fixture\n"
@@ -210,11 +211,13 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Configure this build with a signed, non-empty baseline. Its
-	// definitions differ from the remote ones so a fallback is visible.
-	fixture.embedded = []byte(`{"schema":1,"version":2,"definitions":[` +
-		`{"yaml":"schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\n"},` +
-		`{"yaml":"schema: 1\nkind: agent\nname: offline-agent\nversion: '1'\ndescription: Offline agent\n"}]}`)
+	// Sign the build guide's example as the baseline. Its entries differ
+	// from the server's so a fallback is visible in the list output.
+	blocks := guideBlocks(t, filepath.Join(repositoryRoot, "docs", "catalogue-build.md"), "json")
+	if len(blocks) != 1 {
+		t.Fatalf("got %d JSON examples in the catalogue build guide, want one", len(blocks))
+	}
+	fixture.embedded = []byte(blocks[0])
 	dir := t.TempDir()
 	server := filepath.Join(dir, "server.json")
 	if err := os.WriteFile(server, settings, 0o600); err != nil {
@@ -329,6 +332,7 @@ func (fixture *catalogueFixture) checkBaseline(t *testing.T, flags ...string) {
 	}
 	for i, tc := range catalogueListCommands {
 		out := run(t, fixture.buildDir, "prompt-jail", append(tc.args, flags...)...)
+		t.Log(strings.TrimSpace(out.stderr + out.stdout))
 		want := `{"source":"embedded","catalogue_version":2,"server_configured":true,"fallback":` + strconv.FormatBool(len(flags) == 0) + `,"` + tc.key + `":` + wantItems[i] + "}\n"
 		if out.exitCode != 0 || out.stderr != warning || out.stdout != want {
 			t.Errorf("offline prompt-jail %q = %v, want %q and stderr %q", tc.args, out, want, warning)

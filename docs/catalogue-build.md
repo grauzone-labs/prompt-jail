@@ -1,74 +1,92 @@
 # Building a signed catalogue
 
-For list commands, JSON output and troubleshooting, see the [catalogue guide](catalogue.md).
+## Try a download with Go
 
-From the repository root, test downloads, tampering and fallback with Go alone.
-`go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e`
-runs both list commands against a local HTTPS server with temporary keys.
+From the repository root, run the same end-to-end test as CI.
+
+```sh
+go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e
+```
+
+The test builds a temporary CLI with the [example below](#catalogue-document)
+and serves a newer revision over local HTTPS. It generates its own keys.
+Look for these results in the test log.
+
+| Test | Result |
+| --- | --- |
+| `verified_definitions` | Downloaded version 3 lists `test-agent`. |
+| `explicit_offline` | Version 2 lists `offline-agent` and `offline-module` without a request. |
+| `offline` | After the server stops, version 2 appears with a warning and `"fallback":true`. |
+
+For everyday use, see the [catalogue guide](catalogue.md).
+
+## Catalogue document
+
+Save the UTF-8 JSON as `document.json`. Use schema 1, a positive integer
+version and a definitions array. The CLI rejects unknown fields, duplicate
+keys and repeated combinations of component kind and name.
+
+```json
+{
+  "schema": 1,
+  "version": 2,
+  "definitions": [
+    {"yaml":"schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\n"},
+    {"yaml":"schema: 1\nkind: agent\nname: offline-agent\nversion: '1'\ndescription: Offline agent\n"}
+  ]
+}
+```
+
+Each entry contains the original [definition](definitions.md) as `yaml`.
+For steps using `lockfile` or `from`, add a `files` object keyed by exactly
+those relative paths, matching case. Encode each file in standard base64
+(an empty string for a zero-byte file). The signature covers all of them.
+Encoding the whole document in base64 encodes each file a second time.
+The 16 MiB limit on the signed response after decompression leaves less
+than 9 MiB for file contents.
 
 ## Sign a catalogue and build the CLI
 
-Both paths use Bash on Linux, Go, Cosign 3.1.6, OpenSSL 3 and jq.
-Run commands from the repository root.
+Maintainers need a direct HTTPS URL, a signed baseline and an independently
+trusted ECDSA P-256 public key. The commands below use Bash on Linux, Go,
+OpenSSL 3 and jq. Set `catalogue_dir` to an absolute path outside the
+repository for a private directory containing `document.json` and `cosign.pub`.
+Set `catalogue_url` to the direct HTTPS URL for `catalogue.json`.
 
-- **Local trial** — Run the next seven shell blocks in order. Stop after the loopback test.
-- **Existing catalogue** — Start at [Publication and release](#publication-and-release).
+### Sign a new revision
 
-### Prepare a trial catalogue
+Skip this step if you already have the matching signed `catalogue.json`
+in `catalogue_dir`. For a new revision, increase the version above every
+previously published or shipped version. The offline check cannot detect
+a missed increment.
 
-Keep the first terminal open. When Cosign prompts you to sign each
-document, use the password you chose for the disposable key.
+Use a dedicated key only to sign catalogue revisions. The signature covers
+the bytes without a purpose label. Set `signing_dir` to the absolute path
+of a separate private directory with the matching `cosign.key`. This Cosign
+3.1.6 example disables public services and packages the exact document
+bytes with the keyed Cosign v0.3 blob bundle as described in
+[proposed ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
 ```sh
-catalogue_dir=$(mktemp -d)
-signing_dir=$(mktemp -d)
-catalogue_url=https://127.0.0.1:8443/catalogue.json
 (
   set -e
   cd "${catalogue_dir:?}"
-  cosign generate-key-pair --output-key-prefix "${signing_dir:?}/cosign"
-  cp "$signing_dir/cosign.pub" .
-  cat > document.json <<'EOF'
-{"schema":1,"version":1,"definitions":[
-  {"yaml":"schema: 1\nkind: module\nname: example\nversion: '1'\ndescription: Local example module\n"}
-]}
-EOF
-)
-printf 'catalogue_dir=%q\n' "$catalogue_dir"
-```
-
-### Sign the document
-
-Use a dedicated key only to sign catalogue revisions. The signature
-covers bytes without a purpose label. The CLI verifies the keyed Cosign
-v0.3 blob bundle against the pinned key. This example disables public
-services including Rekor. See [proposed ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
-
-```sh
-sign_catalogue_revision() (
-  set -e
-  cd "${1:?Supply the revision directory}"
   cosign signing-config create --out signing-config.json
   cosign sign-blob --key "${signing_dir:?}/cosign.key" --signing-config signing-config.json \
     --bundle bundle.json document.json
   jq -n --rawfile doc document.json --slurpfile bundle bundle.json \
     '{catalogue: ($doc | @base64), bundle: $bundle[0]}' > catalogue.json
 )
-sign_catalogue_revision "$catalogue_dir"
 ```
 
-The `catalogue` field in `catalogue.json` holds the exact signed bytes
-in base64 and `bundle` holds the signature bundle.
+### Check and build
 
-### Required offline check before publication or release
-
-Check every new revision before publication and every configured build.
-One run covers both if the inputs stay unchanged. **Stop if it fails.**
-The test verifies the signature and reports the remaining size allowance.
-`PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1` also rejects missing server settings.
-
-The overlay supplies the signed baseline, URL and public key for this build.
-Obtain the key independently of the server. A mismatch prevents offline use.
+From the repository root, run this offline check before each
+[publication](https://github.com/grauzone-labs/prompt-jail/issues/45)
+and [release build](https://github.com/grauzone-labs/prompt-jail/issues/57).
+The Go overlay substitutes the signed baseline and server settings for
+the repository defaults. The test verifies the signature and size.
+The environment variable also requires a configured server. **Stop on failure.**
 
 ```sh
 (
@@ -90,12 +108,10 @@ Obtain the key independently of the server. A mismatch prevents offline use.
 )
 ```
 
-### Build and check the CLI
-
-This example builds the programs with the overlay and checks the CLI's
-server settings and embedded version. It skips the one-time
-[`pjail` alias setup](../README.md#build). For a release, keep the overlay
-and add the [version stamp](../internal/version/version.go) to `go build`.
+For a catalogue-only update, skip this build and [check the download](#check-the-download)
+with the existing configured CLI in `bin/`. For a new CLI, keep the overlay.
+Follow the [alias setup](../README.md#build) once for `pjail` and add a
+[version stamp](../internal/version/version.go) for a release.
 
 ```sh
 (
@@ -107,95 +123,12 @@ and add the [version stamp](../internal/version/version.go) to `go build`.
 )
 ```
 
-### Try a download on loopback
-
-Keep the CLI with version 1. In the first terminal, sign version 2
-with an extra module.
-
-```sh
-(
-  set -e
-  cd "${catalogue_dir:?}"
-  mkdir next
-  jq '.version = 2 | .definitions += [
-    {"yaml":"schema: 1\nkind: module\nname: extra\nversion: \"1\"\ndescription: New in version 2\n"}
-  ]' document.json > next/document.json
-  sign_catalogue_revision "$catalogue_dir/next"
-)
-```
-
-In a second terminal on the same machine, paste the `catalogue_dir=...`
-assignment printed during setup. Serve just the signed response for
-one request on port 8443. Keep both private keys outside the served directory.
-
-```sh
-(
-  set -e
-  umask 077
-  cd "${catalogue_dir:?Set catalogue_dir to the working directory}"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
-    -noenc -days 1 -subj /CN=localhost -addext "subjectAltName=IP:127.0.0.1" \
-    -keyout trial.key -out trial.crt
-  site=$(mktemp -d "$catalogue_dir/site.XXXXXXXX")
-  trap 'rm -f -- "$site/catalogue.json"; rmdir -- "$site"' EXIT
-  cp next/catalogue.json "$site/"
-  cd "$site"
-  openssl s_server -accept 127.0.0.1:8443 -naccept 1 -WWW \
-    -cert "$catalogue_dir/trial.crt" -key "$catalogue_dir/trial.key"
-)
-```
-
-Wait for `ACCEPT`. Back in the first terminal, trust the trial
-certificate for one invocation.
-
-```sh
-SSL_CERT_FILE="$catalogue_dir/trial.crt" bin/prompt-jail module list --output json
-```
-
-Check the first result, then repeat the command after the server exits.
-
-| Run | Version and modules | `source` | `fallback` |
-| --- | --- | --- | --- |
-| Server running | 2, `example` and `extra` | `remote` | `false` |
-| Server stopped | 1, `example` | `embedded` | `true` with a warning on standard error |
-| With `--offline` | 1, `example` | `embedded` | `false` |
-
-The trial ends here. Remove both temporary directories (`catalogue_dir`
-and `signing_dir`) with their disposable keys. Rebuild without the overlay
-to restore the source build in `bin/`.
-
-## Publication and release
-
-For [publication](https://github.com/grauzone-labs/prompt-jail/issues/45)
-or a [release](https://github.com/grauzone-labs/prompt-jail/issues/57),
-set these variables. Use separate, private directories outside the repository.
-
-- `catalogue_dir` — Absolute path to the folder containing [`document.json`](#catalogue-document) and the trusted ECDSA P-256 public key, `cosign.pub`.
-- `signing_dir` — Absolute path to the signer's folder with the matching `cosign.key`. Only needed for signing.
-- `catalogue_url` — Direct HTTPS URL of `catalogue.json`.
-
-Before publishing a changed document, ensure its `version` exceeds
-every previously published or shipped version. The offline check
-treats the candidate as its own baseline and cannot detect a missed
-increment. [Version rules](catalogue.md#limits-of-verification) apply
-to downloads.
-
-1. [Sign the document](#sign-the-document) if you are publishing a new
-   revision. To build from an existing revision, put its signed
-   `catalogue.json` in `catalogue_dir`. You can omit `signing_dir`.
-2. Run the [required offline check](#required-offline-check-before-publication-or-release).
-3. For a CLI release, [build and check the CLI](#build-and-check-the-cli).
-   For a catalogue-only update, keep the existing CLI.
-4. [Verify the live download](#verify-the-live-download) below. Skip the
-   loopback test, which uses a temporary certificate.
-
-### Verify the live download
+### Check the download
 
 Serve only `catalogue.json` at the configured URL with HTTP 200.
-Run this check after each publication and before distributing a new
-CLI. For a catalogue-only update, use an existing configured CLI in
-`bin/` and point `catalogue_dir` at the new revision. The check fails
-if a mistyped host causes fallback, even if the offline check passed.
+After publication and before distributing the CLI, verify the expected
+version came from the server. This check rejects fallback, including
+when a mistyped host looks like an outage.
 
 ```sh
 (
@@ -205,31 +138,6 @@ if a mistyped host causes fallback, even if the offline check passed.
       '.source == "remote" and .fallback == false and .catalogue_version == $doc[0].version'
 )
 ```
-
-## Catalogue document
-
-The document is a UTF-8 JSON object. The CLI rejects duplicate keys,
-unknown keys in the document or a definition object, and duplicate
-combinations of component kind and name.
-
-| Field | Type and meaning |
-| --- | --- |
-| `schema` | Integer `1`, the catalogue document format. |
-| `version` | Positive integer that identifies this catalogue revision. Increment it for each new revision. |
-| `definitions` | Array of objects, one for each definition. |
-
-Each definition object holds `yaml`, the original text in the
-[definition schema](definitions.md). If a step uses `lockfile` or `from`,
-include a `files` object with exactly those relative paths as keys. Match
-the spelling and case of each path. Each value is the file's standard
-base64 encoding, including an empty string for a zero-byte file.
-
-One signature covers the entire document, including the YAML and every
-file it names. The 16 MiB limit applies to the complete signed response
-after decompression. File bytes are base64-encoded twice, first inside
-the document and then as part of the encoded document in the response.
-That leaves less than 9 MiB for the original files after accounting for
-the YAML, JSON and signature bundle.
 
 ## Replace the source baseline
 
