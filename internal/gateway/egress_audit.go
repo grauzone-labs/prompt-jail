@@ -22,12 +22,19 @@ func (g *Gateway) auditEgress(host string) bool {
 		return true
 	}
 	g.auditMu.Lock()
+	if g.auditFailed || g.ctx.Err() != nil {
+		g.auditMu.Unlock()
+		return false
+	}
 	event := struct {
 		Event string    `json:"event"`
 		Host  string    `json:"host"`
 		At    time.Time `json:"at"`
 	}{Event: "egress", Host: host, At: time.Now().UTC()}
 	err := json.NewEncoder(g.egressAudit).Encode(event)
+	// A partial record must be the last write, even while fail is
+	// still closing the gateway. Publish the failure under the lock.
+	g.auditFailed = err != nil
 	g.auditMu.Unlock()
 	if err != nil {
 		g.fail(&EgressAuditError{Err: err})

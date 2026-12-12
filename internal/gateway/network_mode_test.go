@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -358,4 +360,112 @@ func expectAuditFailureBeforeForwarding(t *testing.T, g *Gateway, world *outside
 		t.Fatal("the gateway did not stop after writing the outbound audit event failed")
 	}
 	world.expectUntouched(t)
+}
+
+type pausedAudit struct {
+	bytes.Buffer
+	writing chan struct{}
+	release chan struct{}
+	partial bool
+}
+
+func (w *pausedAudit) Write(p []byte) (int, error) {
+	if w.Len() == 0 {
+		close(w.writing)
+		<-w.release
+		if w.partial {
+			w.WriteByte(p[0])
+			return 1, io.ErrShortWrite
+		}
+	}
+	return w.Buffer.Write(p)
+}
+
+func (audit *pausedAudit) waitForWrite(t *testing.T) {
+	t.Helper()
+	select {
+	case <-audit.writing:
+	case <-time.After(patience):
+		close(audit.release)
+		t.Fatal("first audit attempt did not start writing")
+	}
+}
+
+func TestShutdownSkipsQueuedAuditWrites(t *testing.T) {
+	audit := &pausedAudit{writing: make(chan struct{}), release: make(chan struct{})}
+	g := startConfiguredGateway(t, &outside{}, Config{Mode: ModeFull, EgressAudit: audit})
+	g.run(func() { g.auditEgress("first.example") })
+	audit.waitForWrite(t)
+	// The first write succeeds after cancellation. Only shutdown can
+	// prevent the next attempt from writing a second event.
+	queued := make(chan bool, 1)
+	g.run(func() { queued <- g.auditEgress("queued.example") })
+	g.stop()
+	close(audit.release)
+	g.Close()
+	if <-queued || !strings.Contains(audit.String(), "first.example") || bytes.Count(audit.Bytes(), []byte{'\n'}) != 1 {
+		t.Errorf("want only the in-flight event after shutdown, got %q", audit.String())
+	}
+}
+
+// auditGatewayWithPausedShutdown isolates audit writes from the listeners.
+// Hold cancellation so the next attempt must see the write failure itself.
+func auditGatewayWithPausedShutdown(t *testing.T, audit io.Writer) (*Gateway, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	resume := make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(release)
+	return &Gateway{
+		egressAudit: audit,
+		ctx:         ctx,
+		failed:      make(chan struct{}),
+		cancel: func() {
+			<-resume
+			cancel()
+		},
+	}, release
+}
+
+func TestAuditFailurePreventsAppendingToAPartialRecord(t *testing.T) {
+	audit := &pausedAudit{partial: true, writing: make(chan struct{}), release: make(chan struct{})}
+	g, resumeShutdown := auditGatewayWithPausedShutdown(t, audit)
+	first := make(chan bool, 1)
+	go func() { first <- g.auditEgress("first.example") }()
+	audit.waitForWrite(t)
+	queued := make(chan bool, 1)
+	contended := make(chan struct{})
+	go func() {
+		// Check the first writer still owns the lock when this attempt
+		// arrives. Either scheduling order after release must be safe.
+		if g.auditMu.TryLock() {
+			g.auditMu.Unlock()
+			t.Error("audit lock was free during a partial write")
+		}
+		close(contended)
+		queued <- g.auditEgress("queued.example")
+	}()
+	<-contended
+	close(audit.release)
+	select {
+	case ok := <-queued:
+		if ok {
+			t.Error("queued attempt was allowed after a partial write")
+		}
+	case <-time.After(patience):
+		t.Fatal("queued attempt waited for shutdown instead of observing the failed write")
+	}
+	resumeShutdown()
+	select {
+	case ok := <-first:
+		if ok || !errors.Is(g.Err(), io.ErrShortWrite) {
+			t.Fatalf("partial audit write did not stop the gateway: %v", g.Err())
+		}
+	case <-time.After(patience):
+		t.Fatal("first audit attempt did not finish")
+	}
+	if audit.Len() != 1 {
+		t.Errorf("another attempt appended to the partial record: %q", audit.String())
+	}
 }

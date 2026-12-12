@@ -17,6 +17,9 @@ The concept promises a log of sandbox creation, every opening, credential use an
 - The workstation log lags until the next CLI contact, and events are lost if the volume is deleted before collection.
 - On Proxmox the server's administrator can read the audit volume.
 
-## Gateway audit decisions added in issue #10
+## Stop on audit failure and preserve incomplete records
+
+Issue #10 adds a stderr fallback for the standalone gateway when it runs without the audit volume. Sandbox collection still requires an event file on the volume described above.
 
 - The gateway stops forwarding if it cannot write an outbound audit event. In `full` mode without `--audit-events`, the gateway writes events to stderr and treats a write that takes longer than one second as a failure. This can stop a gateway when terminal output is paused, but keeps shutdown bounded and prevents forwarding without an audit event.
+- With `--audit-events`, the gateway needs read access to check the final byte and write access to append. It refuses to start if a nonempty file lacks a final newline. This preserves a partial record for inspection. For a manually managed file, move it aside and restart the gateway with a new file. Recovery on the gateway-only audit volume belongs to [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).

@@ -146,3 +146,80 @@ func TestAuditEventFileRefusesASymlink(t *testing.T) {
 		t.Fatal("the gateway opened a symlink for outbound audit events")
 	}
 }
+
+func TestAuditEventFileRefusesAnIncompleteLastRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	const fragment = "{}\n{\"event\":\"egr"
+	first, err := openAuditEvents(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave exactly the bytes a short write would have persisted.
+	_, err = first.Write([]byte(fragment))
+	if closeErr := first.Close(); closeErr != nil || err != nil {
+		t.Fatalf("write = %v, close = %v", err, closeErr)
+	}
+	file, err := openAuditEvents(path)
+	if err == nil {
+		file.Close()
+		t.Fatal("opened an audit file ending in a partial record")
+	}
+	if !strings.Contains(err.Error(), "newline") || !strings.Contains(err.Error(), "move it aside") {
+		t.Errorf("error = %q, want the missing newline and a recovery step", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != fragment {
+		t.Errorf("audit file after refusal = %q, %v, want the original bytes", got, err)
+	}
+}
+
+func TestAuditEventFileAppendsAfterCompleteRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	for _, event := range []string{"{}\n", "{\"event\":\"egress\"}\n"} {
+		file, err := openAuditEvents(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = file.Write([]byte(event))
+		if closeErr := file.Close(); closeErr != nil || err != nil {
+			t.Fatalf("write = %v, close = %v", err, closeErr)
+		}
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "{}\n{\"event\":\"egress\"}\n" {
+		t.Errorf("audit file = %q, %v, want two separate records", got, err)
+	}
+}
+
+func TestAuditEventFileExplainsReadPermission(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	if err := os.WriteFile(path, []byte("{}\n"), 0o200); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(path); !errors.Is(err, os.ErrPermission) {
+		t.Skip("this account can read a write-only file")
+	}
+	file, err := openAuditEvents(path)
+	if err == nil {
+		file.Close()
+		t.Fatal("opened a write-only audit file")
+	}
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "give the gateway read and write access") {
+		t.Errorf("error = %q, want a permission error explaining the required access", err)
+	}
+}
+
+func TestAuditEventFileExplainsCreatePermission(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	path := filepath.Join(dir, "events.jsonl")
+	file, err := openAuditEvents(path)
+	if err == nil {
+		file.Close()
+		t.Skip("this account can create a file in a read-only directory")
+	}
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "create files in this directory") {
+		t.Errorf("error = %q, want a permission error explaining directory access", err)
+	}
+}

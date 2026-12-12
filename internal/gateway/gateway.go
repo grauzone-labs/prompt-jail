@@ -163,6 +163,7 @@ type Gateway struct {
 	outbound       outboundAccess
 	egressAudit    io.Writer
 	auditMu        sync.Mutex
+	auditFailed    bool // protected by auditMu
 	dedicatedPorts []dedicatedPort
 	// addresses are those the gateway listens on and answers DNS queries
 	// with.

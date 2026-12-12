@@ -213,9 +213,17 @@ bin/prompt-jail-gateway --listen 127.0.0.1 --network-mode full \
 curl --noproxy '*' --connect-to example.com:443:127.0.0.1:8443 https://example.com/
 ```
 
-In `full` mode without `--audit-events`, the gateway writes outbound audit events to stderr. Each event contains a host name and a UTC timestamp. The gateway writes it before any lookup or dial. For a workstation service, it records the service's internal name. In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. Without that option, `allowlist` produces no events. The `none` mode produces no outbound events. If a write fails or would take the file above 16 MiB, the gateway closes its listeners and exits with code 1. It reports the error when stderr is available. Move a full file aside before restarting.
+In `full` mode without `--audit-events`, the gateway writes outbound audit events to stderr. Each event contains a host name and a UTC timestamp. The gateway writes it before any lookup or dial. For a workstation service, it records the service's internal name. Without `--audit-events`, `allowlist` produces no events. The `none` mode produces no outbound events.
 
-Keep reading stderr when it carries audit events. If an audit event write to stderr takes longer than one second, the gateway closes its listeners and exits with code 1. Pausing terminal output can cause this timeout. A blocked stderr cannot carry a shutdown message. Restart with a working stderr reader or choose an audit file. Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
+In `allowlist` or `full`, use `--audit-events /path/to/egress.jsonl` to append events to a regular file. The gateway needs read access to check the final byte and write access to append. Creating a new file also requires write access to its directory. At startup the gateway refuses a nonempty file that lacks a final newline, so a new event cannot join an incomplete record. If a file write fails or would take the file above 16 MiB, the gateway closes its listeners, reports the error on stderr and exits with code 1. Move a full or incomplete file aside before restarting.
+
+In `full` mode without `--audit-events`, keep reading stderr. Only in this configuration does the gateway limit each write to stderr, including diagnostics, to one second.
+
+- If a write fails or times out, later writes through the same gateway writer fail immediately. Pausing terminal output can cause a timeout.
+- If an audit event write fails or times out, the gateway stops forwarding, closes its listeners and exits with code 1. On Unix, a closed pipe can instead terminate the gateway with `SIGPIPE`.
+- A blocked stderr cannot carry a shutdown message. If the reader resumes, a timed-out event may still appear. It records a connection attempt that the gateway refused. Restart with a working stderr reader or choose an audit file.
+
+Refused names and collection into the workstation's audit log are tracked in [issue #14](https://github.com/grauzone-labs/prompt-jail/issues/14).
 
 #### TCP forward
 
