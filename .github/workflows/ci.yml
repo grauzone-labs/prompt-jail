@@ -24,10 +24,9 @@ concurrency:
 jobs:
   test:
     name: Go tests on Linux
-    # A runner hosted by GitHub. Self-hosted runners must never run pull
-    # requests from forks: they would execute whatever the pull request
-    # contains (ADR 0023).
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # Use a hosted runner for pull requests. Project-owned runners are
+    # reserved for trusted branches (ADR 0023).
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 10
     steps:
       # Actions are pinned to a commit, so that a moved tag cannot change what runs.
@@ -57,7 +56,9 @@ jobs:
         # Fail if the runner loses support for pidfd process-group checks.
         env:
           PROMPT_JAIL_TEST_REQUIRE_GROUP_PROBE: "1"
-        run: go test -count=1 ./...
+        run: |
+          uname -sr
+          go test -count=1 ./...
 
       - name: Check the Linux gateway with embedded Tailscale
         env:
