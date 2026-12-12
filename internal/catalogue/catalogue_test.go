@@ -32,11 +32,11 @@ func TestCatalogueEntryPreservesDefinitionAndCompanionBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := parse(document, Embedded)
+	revision, err := parse(document, Embedded)
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, ok := snapshot.Lookup(definition.KindModule, "test-module")
+	entry, ok := revision.Lookup(definition.KindModule, "test-module")
 	if !ok {
 		t.Fatal("test-module missing from catalogue")
 	}
@@ -65,22 +65,6 @@ func TestCatalogueEntryPreservesDefinitionAndCompanionBytes(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsTamperedEmbeddedBaseline(t *testing.T) {
-	var envelope map[string]any
-	if err := json.Unmarshal(baseline, &envelope); err != nil {
-		t.Fatal(err)
-	}
-	envelope["catalogue"] = []byte(`{"schema":1,"version":100,"definitions":[]}`)
-	tampered, err := json.Marshal(envelope)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := client{baseline: tampered}
-	if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), "catalogue signature") {
-		t.Fatalf("changed embedded baseline: got %v, want signature error", err)
-	}
-}
-
 func TestProxyFailures(t *testing.T) {
 	// Force even the loopback destination through a local proxy so the
 	// behaviour is independent of the workstation's proxy settings.
@@ -104,27 +88,50 @@ func TestProxyFailures(t *testing.T) {
 		t.Fatal("proxy HTTP error was treated as offline")
 	}
 	proxy.Close()
-	snapshot, err := c.load(t.Context())
-	if err != nil || snapshot.Source != Embedded {
-		t.Fatalf("unreachable proxy: got source %q, error %v, want the baseline", snapshot.Source, err)
+	revision, err := c.load(t.Context())
+	if err != nil || revision.Source != Embedded {
+		t.Fatalf("unreachable proxy: got source %q, error %v, want the baseline", revision.Source, err)
 	}
 }
 
-func TestCatalogueRejectsConflictingSignatureMaterial(t *testing.T) {
+func TestCatalogueRejectsAmbiguousDocuments(t *testing.T) {
+	const entry = `{"yaml":"schema: 1\nkind: module\nname: test\nversion: '1'\ndescription: Test module\n"}`
+	for _, tc := range []struct {
+		name     string
+		document string
+		want     string
+	}{
+		{"duplicate key", `{"schema":1,"version":1,"version":2,"definitions":[]}`, "catalogue schema"},
+		{"unknown field", `{"schema":1,"version":1,"definitions":[],"extra":true}`, "catalogue schema"},
+		{"unknown definition field", `{"schema":1,"version":1,"definitions":[{"extra":true}]}`, "catalogue schema"},
+		{"duplicate component", `{"schema":1,"version":1,"definitions":[` + entry + "," + entry + "]}", "more than once"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := parse([]byte(tc.document), Remote); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCatalogueRejectsTamperedEmbeddedBaseline(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		alter func(bundle map[string]any)
+		alter func(envelope, bundle map[string]any)
 	}{
-		{"certificate", func(bundle map[string]any) {
+		{"changed catalogue", func(envelope, _ map[string]any) {
+			envelope["catalogue"] = []byte(`{"schema":1,"version":100,"definitions":[]}`)
+		}},
+		{"certificate", func(_, bundle map[string]any) {
 			bundle["verificationMaterial"].(map[string]any)["certificate"] = map[string]any{}
 		}},
-		{"certificate chain", func(bundle map[string]any) {
+		{"certificate chain", func(_, bundle map[string]any) {
 			bundle["verificationMaterial"].(map[string]any)["x509CertificateChain"] = map[string]any{}
 		}},
-		{"DSSE envelope", func(bundle map[string]any) {
+		{"DSSE envelope", func(_, bundle map[string]any) {
 			bundle["dsseEnvelope"] = map[string]any{}
 		}},
-		{"different digest", func(bundle map[string]any) {
+		{"different digest", func(_, bundle map[string]any) {
 			message := bundle["messageSignature"].(map[string]any)
 			message["messageDigest"].(map[string]any)["digest"] = make([]byte, sha256.Size)
 		}},
@@ -134,7 +141,7 @@ func TestCatalogueRejectsConflictingSignatureMaterial(t *testing.T) {
 			if err := json.Unmarshal(baseline, &envelope); err != nil {
 				t.Fatal(err)
 			}
-			tc.alter(envelope["bundle"].(map[string]any))
+			tc.alter(envelope, envelope["bundle"].(map[string]any))
 			body, err := json.Marshal(envelope)
 			if err != nil {
 				t.Fatal(err)

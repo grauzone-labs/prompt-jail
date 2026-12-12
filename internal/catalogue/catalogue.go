@@ -1,4 +1,4 @@
-// Package catalogue reads versioned snapshots of component definitions.
+// Package catalogue reads verified revisions of the catalogue of component definitions.
 package catalogue
 
 import (
@@ -23,17 +23,17 @@ const (
 	Remote   Source = "remote"
 )
 
-// Snapshot holds one verified catalogue revision.
-type Snapshot struct {
+// Revision holds one verified catalogue revision.
+type Revision struct {
 	Version uint64
 	Source  Source
 	entries []Entry
 }
 
 // List returns the summaries for kind sorted by component name.
-func (s Snapshot) List(kind definition.Kind) []Summary {
+func (r Revision) List(kind definition.Kind) []Summary {
 	var summaries []Summary
-	for _, entry := range s.entries {
+	for _, entry := range r.entries {
 		if entry.summary.Kind == kind {
 			summaries = append(summaries, entry.summary)
 		}
@@ -42,8 +42,8 @@ func (s Snapshot) List(kind definition.Kind) []Summary {
 }
 
 // Lookup returns a verified definition and its files from this revision.
-func (s Snapshot) Lookup(kind definition.Kind, name string) (Entry, bool) {
-	for _, entry := range s.entries {
+func (r Revision) Lookup(kind definition.Kind, name string) (Entry, bool) {
+	for _, entry := range r.entries {
 		if entry.summary.Kind == kind && entry.summary.Name == name {
 			return entry, true
 		}
@@ -65,7 +65,7 @@ const sourcePublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELWxZNdoqUaAoxcfwrd3
 
 // Load verifies the embedded baseline and, in a configured build, tries to
 // fetch the catalogue over HTTPS. Both use the same pinned public key.
-func Load(ctx context.Context) (Snapshot, error) {
+func Load(ctx context.Context) (Revision, error) {
 	c := client{address: releaseURL, publicKey: releasePublicKey, baseline: baseline}
 	return c.load(ctx)
 }
@@ -77,19 +77,19 @@ type client struct {
 	transport http.RoundTripper
 }
 
-func (c client) load(ctx context.Context) (Snapshot, error) {
+func (c client) load(ctx context.Context) (Revision, error) {
 	if c.address == "" && c.publicKey == "" {
 		c.publicKey = sourcePublicKey
 	} else if err := checkEndpoint(c.address); err != nil {
-		return Snapshot{}, err
+		return Revision{}, err
 	}
 	key, err := publisherKey(c.publicKey)
 	if err != nil {
-		return Snapshot{}, err
+		return Revision{}, err
 	}
 	embedded, err := verifyAndParse(c.baseline, key, Embedded)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("invalid embedded baseline: %w", err)
+		return Revision{}, fmt.Errorf("invalid embedded baseline: %w", err)
 	}
 	if c.address == "" {
 		return embedded, nil
@@ -99,10 +99,10 @@ func (c client) load(ctx context.Context) (Snapshot, error) {
 		return embedded, nil
 	}
 	if err != nil {
-		return Snapshot{}, err
+		return Revision{}, err
 	}
 	if remote.Version < embedded.Version {
-		return Snapshot{}, fmt.Errorf("remote catalogue version %d is older than embedded version %d", remote.Version, embedded.Version)
+		return Revision{}, fmt.Errorf("remote catalogue version %d is older than embedded version %d", remote.Version, embedded.Version)
 	}
 	return remote, nil
 }
@@ -118,20 +118,20 @@ func (e *InvalidDefinition) Error() string {
 	return fmt.Sprintf("catalogue definition %d is invalid", e.Number)
 }
 
-func parse(data []byte, source Source) (Snapshot, error) {
+func parse(data []byte, source Source) (Revision, error) {
 	var document struct {
 		Schema      uint64               `json:"schema"`
 		Version     uint64               `json:"version"`
 		Definitions []definitionDocument `json:"definitions"`
 	}
 	if err := json.Unmarshal(data, &document, json.RejectUnknownMembers(true)); err != nil {
-		return Snapshot{}, errors.New("catalogue document is not valid JSON for the catalogue schema")
+		return Revision{}, errors.New("catalogue document is not valid JSON for the catalogue schema")
 	}
 	if document.Schema != 1 || document.Version == 0 || document.Definitions == nil {
-		return Snapshot{}, errors.New("catalogue must use schema 1 and contain a positive version and a definitions array")
+		return Revision{}, errors.New("catalogue must use schema 1 and contain a positive version and a definitions array")
 	}
 
-	snapshot := Snapshot{Version: document.Version, Source: source}
+	revision := Revision{Version: document.Version, Source: source}
 	type component struct {
 		kind definition.Kind
 		name string
@@ -141,31 +141,31 @@ func parse(data []byte, source Source) (Snapshot, error) {
 		def, err := definition.Parse([]byte(doc.YAML))
 		var invalid *definition.InvalidError
 		if errors.As(err, &invalid) {
-			return Snapshot{}, &InvalidDefinition{Number: i + 1, Problems: invalid.Problems}
+			return Revision{}, &InvalidDefinition{Number: i + 1, Problems: invalid.Problems}
 		}
 		if err != nil {
-			return Snapshot{}, err
+			return Revision{}, err
 		}
 		if err := checkFiles(def.Steps, doc.Files); err != nil {
-			return Snapshot{}, fmt.Errorf("catalogue definition %d %w", i+1, err)
+			return Revision{}, fmt.Errorf("catalogue definition %d: %w", i+1, err)
 		}
 		id := component{def.Kind, def.Name}
 		if _, ok := seen[id]; ok {
-			return Snapshot{}, fmt.Errorf("catalogue defines %s %q more than once", def.Kind, def.Name)
+			return Revision{}, fmt.Errorf("catalogue defines %s %q more than once", def.Kind, def.Name)
 		}
 		seen[id] = struct{}{}
-		snapshot.entries = append(snapshot.entries, Entry{
+		revision.entries = append(revision.entries, Entry{
 			summary: Summary{Kind: def.Kind, Name: def.Name, Version: def.Version, Description: def.Description},
 			content: doc,
 		})
 	}
-	slices.SortFunc(snapshot.entries, func(a, b Entry) int {
+	slices.SortFunc(revision.entries, func(a, b Entry) int {
 		if byKind := strings.Compare(string(a.summary.Kind), string(b.summary.Kind)); byKind != 0 {
 			return byKind
 		}
 		return strings.Compare(a.summary.Name, b.summary.Name)
 	})
-	return snapshot, nil
+	return revision, nil
 }
 
 // checkFiles matches files against the paths the definition parser
@@ -187,11 +187,22 @@ func checkFiles(steps []definition.Step, files map[string][]byte) error {
 	}
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
 		if files[path] == nil {
-			return fmt.Errorf("is missing %q from the files it names", path)
+			return fmt.Errorf("the file %q is missing", path)
 		}
 	}
-	if len(files) != len(paths) {
-		return errors.New("contains a file that no step references")
+	if len(files) == len(paths) {
+		return nil
+	}
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		if _, referenced := paths[path]; referenced {
+			continue
+		}
+		// Extra keys have never passed the definition path checks.
+		// Avoid printing unbounded text or possible URL credentials.
+		if len(path) > 80 || strings.ContainsAny(path, ":?#@") {
+			return errors.New("the catalogue contains a file that no step references")
+		}
+		return fmt.Errorf("no step references the file %q", path)
 	}
 	return nil
 }
