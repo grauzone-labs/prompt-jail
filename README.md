@@ -299,7 +299,7 @@ The configuration is a JSON object in a regular file accessible only by its owne
 | `agent_container` | When the access listener opens | The agent container's IP address on its internal network. |
 | `user_facing_ssh_port` | When the access listener opens | The user-facing SSH server port on the agent container. Omit it if the sandbox will never enable user-facing SSH. |
 | `token` | Reload | The per-sandbox token for inbound requests. |
-| `routes` | Reload | Map each tool's `.localhost` host name to its service port in the agent container. Use a new name to change the destination. |
+| `routes` | Reload | A map from each tool's `.localhost` host name to its service port in the agent container. Use a new name to change the destination. |
 | `user_facing_ssh` | Reload | Whether the user-facing SSH relay is enabled. Defaults to `false`. |
 
 Each complete access configuration requires `listen`, `agent_container` and `token`. Keep the following addresses and ports separate.
@@ -395,7 +395,9 @@ To move a tool to a different port, remove its old route and add a fresh host na
 
 If you reopen a failed listener with a different `agent_container` IP address in the same process, use fresh names for routes to the new address. The listener stays closed if the replacement file includes a name bound to the old address. Removed names that are absent from the file do not prevent reopening.
 
-After restarting the gateway process, you can keep a name for the same service in the same sandbox. Give a different service a fresh name, even if it takes over the same address and port. The gateway cannot detect that replacement or remember bindings across processes. Reloading or restarting does not clear browser data. Tool authors should use host-only cookies because cookies scoped to a parent domain can reach sibling tool names.
+Give a different service a fresh host name, even if it takes over the same IP address and port. The gateway cannot detect that replacement, whether it happens while the gateway runs or across a restart. A new gateway process starts with no remembered names. Reuse an old name only for the same service in the same sandbox.
+
+Reloading or restarting does not clear browser data. Tool authors should use host-only cookies because cookies scoped to a parent domain can reach sibling tool names.
 
 In `allowlist` and `full` modes, a missing or invalid access file leaves egress running, including any dedicated ports. A failure of the access listener while running also leaves egress available. Supply a valid file and send `SIGHUP` to open inbound access. The gateway prints `Listening for access on …` when it opens that listener. This file-and-signal interface is available for running the gateway directly. How each backend delivers updates is part of backend integration.
 
@@ -407,7 +409,7 @@ Tools serve content from the agent container. The gateway removes the tool's bro
 
 The gateway refuses service worker script requests with 403 when it sees `Service-Worker` or `Sec-Fetch-Dest: serviceworker`. Its [worker policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/worker-src) allows dedicated and shared workers only from `blob:` URLs. Browsers that enforce this policy block `data:` workers and even same-origin worker scripts such as `new Worker('/worker.js')`. Tools that require these workers or service workers may lose features. The gateway still allows ordinary page scripts and WebSockets from the tool's own origin.
 
-A service worker already registered on the tool's origin can answer requests even after route removal, token rotation or gateway shutdown. Another local server may have used the same scheme, host name and port. If a registration might already exist, use a fresh tool host name or close the tool's tabs and clear that site's data, including service workers, in the browser before opening the tool.
+A service worker already registered on the tool's origin can answer requests even after route removal, token rotation or gateway shutdown. An earlier build or another server on the workstation could have registered that worker under the same scheme, host name and port. If a registration might already exist, use a fresh tool host name or close the tool's tabs and clear that site's data, including service workers, in the browser before opening the tool.
 
 Browser navigation uses the workstation's network outside the sandbox's allow-list. WebRTC and DNS prefetch can also use that network in browsers that ignore the gateway's WebRTC and DNS-prefetch controls. [Content Security Policy](https://www.w3.org/TR/CSP3/#directive-webrtc) · [DNS prefetch control](https://secure-headers-project.owasp.org/response-headers/)
 

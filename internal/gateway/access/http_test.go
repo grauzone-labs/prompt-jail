@@ -387,6 +387,9 @@ func TestAccessKeepsToolNamesAcrossListenerRestarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Retry on the same port. A rejected binding must release the socket
+	// so a corrected configuration can immediately reopen the listener.
+	cfg.Listen = server.Address()
 	server.Close()
 	cfg.AgentContainer = netip.MustParseAddr("127.0.0.4")
 	server, err = Start(cfg, testReservations{}, &history)
