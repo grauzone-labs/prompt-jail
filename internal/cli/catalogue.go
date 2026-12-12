@@ -13,6 +13,9 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/terminal"
 )
 
+// As with definitionGuide, release builds should link to the tagged guide (#57).
+const catalogueGuide = "https://github.com/grauzone-labs/prompt-jail/blob/main/docs/catalogue.md#troubleshooting-downloads"
+
 func newAgentCommand(options *globalOptions) *cobra.Command {
 	cmd := commandGroup(&cobra.Command{
 		Use:   "agent [command] [options]",
@@ -66,7 +69,10 @@ A configured build downloads the whole catalogue unless you use --offline.
 If the server or proxy is unreachable, the CLI warns and shows the baseline,
 which may be out of date ("fallback": true in JSON).
 Certificate failures, HTTP errors, redirects, unexpected replies, incomplete
-data and failed verification stop the command.`, kind),
+data and failed verification stop the command.
+
+For download errors and warnings, see
+%s`, kind, catalogueGuide),
 		Example: example + "\n" + example + " --output json\n" + example + " --offline",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			revision, err := catalogue.Load(cmd.Context(), loadOptions)

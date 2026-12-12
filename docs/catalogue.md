@@ -9,10 +9,12 @@ Both commands show the catalogue version and source. Neither command lists tools
 
 ## Where the catalogue comes from
 
-The **embedded baseline** is the signed catalogue in the binary. Use `prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
+The **embedded baseline** is the signed catalogue included in the CLI.
 
 - A **source build** always reads the baseline. Its heading says `no catalogue server configured`. The repository ships an empty baseline, so both lists are empty. [Try a nonempty catalogue locally](#try-a-download-with-go).
-- A **configured build** includes a server URL, a trusted public key and a signed baseline. Each list downloads the full catalogue unless you use `--offline`.
+- A **configured build** includes a server URL, a trusted public key and a signed baseline. By default, each list command downloads the full catalogue.
+
+The optional `--offline` flag skips the download and reads the baseline. Use `prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
 
 ## Reading JSON output
 
@@ -40,7 +42,7 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 
 **Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors). Ask whoever supplied your CLI for the catalogue publisher's contact details.
 
-For network errors, match the text after `catalogue download failed` to the table. Omit the HTTP code. Retry later for HTTP 5xx from the server or proxy.
+For network errors, match the message after `catalogue download failed` to the table without the status code. Retry later for HTTP 5xx from the server or proxy.
 
 | Message | What to do |
 | --- | --- |
@@ -52,13 +54,14 @@ For network errors, match the text after `catalogue download failed` to the tabl
 
 ### Rejected catalogues
 
-For `invalid embedded baseline`, see [build errors](#build-errors). For a rejected download, use `--offline` and send the error and `prompt-jail version` output to the publisher. Version numbers below are examples.
+For `invalid embedded baseline`, see [build errors](#build-errors). For a rejected download, use `--offline` and send the error and `prompt-jail version` output to the publisher. Version numbers and file names below are examples.
 
 - `catalogue must use schema 1` means the publisher needs to correct the schema.
 - For `unsupported catalogue schema`, request a compatible CLI or ask the publisher to keep serving schema 1.
 - `downloaded catalogue version 1 is older than embedded version 2` or `downloaded catalogue differs from the embedded baseline at version 2` means the download failed the [version check](#limits-of-verification).
 - `catalogue purpose must be prompt-jail/catalogue` or a `catalogue document` error with a `byte offset` points to a problem in the signed JSON.
-- Other rejections include `catalogue signature rejected`, `signed catalogue is missing or malformed`, missing or extra files and `signed catalogue exceeds the 16 MiB limit`.
+- `the file "requirements.txt" is missing` means a definition names a file the publisher left out. An extra file produces `no step references the file "extra"` or `the catalogue contains a file that no step references`.
+- Other rejections include `catalogue signature rejected`, `signed catalogue is missing or malformed` and `signed catalogue exceeds the 16 MiB limit`.
 
 ### Build errors
 

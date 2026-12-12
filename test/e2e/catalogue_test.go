@@ -51,6 +51,9 @@ func TestCatalogueHelpShowsOfflineExamples(t *testing.T) {
 		if !strings.Contains(got.stdout, "no catalogue server configured") {
 			t.Errorf("help for %q does not explain how to recognise a source build", command)
 		}
+		if !strings.Contains(got.stdout, "docs/catalogue.md#troubleshooting-downloads") {
+			t.Errorf("help for %q omits the catalogue troubleshooting guide", command)
+		}
 	}
 }
 
