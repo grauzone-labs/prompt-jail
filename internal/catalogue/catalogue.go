@@ -3,7 +3,9 @@ package catalogue
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -28,6 +30,7 @@ type Revision struct {
 	Version uint64
 	Source  Source
 	entries []Entry
+	digest  [sha256.Size]byte
 }
 
 // List returns the summaries for kind sorted by component name.
@@ -104,6 +107,9 @@ func (c client) load(ctx context.Context) (Revision, error) {
 	if remote.Version < embedded.Version {
 		return Revision{}, fmt.Errorf("remote catalogue version %d is older than embedded version %d", remote.Version, embedded.Version)
 	}
+	if remote.Version == embedded.Version && remote.digest != embedded.digest {
+		return Revision{}, fmt.Errorf("remote catalogue differs from the embedded baseline at version %d", embedded.Version)
+	}
 	return remote, nil
 }
 
@@ -118,6 +124,23 @@ func (e *InvalidDefinition) Error() string {
 	return fmt.Sprintf("catalogue definition %d is invalid", e.Number)
 }
 
+// Report the location without copying unbounded keys or values into errors.
+func documentError(err error) error {
+	if syntax, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
+		if errors.Is(err, jsontext.ErrDuplicateName) {
+			return fmt.Errorf("catalogue document has a duplicate field at byte offset %d", syntax.ByteOffset)
+		}
+		return fmt.Errorf("catalogue document has invalid JSON at byte offset %d", syntax.ByteOffset)
+	}
+	if value, ok := errors.AsType[*json.SemanticError](err); ok {
+		if errors.Is(err, json.ErrUnknownName) {
+			return fmt.Errorf("catalogue document has an unknown field at byte offset %d", value.ByteOffset)
+		}
+		return fmt.Errorf("catalogue document has an invalid value at byte offset %d", value.ByteOffset)
+	}
+	return errors.New("catalogue document is not valid JSON")
+}
+
 func parse(data []byte, source Source) (Revision, error) {
 	var document struct {
 		Schema      uint64               `json:"schema"`
@@ -125,7 +148,7 @@ func parse(data []byte, source Source) (Revision, error) {
 		Definitions []definitionDocument `json:"definitions"`
 	}
 	if err := json.Unmarshal(data, &document, json.RejectUnknownMembers(true)); err != nil {
-		return Revision{}, errors.New("catalogue document is not valid JSON for the catalogue schema")
+		return Revision{}, documentError(err)
 	}
 	if document.Schema != 1 || document.Version == 0 || document.Definitions == nil {
 		return Revision{}, errors.New("catalogue must use schema 1 and contain a positive version and a definitions array")

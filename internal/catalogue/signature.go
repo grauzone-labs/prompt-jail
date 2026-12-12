@@ -43,10 +43,16 @@ func verifyAndParse(body []byte, key *ecdsa.PublicKey, source Source) (Revision,
 	if err := json.Unmarshal(body, &signed); err != nil || len(signed.Catalogue) == 0 {
 		return Revision{}, errors.New("catalogue response does not contain a valid signed catalogue")
 	}
-	if err := signed.verify(key); err != nil {
+	digest, err := signed.verify(key)
+	if err != nil {
 		return Revision{}, err
 	}
-	return parse(signed.Catalogue, source)
+	revision, err := parse(signed.Catalogue, source)
+	if err != nil {
+		return Revision{}, err
+	}
+	revision.digest = digest
+	return revision, nil
 }
 
 func publisherKey(encodedKey string) (*ecdsa.PublicKey, error) {
@@ -65,18 +71,18 @@ func publisherKey(encodedKey string) (*ecdsa.PublicKey, error) {
 // verify checks a keyed Cosign blob signature over the exact catalogue bytes.
 // The only authority is the pinned publisher key. The bundle's key hint,
 // timestamps and transparency log entries do not participate in verification.
-func (s signedCatalogue) verify(key *ecdsa.PublicKey) error {
+func (s signedCatalogue) verify(key *ecdsa.PublicKey) ([sha256.Size]byte, error) {
 	material := s.Bundle.VerificationMaterial
 	if s.Bundle.MediaType != bundleType || material.PublicKey == nil ||
 		len(material.Certificate) != 0 || len(material.X509CertificateChain) != 0 || len(s.Bundle.DSSEEnvelope) != 0 {
-		return errors.New("catalogue signature must be a keyed Cosign v0.3 blob bundle")
+		return [sha256.Size]byte{}, errors.New("catalogue signature must be a keyed Cosign v0.3 blob bundle")
 	}
-	signature := s.Bundle.MessageSignature
 	digest := sha256.Sum256(s.Catalogue)
+	signature := s.Bundle.MessageSignature
 	if signature.MessageDigest.Algorithm != "SHA2_256" ||
 		!bytes.Equal(signature.MessageDigest.Digest, digest[:]) ||
 		!ecdsa.VerifyASN1(key, digest[:], signature.Signature) {
-		return errors.New("catalogue signature does not match the catalogue and publisher key")
+		return [sha256.Size]byte{}, errors.New("catalogue signature does not match the catalogue and publisher key")
 	}
-	return nil
+	return digest, nil
 }
