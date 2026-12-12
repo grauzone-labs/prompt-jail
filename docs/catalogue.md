@@ -27,7 +27,7 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 | JSON field | Meaning |
 | --- | --- |
 | `source` | `remote` for a verified download or `embedded` for the baseline. |
-| `catalogue_version` | Revision number, independent of the CLI version. |
+| `catalogue_version` | Catalogue version. It increases with each new revision, independently of the CLI version. |
 | `server_configured` | Whether this build has a catalogue server configured, even with `--offline`. |
 | `fallback` | `true` only after automatic fallback to the baseline. |
 | `agents` or `modules` | Entries sorted by `name`, with `version` and `description`. |

@@ -29,8 +29,6 @@ go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$'
 
 Maintainers need Bash on Linux with Go, jq 1.7, OpenSSL 3 and Cosign 3.1.6. Run commands from the repository root and stop on failure.
 
-Check that jq can compare large version numbers without rounding them. Run `jq -en '9007199254740993 > 9007199254740992'`. If it fails or prints `false`, use a build of jq that prints `true` before signing or checking versions.
-
 ### Catalogue document
 
 Use UTF-8 JSON with the purpose and schema shown below, a positive integer version and a definitions array. The CLI rejects unknown fields, duplicate keys and repeated kind/name pairs.
@@ -57,6 +55,10 @@ One signature covers the document, including each [definition](definitions.md) a
 Set `catalogue_dir` to the absolute path of a private directory outside the repository. Save the catalogue document there as `document.json`.
 
 Use a dedicated ECDSA P-256 key. The `purpose` field identifies the document as a catalogue, but anyone with access to the signing key can set that field. For a new key, run `cosign generate-key-pair` in a separate empty private directory outside the repository. Keep `cosign.key` there, password-protected. For existing keys, obtain `cosign.pub` independently of the server. Copy only `cosign.pub` to `catalogue_dir`.
+
+### Check version comparisons
+
+Before signing or checking a build, run `jq -en '9007199254740993 > 9007199254740992'`. The result must be `true`. Otherwise, use a build of jq that compares large catalogue versions without rounding them.
 
 ### Sign a new revision
 
@@ -132,7 +134,7 @@ go build -overlay "$catalogue_dir/overlay.json" \
   -o bin/ ./cmd/...
 ```
 
-A version stamp alone leaves the server unconfigured. After either build, require this check to pass before distribution.
+Without the overlay, even a CLI stamped with a release version is a source build. It has no catalogue server. After either build, require this check to pass before distribution.
 
 ```bash
 (
