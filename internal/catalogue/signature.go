@@ -51,7 +51,7 @@ func verifyAndParse(body []byte, key *ecdsa.PublicKey) (Revision, error) {
 	if err != nil {
 		return Revision{}, err
 	}
-	revision.digest = digest
+	revision.documentDigest = digest
 	return revision, nil
 }
 

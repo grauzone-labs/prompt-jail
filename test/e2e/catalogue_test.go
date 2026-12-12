@@ -43,7 +43,7 @@ func TestCatalogueExplainsEmptySourceBuild(t *testing.T) {
 func TestCatalogueListsEmbeddedBaseline(t *testing.T) {
 	for _, tc := range catalogueListCommands {
 		out := promptJail(t, tc.args...)
-		want := `{"source":"embedded","catalogue_version":1,"fallback":false,"` + tc.key + `":[]}` + "\n"
+		want := `{"source":"embedded","catalogue_version":1,"server_configured":false,"fallback":false,"` + tc.key + `":[]}` + "\n"
 		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
 			t.Errorf("prompt-jail %q = %v, want %q", tc.args, out, want)
 		}
@@ -120,7 +120,7 @@ func (fixture *catalogueFixture) listVerified(t *testing.T) {
 	}
 	for i, tc := range catalogueListCommands {
 		out := run(t, fixture.buildDir, "prompt-jail", tc.args...)
-		want := `{"source":"remote","catalogue_version":3,"fallback":false,"` + tc.key + `":` + wantItems[i] + "}\n"
+		want := `{"source":"remote","catalogue_version":3,"server_configured":true,"fallback":false,"` + tc.key + `":` + wantItems[i] + "}\n"
 		if out.exitCode != 0 || out.stderr != "" || out.stdout != want {
 			t.Errorf("prompt-jail %q = %v, want %q", tc.args, out, want)
 		}
@@ -178,21 +178,30 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const pkg = "github.com/grauzone-labs/prompt-jail/internal/catalogue."
-	flags := "-X " + pkg + "releaseServerURL=" + fixture.server.URL + "/catalogue.json" +
-		" -X " + pkg + "releasePublicKey=" + base64.StdEncoding.EncodeToString(publicKey)
+	settings, err := json.Marshal(map[string]string{
+		"url":        fixture.server.URL + "/catalogue.json",
+		"public_key": base64.StdEncoding.EncodeToString(publicKey),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Exercise the release build with a signed, non-empty baseline. Its
 	// definitions differ from the remote ones so a fallback is visible.
 	fixture.embedded = []byte(`{"schema":1,"version":2,"definitions":[` +
 		`{"yaml":"schema: 1\nkind: module\nname: offline-module\nversion: '1'\ndescription: Offline module\n"},` +
 		`{"yaml":"schema: 1\nkind: agent\nname: offline-agent\nversion: '1'\ndescription: Offline agent\n"}]}`)
 	dir := t.TempDir()
+	server := filepath.Join(dir, "server.json")
+	if err := os.WriteFile(server, settings, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	baseline := filepath.Join(dir, "baseline.json")
 	if err := os.WriteFile(baseline, signedResponse(t, fixture.embedded, fixture.embedded, fixture.key), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	overlay, err := json.Marshal(map[string]any{"Replace": map[string]string{
 		"internal/catalogue/baseline.json": baseline,
+		"internal/catalogue/server.json":   server,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +211,7 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 		t.Fatal(err)
 	}
 	fixture.buildDir = t.TempDir()
-	if err := buildPrograms(fixture.buildDir, nil, "-overlay", overlayPath, "-ldflags", flags); err != nil {
+	if err := buildPrograms(fixture.buildDir, nil, "-overlay", overlayPath); err != nil {
 		t.Fatal(err)
 	}
 	return fixture
@@ -290,7 +299,7 @@ func (fixture *catalogueFixture) checkBaseline(t *testing.T, flags ...string) {
 	}
 	for i, tc := range catalogueListCommands {
 		out := run(t, fixture.buildDir, "prompt-jail", append(tc.args, flags...)...)
-		want := `{"source":"embedded","catalogue_version":2,"fallback":` + strconv.FormatBool(len(flags) == 0) + `,"` + tc.key + `":` + wantItems[i] + "}\n"
+		want := `{"source":"embedded","catalogue_version":2,"server_configured":true,"fallback":` + strconv.FormatBool(len(flags) == 0) + `,"` + tc.key + `":` + wantItems[i] + "}\n"
 		if out.exitCode != 0 || out.stderr != warning || out.stdout != want {
 			t.Errorf("offline prompt-jail %q = %v, want %q and stderr %q", tc.args, out, want, warning)
 		}

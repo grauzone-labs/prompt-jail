@@ -2,8 +2,10 @@ package catalogue
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -134,7 +137,7 @@ func (f catalogueRoundTrip) RoundTrip(req *http.Request) (*http.Response, error)
 }
 
 func testClient(serverURL string, transport http.RoundTripper) client {
-	return client{serverURL: serverURL, publicKey: sourcePublicKey, baseline: baseline, transport: transport}
+	return client{server: &server{URL: serverURL, PublicKey: sourcePublicKey}, baseline: baseline, transport: transport}
 }
 
 func TestCatalogueRejectsInvalidBuildSettingsEvenOffline(t *testing.T) {
@@ -149,7 +152,7 @@ func TestCatalogueRejectsInvalidBuildSettingsEvenOffline(t *testing.T) {
 		{"https://user@catalogue.invalid/", sourcePublicKey, "catalogue server URL"},
 		{"https://catalogue.invalid/#fragment", sourcePublicKey, "catalogue server URL"},
 	} {
-		c := client{serverURL: tc.serverURL, publicKey: tc.key, baseline: baseline, offline: true}
+		c := client{server: &server{URL: tc.serverURL, PublicKey: tc.key}, baseline: baseline, offline: true}
 		if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("load with URL %q returned %v, want an error about %s", tc.serverURL, err, tc.want)
 		}
@@ -168,19 +171,67 @@ func TestCatalogueCancellationDoesNotSuggestRetry(t *testing.T) {
 	}
 }
 
-func TestCatalogueConnectionClosedBeforeHeaders(t *testing.T) {
-	c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
-		return nil, io.EOF
-	}))
-	if _, err := c.load(t.Context()); !errors.Is(err, ErrConnection) || !strings.Contains(err.Error(), "before the server replied") {
-		t.Fatalf("got %v, want a failed connection without fallback", err)
+func TestCatalogueFallsBackIfTheConnectionClosesBeforeHeaders(t *testing.T) {
+	for _, failure := range []error{io.EOF, io.ErrUnexpectedEOF, syscall.ECONNRESET} {
+		c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+			return nil, failure
+		}))
+		if r, err := c.load(t.Context()); err != nil || r.Source() != Fallback {
+			t.Errorf("%v: got %q, %v, want fallback", failure, r.Source(), err)
+		}
 	}
 }
 
-func TestCatalogueDNSFailure(t *testing.T) {
+func TestCatalogueHeaderDeadlineDoesNotHideRejections(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+		want   string
+	}{
+		{"certificate", &tls.CertificateVerificationError{Err: errors.New("untrusted")}, 0, "TLS certificate"},
+		{"access denied", nil, http.StatusForbidden, "HTTP 403"},
+		{"redirect", nil, http.StatusFound, "HTTP 302"},
+		{"invalid signature", nil, http.StatusOK, "catalogue signature"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+					<-req.Context().Done()
+					if tc.err != nil {
+						return nil, tc.err
+					}
+					return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(`{"catalogue":"e30="}`))}, nil
+				}))
+				if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("got %v, want %s even at the header deadline", err, tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestCatalogueDoesNotInferOutagesFromOperationNames(t *testing.T) {
+	// Once a connection opened, the text and operation labels of subsequent
+	// errors cannot turn a broken exchange into an unavailable server.
 	c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
-		return nil, &net.DNSError{Err: "no such host", Name: req.URL.Hostname()}
+		return nil, &net.OpError{Op: "dial", Err: errors.New("invalid response")}
 	}))
+	if _, err := c.load(t.Context()); !errors.Is(err, ErrConnection) {
+		t.Fatalf("got %v, want a connection error", err)
+	}
+}
+
+func TestCatalogueFallsBackWhenDNSFails(t *testing.T) {
+	resolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "catalogue.invalid"}
+		},
+	}
+	transport := newTransport(resolver)
+	transport.Proxy = nil
+	c := testClient("https://catalogue.invalid/", transport)
 	revision, err := c.load(t.Context())
 	if err != nil || revision.Source() != Fallback {
 		t.Fatalf("got source %q, error %v, want the baseline", revision.Source(), err)
@@ -259,6 +310,34 @@ func TestCatalogueRequestDeadline(t *testing.T) {
 	}
 }
 
+func TestCatalogueLimitsTheDecompressedResponse(t *testing.T) {
+	// Whitespace following a valid signed response is legal JSON. It still
+	// counts toward the size limit even if gzip compresses it to a few KiB.
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	if _, err := w.Write(baseline); err != nil {
+		t.Fatal(err)
+	}
+	padding := bytes.Repeat([]byte(" "), 1<<16)
+	for n := 0; n < maxDownload; n += len(padding) {
+		if _, err := w.Write(padding); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Encoding", "gzip")
+		_, _ = w.Write(buf.Bytes())
+	}))
+	t.Cleanup(srv.Close)
+	c := testClient(srv.URL, srv.Client().Transport)
+	if _, err := c.load(t.Context()); err == nil || !strings.Contains(err.Error(), "16 MiB") {
+		t.Fatalf("got %v, want the size limit error", err)
+	}
+}
+
 func TestCatalogueFallsBackOnlyOnServerErrors(t *testing.T) {
 	for _, status := range []int{302, 401, 403, 404, 429, 500, 502, 503, 504} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
@@ -308,7 +387,7 @@ func TestCatalogueFallsBackOnProxyOutagesButRejectsDenials(t *testing.T) {
 				proxy.Close()
 			}
 			// Force even the loopback destination through a local proxy.
-			transport := newTransport()
+			transport := newTransport(nil)
 			transport.Proxy = http.ProxyURL(proxyURL)
 			c := testClient("https://127.0.0.1/catalogue", transport)
 			revision, err := c.load(t.Context())
