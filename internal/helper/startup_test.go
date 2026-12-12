@@ -66,6 +66,7 @@ func TestHelpNamesEveryOptionAndShowsExamples(t *testing.T) {
 			"      --management-listen address ",
 			"      --management-key file ",
 			"      --stop-timeout time ",
+			"A restart waits up to the same limit for the previous process group to empty.",
 			"(default 5s)",
 			"  -h, --help ",
 			"      --version ",

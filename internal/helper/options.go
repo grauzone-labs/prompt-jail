@@ -78,16 +78,20 @@ The addresses 0.0.0.0 and [::] are wildcards. Use a specific IP address to
 limit where the endpoint listens. Pass the file holding the public half of
 the management key to --management-key. Its key line starts with "ssh-ed25519".
 
-A time is a number with a unit, such as 500ms, 5s or 1m30s. During shutdown,
-the stop timeouts of different services overlap. Allow time after the stop
-timeout to clean up services, plus up to 3 seconds to drain output. Podman
-waits 10 seconds by default before killing the container.
+A time is a number with a unit, such as 500ms, 5s or 1m30s. The stop timeout
+limits how long the helper waits after SIGTERM before sending SIGKILL.
+A restart waits up to the same limit for the previous process group to empty.
+If processes remain, the start fails. You can try the start again later.
+
+During shutdown the stop timeouts of different services overlap. Allow time
+after the stop timeout to clean up services, plus up to 3 seconds to drain
+output. Podman waits 10 seconds by default before killing the container.
 
 Signals:
   SIGTERM, SIGINT, SIGPWR   The helper stops every service and ends: each
                             service gets SIGTERM, which asks a program to
                             end, and, if it still runs when the stop timeout
-                            is over, SIGKILL, which ends it at once.
+                            is over, SIGKILL for its process group.
   SIGHUP, SIGQUIT,          The helper passes the signal on to every running
   SIGUSR1, SIGUSR2          service.
 
@@ -110,7 +114,7 @@ func parseOptions(args []string) (options, string, error) {
 	flags.StringVar(&parsed.servicesFile, "services", "", "Read the services to supervise from `file`")
 	flags.StringVar(&parsed.managementListen, "management-listen", "", "Serve the management endpoint on `address`")
 	flags.StringVar(&parsed.managementKeyFile, "management-key", "", "Read the management key from `file`")
-	flags.Var(&stopTimeoutValue{&parsed.stopTimeout}, "stop-timeout", "Give a service this `time` to end")
+	flags.Var(&stopTimeoutValue{&parsed.stopTimeout}, "stop-timeout", "Set the `time` limit for stops and restart waits")
 	flags.BoolVarP(&parsed.help, "help", "h", false, "Show this help")
 	flags.BoolVar(&parsed.version, "version", false, "Show the version of prompt-jail-helper")
 	help := fmt.Sprintf(helpText, flags.FlagUsages())

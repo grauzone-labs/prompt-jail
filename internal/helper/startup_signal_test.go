@@ -23,13 +23,13 @@ func TestStopDuringStartupSkipsRemainingServices(t *testing.T) {
 		signal.Notify(observed, syscall.SIGUSR1)
 		defer signal.Stop(observed)
 
-		checking, release := make(chan struct{}), make(chan struct{})
-		defer close(release)
+		pause := helper.NewProgramCheckPause()
+		defer close(pause.Release)
 		done := make(chan error, 1)
 		var output strings.Builder
-		go func() { done <- helper.RunWithSecondCheckBlocked(file, key, checking, release, &output) }()
+		go func() { done <- helper.RunWithSecondCheckBlocked(file, key, pause, &output) }()
 		select {
-		case <-checking:
+		case <-pause.Blocked:
 		case err := <-done:
 			t.Fatalf("helper ended before checking the second service: %v\n%s", err, output.String())
 		}

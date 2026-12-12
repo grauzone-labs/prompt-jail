@@ -119,7 +119,7 @@ The helper acts on these signals:
 | `SIGTERM`, `SIGINT`, `SIGPWR` | The helper begins shutdown, stops every running service and ends with exit code 0. Podman sends SIGTERM to stop a container. LXC, the container technology of Proxmox VE, sends SIGPWR to shut one down and SIGINT to restart it. |
 | `SIGHUP`, `SIGQUIT`, `SIGUSR1`, `SIGUSR2` | It passes the signal on to the process of every running service, unchanged. |
 
-During startup the helper continues to pass signals on to running services. It keeps stop signals in a separate queue so a burst of other signals cannot crowd them out. A stop signal begins shutdown even if the helper is still [checking the service's user account or program](#how-a-service-runs). The helper stops the services already running and skips the rest. A check that finishes later cannot start a service. If the helper has yet to begin serving the management endpoint, it skips that step too.
+During startup the helper continues to pass signals on to running services. It keeps stop signals in a separate queue so a burst of other signals cannot crowd them out. A stop signal begins shutdown even if the helper is still [checking the service's user account or program](#how-a-service-runs). The helper checks for a queued stop before each launch and before it decides to serve the management endpoint. A signal arriving just after that decision can still let that step proceed. Once shutdown begins, the helper stops the running services and starts nothing else, even if a check finishes later.
 
 Only the services get time to end. When the first process of a container ends, Linux kills every process left in the container, including the agent and any processes a service left behind.
 
@@ -171,11 +171,11 @@ A request is the command of an SSH connection, as in `ssh <address> service list
 | `service start <name>` | Starts the service, unless it runs already. | `<service>`, as it is after the start |
 | `service stop <name>` | Stops the service, if it runs, and answers when its process has ended. For a service that does not run, it changes nothing. | `<service>`, as the stop left it |
 
-Whether the service stopped on request or exited by itself, `service start` waits for its own process to end and then checks the [previous process group](#how-a-service-ends). If the group is empty, the service can start immediately. Otherwise the helper waits up to `--stop-timeout` for the group to empty.
+If the previous run is still stopping, `service start` first waits for that run's main process to end. After a stop or an exit, the helper checks the [previous process group](#how-a-service-ends). An empty group adds no delay. Otherwise the helper waits up to `--stop-timeout` for the group to empty. Concurrent starts share the same attempt and result.
 
 - If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the group number and how long the helper waited. You can try `service start` again.
 - If shutdown begins during the wait, the start returns exit status `4`.
-- A `service stop` request during the group wait reports the previous run's result. It does not cancel the pending start.
+- During the group wait there is no running service to stop. A `service stop` request reports the current state, usually `stopped` or `exited` with the previous exit code or signal. It does not cancel the pending start. To stop the new run, wait for the start to succeed and then send `service stop`.
 
 A result is one JSON object on one line. `<service>` is an object with these fields:
 
@@ -325,7 +325,7 @@ go test ./internal/helper
 
 Most tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
 
-The tests for a slow program check and a stop during startup pause a check inside the helper. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. They use Go's test clock for the timeout. To run just the tests for a previous group that still has members, use `go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup`.
+The tests for a slow program check and a stop during startup pause a check inside the helper. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To run just the tests for a previous group that still has members, use `go test -v ./internal/helper -run TestStartWaitsForPreviousProcessGroup`.
 
 The main reaping and signal tests, including these cases, run twice, once with the helper as an ordinary process and once as process 1 of its own process namespace, as it would run in an agent container. A process namespace gives its processes their own view of process IDs, starting at 1. Linux can allow ordinary users to create one. On a system that forbids it, `go test -v ./internal/helper` shows that the process-1 runs were skipped. Set this variable to make the suite fail if those runs cannot start.
 

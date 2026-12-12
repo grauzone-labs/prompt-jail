@@ -61,11 +61,13 @@ type service struct {
 	previous *processGroup
 }
 
+// processGroup tracks the remaining members after the leader was collected.
 type processGroup struct {
 	id    int
 	empty chan struct{}
 }
 
+// startAttempt publishes one result to all overlapping start requests.
 type startAttempt struct {
 	done   chan struct{}
 	result status
@@ -177,6 +179,7 @@ func (s *services) start(name string) (status, error) {
 	return s.startService(service)
 }
 
+// shuttingDown reports whether the helper has stopped accepting starts.
 func (s *services) shuttingDown() bool {
 	select {
 	case <-s.closing:
@@ -195,6 +198,12 @@ func (s *services) waitLocked(done <-chan struct{}, deadline <-chan time.Time) e
 	case <-deadline:
 	case <-s.closing:
 	}
+	return s.resumeStart()
+}
+
+// resumeStart takes the lock again after a wait or a program check.
+// Shutdown wins over any result obtained while the lock was released.
+func (s *services) resumeStart() error {
 	s.mu.Lock()
 	if s.shuttingDown() {
 		return errShuttingDown
@@ -249,9 +258,8 @@ func (s *services) tryStartLocked(service *service) (status, error) {
 
 	s.mu.Unlock()
 	prepared, err := prepareProcess(service.declaration, s.checkProgram)
-	s.mu.Lock()
-	if s.shuttingDown() {
-		return status{}, errShuttingDown
+	if closing := s.resumeStart(); closing != nil {
+		return status{}, closing
 	}
 	if err != nil {
 		return s.failedStartLocked(service, err)
@@ -259,6 +267,7 @@ func (s *services) tryStartLocked(service *service) (status, error) {
 	return s.startLocked(service, prepared)
 }
 
+// failedStartLocked reports the same cause to the caller, list and log.
 func (s *services) failedStartLocked(service *service, err error) (status, error) {
 	service.status = status{Name: service.Name, State: stateFailed, Error: err.Error()}
 	s.log("service %q could not be started: %v", service.Name, err)
@@ -473,10 +482,10 @@ func (s *services) cleanUpOne() bool {
 	return true
 }
 
-// The original leader has been collected. Signal zero checks for members
-// without sending a signal. If the leader's number now names a process
-// again, it has been reused: Linux reserves that number until the group
-// is empty. Treat permission errors conservatively.
+// previousGroupEnded checks a group after its leader has been collected.
+// Signal zero checks for members without sending a signal. Linux reserves
+// the leader's number until the group is empty. Treat permission errors
+// conservatively.
 func previousGroupEnded(id int) bool {
 	if errors.Is(syscall.Kill(-id, 0), syscall.ESRCH) {
 		return true
@@ -484,7 +493,8 @@ func previousGroupEnded(id int) bool {
 	// Getpgid takes a process ID. Success means a new process has
 	// that number, so any group with that number belongs to a later run.
 	_, err := syscall.Getpgid(id)
-	return err == nil
+	numberReused := err == nil
+	return numberReused
 }
 
 // releaseIfEmptyLocked wakes a waiting start when the last member has been
@@ -502,6 +512,7 @@ func (s *services) releaseIfEmptyLocked(service *service) bool {
 	return true
 }
 
+// releaseGroupLocked forgets the old group and wakes its waiting start.
 func (s *services) releaseGroupLocked(service *service) {
 	group := service.previous
 	delete(s.draining, group.id)

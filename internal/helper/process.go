@@ -26,16 +26,17 @@ type started struct {
 	problem *os.File
 }
 
-// Preparing a process can wait on an account database or a mounted file
-// system. It needs only the immutable declaration and opens no files that
-// the helper would need to close if shutdown overtakes the checks.
+// preparedProcess holds everything the launcher needs from the account
+// database. It owns no files that need closing if shutdown intervenes.
 type preparedProcess struct {
 	service    declaration
 	account    *user.User
 	credential *syscall.Credential
 }
 
-func prepareProcess(service declaration, checkProgram func(string) error) (preparedProcess, error) {
+// prepareProcess can wait on the account database or a mounted file
+// system. It reads only the immutable declaration and runs without the lock.
+func prepareProcess(service declaration, check func(string) error) (preparedProcess, error) {
 	account, err := user.Lookup(service.User)
 	var unknown user.UnknownUserError
 	switch {
@@ -48,7 +49,7 @@ func prepareProcess(service declaration, checkProgram func(string) error) (prepa
 	if err != nil {
 		return preparedProcess{}, err
 	}
-	if err := checkProgram(service.Command[0]); err != nil {
+	if err := check(service.Command[0]); err != nil {
 		return preparedProcess{}, err
 	}
 	return preparedProcess{service, account, credential}, nil

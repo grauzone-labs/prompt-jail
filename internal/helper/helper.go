@@ -108,10 +108,11 @@ func exitCodeOfWrite(_ int, err error) int {
 	return exitOK
 }
 
-// runHelper starts services one at a time. The signal loop stays active
-// even when a service's account or program check is blocked.
+// runHelper starts services one at a time, then serves the management
+// endpoint if enabled. The signal loop stays active even when a service's
+// account or program check is blocked.
 // The SIGCHLD handler keeps cleaning up children while the services stop.
-// output are the helper's stdout and stderr.
+// output holds the helper's stdout and stderr.
 func runHelper(parsed options, output [2]*sink, log func(format string, args ...any), check func(string) error) (runErr error) {
 	var listener net.Listener
 	defer func() {
@@ -239,6 +240,8 @@ func runHelper(parsed options, output [2]*sink, log func(format string, args ...
 			}
 		}
 	}
+	// Only the services get time to end. When the first process exits,
+	// Linux kills all processes left in the agent container.
 	supervised.shutDown(stopping.(syscall.Signal))
 	return nil
 }

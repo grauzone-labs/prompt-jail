@@ -10,8 +10,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/grauzone-labs/prompt-jail/internal/helper"
 )
 
 func TestDeclaredServicesRunAndAreListed(t *testing.T) {
@@ -229,30 +227,6 @@ func TestServiceGroupIsKilledWhenTheServiceEnds(t *testing.T) {
 		eventually(t, fmt.Sprintf("process %d, which the service started, is gone", bystander), func() bool {
 			return !processExists(bystander)
 		})
-	})
-}
-
-// These cases use the controls in supervision_internal_test.go to pause
-// checks or reaping at points the management endpoint cannot expose.
-func TestSlowProgramCheckDoesNotDelayListStopOrReaping(t *testing.T) {
-	inBothPlaces(t, func(t *testing.T) {
-		dir := t.TempDir()
-		helper.CheckSlowProgram(t, helper.ServiceForTest(service(t, "database", "stubborn", dir)),
-			helper.ServiceForTest(service(t, "slow", "exit", "0")), func() { readNote(t, dir, "ready") })
-	})
-}
-
-func TestStopAndStartAtTheSameTimeAreEachAnsweredWithTheirOwnResult(t *testing.T) {
-	inBothPlaces(t, func(t *testing.T) {
-		helper.CheckStopAndStart(t, helper.ServiceForTest(service(t, "database", "exit", "0")))
-	})
-}
-
-func TestStartWaitsForPreviousProcessGroup(t *testing.T) {
-	inBothPlaces(t, func(t *testing.T) {
-		dir := t.TempDir()
-		note(dir, "leave", "")
-		helper.CheckPreviousGroup(t, helper.ServiceForTest(service(t, "database", "abandon", dir)))
 	})
 }
 
