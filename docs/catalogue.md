@@ -56,7 +56,7 @@ Find the message after `catalogue download failed:` in the table. Retry later fo
 | `proxy returned HTTP` | For 407, check [proxy sign-in](#proxy-settings-and-time-limits). For 403, ask network support whether the proxy allows HTTPS to the server. |
 | `catalogue server returned HTTP` | For redirects, 401, 403 or 404, ask the [publisher](#rejected-catalogues) to check the URL and allow direct, anonymous downloads. |
 | `could not finish the request to the catalogue server or proxy` | Check with network support, then the [publisher](#rejected-catalogues). |
-| `could not read the complete catalogue response` | Retry on a stable connection. |
+| `could not read the complete catalogue response` | The download stopped partway through or exceeded a [time limit](#proxy-settings-and-time-limits). Retry on a stable connection or use `--offline`. |
 
 ### Rejected catalogues
 
@@ -94,7 +94,7 @@ When building the URL, percent-encode special characters in the username and pas
 
 Ask network support how to set `HTTPS_PROXY` securely or connect through a proxy that requires another sign-in method. If you use a secret manager, have it set the variable for the CLI process. To keep the password out of shell history, never type the URL with credentials on the command line. Leave it out of support requests too.
 
-Connection, TLS and headers each have a five-second limit. The full request, including the proxy tunnel and response body, has one minute.
+The CLI allows five seconds each to connect, negotiate TLS and wait for response headers. It waits up to one minute for a proxy tunnel or for more data during a download. The entire request has a three-minute limit, even if data keeps arriving.
 
 ## Limits of verification
 

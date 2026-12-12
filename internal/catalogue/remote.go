@@ -14,8 +14,10 @@ import (
 )
 
 const (
-	phaseTimeout   = 5 * time.Second
-	requestTimeout = time.Minute
+	phaseTimeout = 5 * time.Second
+	idleTimeout  = time.Minute
+	// Allow a 16 MiB response at 1 Mbit/s, including time to connect.
+	requestTimeout = 3 * time.Minute
 )
 
 // ErrConnection is a connection failure that does not indicate an outage.
@@ -28,7 +30,9 @@ var ErrCertificate = errors.New("could not verify the TLS certificate for the ca
 var ErrUnavailable = errors.New("could not get a reply from the catalogue server or proxy")
 
 func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, c.server.URL, nil)
+	download, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	request, err := http.NewRequestWithContext(download, http.MethodGet, c.server.URL, nil)
 	if err != nil {
 		return Revision{}, errors.New("catalogue server URL is invalid")
 	}
@@ -45,19 +49,40 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 		},
 	}
 	defer httpClient.CloseIdleConnections()
+	// Bound the wait for a proxy tunnel as well as pauses between reads.
+	// Progress can extend this timer but never the HTTP client's deadline.
+	idle := time.AfterFunc(idleTimeout, func() { cancel(context.DeadlineExceeded) })
+	defer idle.Stop()
 	response, err := httpClient.Do(request)
 	if err != nil {
+		if errors.Is(err, context.Canceled) && context.Cause(download) == context.DeadlineExceeded {
+			return Revision{}, ErrUnavailable
+		}
 		return Revision{}, connectionError(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		return Revision{}, fmt.Errorf("catalogue server returned HTTP %d", response.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxDownload+1))
+	idle.Reset(idleTimeout)
+	body, err := io.ReadAll(io.LimitReader(progressReader{response.Body, idle}, maxDownload+1))
 	if err != nil {
 		return Revision{}, errors.New("could not read the complete catalogue response")
 	}
 	return verifyAndParse(body, key)
+}
+
+type progressReader struct {
+	body io.Reader
+	idle *time.Timer
+}
+
+func (r progressReader) Read(p []byte) (int, error) {
+	n, err := r.body.Read(p)
+	if n > 0 {
+		r.idle.Reset(idleTimeout)
+	}
+	return n, err
 }
 
 // connectionError reports a failure before headers arrive without exposing

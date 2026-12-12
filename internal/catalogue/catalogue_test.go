@@ -318,7 +318,7 @@ func TestCatalogueFallsBackWhenDNSFails(t *testing.T) {
 	}
 }
 
-// stalledBody blocks until the HTTP client's deadline cancels the request.
+// stalledBody blocks until the idle timeout cancels the request.
 type stalledBody struct{ ctx context.Context }
 
 func (b stalledBody) Read([]byte) (int, error) {
@@ -326,23 +326,61 @@ func (b stalledBody) Read([]byte) (int, error) {
 	return 0, b.ctx.Err()
 }
 
-// slowBody delivers the document after the header deadline but before
-// the overall deadline. The simulated clock avoids a real wait.
+// slowBody sends a byte of JSON whitespace every twelve seconds before
+// delivering the signed document. The simulated clock avoids a real wait.
 type slowBody struct {
-	ctx    context.Context
-	reader io.Reader
+	ctx     context.Context
+	padding int
+	reader  io.Reader
 }
 
 func (b *slowBody) Read(buf []byte) (int, error) {
 	if b.reader == nil {
 		select {
 		case <-time.After(12 * time.Second):
+			if b.padding > 0 {
+				b.padding--
+				return copy(buf, " "), nil
+			}
 			b.reader = bytes.NewReader(baseline)
 		case <-b.ctx.Done():
 			return 0, b.ctx.Err()
 		}
 	}
 	return b.reader.Read(buf)
+}
+
+func TestCatalogueBoundsSlowDownloads(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		padding     int
+		duration    time.Duration
+		wantTimeout bool
+	}{
+		{"steady progress", 10, 132 * time.Second, false},
+		{"overall deadline", 20, 3 * time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := testClient("https://catalogue.invalid/", catalogueRoundTrip(func(req *http.Request) (*http.Response, error) {
+					body := &slowBody{ctx: req.Context(), padding: tc.padding}
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body)}, nil
+				}))
+				start := time.Now()
+				r, err := c.load(t.Context())
+				if elapsed := time.Since(start); elapsed != tc.duration {
+					t.Fatalf("download took %v, want %v (error %v)", elapsed, tc.duration, err)
+				}
+				if tc.wantTimeout {
+					if !errors.Is(err, ErrDownload) || errors.Is(err, ErrUnavailable) {
+						t.Fatalf("got %v, want an incomplete download", err)
+					}
+				} else if err != nil || r.Source() != Remote {
+					t.Fatalf("got source %q, error %v, want the verified download", r.Source(), err)
+				}
+			})
+		})
+	}
 }
 
 func TestCatalogueCanReadABodyWhenHeadersArriveAtTheDeadline(t *testing.T) {
@@ -359,24 +397,42 @@ func TestCatalogueCanReadABodyWhenHeadersArriveAtTheDeadline(t *testing.T) {
 	})
 }
 
+// silentPeer reads the request but sends no reply headers.
+func silentPeer(t *testing.T, method string) func(context.Context, string, string) (net.Conn, error) {
+	return func(context.Context, string, string) (net.Conn, error) {
+		conn, peer := net.Pipe()
+		go func() {
+			defer peer.Close()
+			req, err := http.ReadRequest(bufio.NewReader(peer))
+			if err != nil || req.Method != method {
+				t.Errorf("expected a %s request, got %v, %v", method, req, err)
+				return
+			}
+			_, _ = io.Copy(io.Discard, peer)
+		}()
+		return conn, nil
+	}
+}
+
+func TestCatalogueBoundsAStalledProxyTunnel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := newTransport(nil)
+		transport.Proxy = http.ProxyURL(&url.URL{Scheme: "http", Host: "proxy.invalid"})
+		transport.DialContext = silentPeer(t, http.MethodConnect)
+		c := testClient("https://catalogue.invalid/", transport)
+		start := time.Now()
+		r, err := c.load(t.Context())
+		if elapsed := time.Since(start); elapsed != time.Minute || r.Source() != Fallback || err != nil {
+			t.Fatalf("after %v got %q, %v, want fallback after one minute", elapsed, r.Source(), err)
+		}
+	})
+}
+
 func TestCatalogueFallsBackAfterWaitingForHeaders(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		// Exercise the real transport timeout with a simulated clock.
-		// The peer reads the request but never writes response headers.
 		transport := newTransport(nil)
 		transport.Proxy = nil
-		transport.DialTLSContext = func(context.Context, string, string) (net.Conn, error) {
-			conn, peer := net.Pipe()
-			go func() {
-				defer peer.Close()
-				if _, err := http.ReadRequest(bufio.NewReader(peer)); err != nil {
-					t.Errorf("reading request: %v", err)
-					return
-				}
-				_, _ = io.Copy(io.Discard, peer)
-			}()
-			return conn, nil
-		}
+		transport.DialTLSContext = silentPeer(t, http.MethodGet)
 		c := testClient("https://catalogue.invalid/", transport)
 		start := time.Now()
 		revision, err := c.load(t.Context())
@@ -398,7 +454,7 @@ func TestCatalogueFailsOnAStalledResponseBody(t *testing.T) {
 		start := time.Now()
 		_, err := c.load(t.Context())
 		if elapsed := time.Since(start); elapsed != time.Minute {
-			t.Fatalf("request deadline after %v, want one minute", elapsed)
+			t.Fatalf("idle timeout after %v, want one minute", elapsed)
 		}
 		if err == nil || !strings.Contains(err.Error(), "complete catalogue response") {
 			t.Fatalf("got %v, want an incomplete response error", err)
