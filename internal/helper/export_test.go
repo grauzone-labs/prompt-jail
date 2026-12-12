@@ -39,6 +39,14 @@ func (p *ProgramCheckPause) check(service declaration) error {
 	return checkProgram(service)
 }
 
+// ReleaseForRestart releases the blocked check and lets the next run
+// use the real program check without pausing a second time.
+func (p *ProgramCheckPause) ReleaseForRestart() {
+	<-p.Blocked
+	p.name = ""
+	close(p.Release)
+}
+
 // testServiceConfig uses the real program check by default and collects
 // complete log lines from the signal loop and the services.
 func testServiceConfig(timeout time.Duration, output io.Writer) serviceConfig {
@@ -94,6 +102,27 @@ func (h *ServiceHarness) LaunchFirstAtStartup() error {
 func (h *ServiceHarness) Request(line string) (string, string, int) {
 	a := h.s.answerRequest(line)
 	return a.stdout, a.stderr, a.exitStatus
+}
+
+// HoldWaitingStop delays just the stop's wakeup. Call after synctest.Wait
+// has parked the stop on done and while the program check is still paused.
+// The start publishes normally to a fresh channel. Closing the original
+// channel after publication lets the stop resume at a point we control.
+func (h *ServiceHarness) HoldWaitingStop(t *testing.T, name string) func() {
+	t.Helper()
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	service, err := h.s.find(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := service.pendingStart
+	if pending == nil || !pending.checking {
+		t.Fatal("expected a start blocked in its program check")
+	}
+	held := pending.done
+	pending.done = make(chan struct{})
+	return func() { close(held) }
 }
 
 // ShutDown simulates receipt of a stop signal.

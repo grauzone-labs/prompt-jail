@@ -3,6 +3,7 @@
 package helper
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"os/user"
@@ -121,7 +122,12 @@ func TestProgramCheckPanicReleasesThePendingStart(t *testing.T) {
 		<-blocked
 		joined := make(chan answer, 1)
 		go func() { joined <- s.answerRequest("service start database") }()
+		stop := make(chan answer, 1)
+		go func() { stop <- s.answerRequest("service stop database") }()
 		synctest.Wait()
+		if len(stop) != 0 {
+			t.Error("stop answered before the program check returned")
+		}
 		close(release)
 		if got := <-caught; got != "made-up bug" {
 			t.Fatalf("panic = %v", got)
@@ -135,6 +141,15 @@ func TestProgramCheckPanicReleasesThePendingStart(t *testing.T) {
 		default:
 			t.Fatal("joined start still waiting after panic")
 		}
+		want := answer{stdout: `{"name":"database","state":"failed","error":"internal error starting the service"}` + "\n"}
+		select {
+		case got := <-stop:
+			if got != want {
+				t.Errorf("stop after panic = %+v, want %+v", got, want)
+			}
+		default:
+			t.Fatal("stop still waiting after panic")
+		}
 		if got := s.list()[0]; got.State != stateFailed || !strings.Contains(got.Error, "internal error") {
 			t.Fatalf("state after panic = %+v", got)
 		}
@@ -143,4 +158,72 @@ func TestProgramCheckPanicReleasesThePendingStart(t *testing.T) {
 			t.Fatalf("retry = %+v", got)
 		}
 	})
+}
+
+// Hold mu across publication, collection and replacement to give the stop
+// exactly the view it would have if those three operations won the lock.
+func TestWaitingStopLeavesSuccessorAlone(t *testing.T) {
+	for _, outcome := range []state{stateExited, stateFailed} {
+		t.Run(string(outcome), func(t *testing.T) {
+			// Reserve a real child PID in case a regression sends a signal.
+			child := exec.Command(os.Args[0], "-test.run=^$")
+			if err := child.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer child.Wait()
+			synctest.Test(t, func(t *testing.T) {
+				s := oneService(t, declaration{Name: "database"})
+				service := s.declared[0]
+				attempt := &startAttempt{checking: true, done: make(chan struct{})}
+				service.pendingStart = attempt
+				reply := make(chan status, 1)
+				go func() {
+					got, err := s.stop(service.Name)
+					if err != nil {
+						t.Errorf("stop: %v", err)
+					}
+					reply <- got
+				}()
+				synctest.Wait()
+
+				s.mu.Lock()
+				// Even a reused PID must not make these the same run.
+				process := started{pid: child.Process.Pid}
+				running := status{Name: service.Name, State: stateRunning, PID: process.pid}
+				want := status{Name: service.Name, State: outcome}
+				var first *run
+				if outcome == stateExited {
+					service.recordLaunch(attempt, process)
+					first = service.run
+					attempt.result = service.status
+					service.finishStart(attempt)
+					want.ExitCode = new(7)
+					first.final = want
+					close(first.ended)
+				} else {
+					attempt.result, attempt.err = s.failedStartLocked(service, os.ErrNotExist)
+					want = attempt.result
+					service.finishStart(attempt)
+				}
+				next := &run{started: process, ended: make(chan struct{})}
+				service.run, service.status = next, running
+				s.mu.Unlock()
+				synctest.Wait()
+				if first != nil && first.stopRequested {
+					first.kill.Stop()
+					t.Error("stop tried to signal a collected run")
+				}
+				if next.stopRequested {
+					next.kill.Stop()
+					t.Error("stop targeted the successor")
+				}
+				close(next.ended)
+				if got := <-reply; got != want {
+					actual, _ := json.Marshal(got)
+					expected, _ := json.Marshal(want)
+					t.Errorf("stop returned %s, want the awaited attempt's %s", actual, expected)
+				}
+			})
+		})
+	}
 }

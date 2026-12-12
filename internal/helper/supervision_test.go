@@ -270,6 +270,40 @@ func checkCancelledRestart(t *testing.T, s *helper.ServiceHarness, stop answer, 
 	}
 }
 
+// Delay the stop until the first run has exited, the helper has collected
+// it and a second run has started. Only the stop's wakeup is simulated.
+func TestWaitingStopAfterRealRestart(t *testing.T) {
+	inBothPlaces(t, func(t *testing.T) {
+		file := servicesFile(t, t.TempDir(), service(t, "database", "exit", "7"))
+		synctest.Test(t, func(t *testing.T) {
+			pause := helper.NewProgramCheckPause("database")
+			s := helper.NewServiceHarness(t, file, time.Minute, pause)
+			start := request(s, "service start database")
+			<-pause.Blocked
+			stop := request(s, "service stop database")
+			assertPending(t, stop, "during the first program check")
+			resume := s.HoldWaitingStop(t, "database")
+			pause.ReleaseForRestart()
+			if got := <-start; got.exitStatus != 0 {
+				t.Fatal(got)
+			}
+			s.ReapChild(t)
+			next := startDatabase(t, s)
+			resume()
+			synctest.Wait()
+			// Collect even on a regression so a misdirected stop can finish.
+			s.ReapChild(t)
+			if strings.Contains(s.Log.String(), `stopping service "database"`) {
+				t.Errorf("stop targeted the successor (PID %d): %s", next, s.Log.String())
+			}
+			want := answer{stdout: `{"name":"database","state":"exited","exitCode":7}` + "\n"}
+			if got := <-stop; got != want {
+				t.Errorf("waiting stop = %+v, want the first run's result %+v", got, want)
+			}
+		})
+	})
+}
+
 // Once a start is checking the program, a stop for that service must
 // stop the resulting run. Other requests can still observe the old state.
 func TestStopDuringProgramCheckStopsTheNewRun(t *testing.T) {
@@ -295,8 +329,9 @@ func TestStopDuringProgramCheckStopsTheNewRun(t *testing.T) {
 							t.Errorf("joined start during shutdown = %+v", got)
 						}
 						assertPending(t, start, "before the blocked check returned")
-						if got := <-stop; got.exitStatus != 0 || !strings.Contains(got.stdout, `"state":"stopped"`) {
-							t.Errorf("stop during shutdown = %+v", got)
+						want := answer{stdout: `{"name":"database","state":"stopped"}` + "\n"}
+						if got := <-stop; got != want {
+							t.Errorf("stop during shutdown = %+v, want the pre-check state %+v", got, want)
 						}
 						close(pause.Release)
 						if got := <-start; got.exitStatus != 4 {

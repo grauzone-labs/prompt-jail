@@ -191,7 +191,7 @@ To start a service again, `service start` waits for the previous process and its
 
 If any processes remain at the deadline, the start returns exit status `1`. The service becomes `failed`. Its `error` field and the helper's log give the process group ID and how long the helper waited. You can [check which processes remain](#investigate-a-restart-timeout) and try `service start` again.
 
-More start requests for the same service during the restart wait or the [account and program checks](#how-a-service-runs) join the first request. The helper launches the service at most once and gives all callers the same result.
+More start requests for the same service during the restart wait or the [account and program checks](#how-a-service-runs) join the first request. The helper launches the service at most once. All callers share the result, except when shutdown or an internal error interrupts a request.
 
 If you send one request at a time and the helper stays up, you can skip to [Request results](#request-results). The next two tables cover overlapping requests and shutdown.
 
@@ -203,15 +203,19 @@ If you send `service stop` while a start is in progress, the result depends on w
 | --- | --- |
 | While the previous service process is still stopping | The stop waits for that process to end and reports its result. The start continues independently. Even if the stop reports `stopped`, the next run can begin. To keep the service down, wait for the start to finish and stop the service again if it started. |
 | During the restart wait | The stop cancels the pending start and immediately returns `stopped` with exit status `0`. The service stays stopped when the group empties. |
-| During the account and program checks | The stop waits for the start to finish and stops the new run if it started. |
+| During the account and program checks | The stop waits for that start and stops only the run it launched. A later run is unaffected. If shutdown interrupts a check, see [During shutdown](#during-shutdown). |
 
-On cancellation, the waiting `service start` and any starts that joined it return exit status `1`. Each gets a message on stderr, and the helper logs it once. For example, cancelling a start of `database` gives this message.
+When a stop cancels a pending restart, the original `service start` and any starts that joined it return exit status `1`. Each gets a message on stderr, and the helper logs it once. For example, cancelling a start of `database` gives this message.
 
 ```text
 prompt-jail-helper: service "database" could not be started: cancelled by service stop
 ```
 
 The stop reply and `service list` both show `stopped`. If the service was `stopped` or `exited`, both keep its exit code or signal. If a previous restart timed out, the service was `failed` and had neither an exit code nor a signal. Cancelling the retry clears the error and leaves just the name and state. A new `service start` still has to wait for the old group to empty.
+
+A stop that waits for the checks succeeds with exit status `0` even if the run has already ended or the start failed. If the run ended, the stop reports its final state. If the start failed, the stop reports `failed` and the reason in `error`.
+
+If a check panics during `service start`, a waiting stop returns exit status `0` with state `failed` and `error` set to `internal error starting the service`. This indicates a bug in the helper. The helper closes the original start's SSH session without sending an exit status. OpenSSH returns `255` for that request. Starts that joined it receive exit status `1`. The helper keeps running and logs where to [report the bug](https://github.com/grauzone-labs/prompt-jail/issues).
 
 If a check hangs, a stop for that service waits without a deadline until the check returns or [shutdown begins](#during-shutdown). You can still use `service list` and stop other services.
 
@@ -223,7 +227,7 @@ The helper refuses new starts. An interrupted start launches nothing and leaves 
 | --- | --- |
 | A start waiting for the previous process or its group | Exit status `4` immediately. |
 | A start running the account and program checks | The first request runs the checks and returns `4` only after they finish. Requests that joined it get `4` immediately. |
-| A stop waiting for those checks | Exit status `0` and the unchanged service state. |
+| A stop waiting for those checks | Exit status `0` immediately, with the service state from before the checks began. |
 
 If the helper exits before sending a reply, OpenSSH returns `255` instead.
 
@@ -404,7 +408,20 @@ go test ./internal/helper
 
 Most tests start the helper as a process of its own and watch it from the outside: through the management endpoint, through the signals they send it, and through what it prints and how it ends. The services are small test programs and the tests run without a container backend. A few tests in `test/e2e` run the built program to check its version, a wrong command line, and one service until SIGTERM.
 
-Some tests run helper code inside an isolated test process. They hold the program check open to verify that the helper still handles signals, collects ended processes and answers `service list`. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout. To check the restart cases, run the focused test.
+Some tests run helper code inside an isolated test process. They hold the program check open to verify that the helper still handles signals, collects ended processes and answers `service list`. The restart tests control when the helper collects an ended process so they can check exactly when a waiting start proceeds. Go's [`testing/synctest`](https://pkg.go.dev/testing/synctest) package lets the tests advance time without waiting for a real timeout.
+
+To check the replies to a stop that arrives during a start, run these tests.
+
+```sh
+go test -v ./internal/helper -run 'TestWaitingStopLeavesSuccessorAlone|TestWaitingStopAfterRealRestart|TestStopDuringProgramCheckStopsTheNewRun|TestProgramCheckPanicReleasesThePendingStart'
+```
+
+- `TestWaitingStopLeavesSuccessorAlone` simulates a failed start or a quick exit followed by another launch. The waiting stop must leave the later run alone.
+- `TestWaitingStopAfterRealRestart` starts the service twice. It delays the waiting stop until the helper has collected the first run and launched the next. The stop must report the first run's exit code and leave the second run alone.
+- `TestStopDuringProgramCheckStopsTheNewRun` checks the stop reply after a successful launch and when shutdown interrupts the checks.
+- `TestProgramCheckPanicReleasesThePendingStart` checks that if the program check panics, the stop reports `failed` and the internal error.
+
+To check the restart cases, run these tests.
 
 ```sh
 go test -v ./internal/helper -run 'TestStartWaitsForPreviousProcessGroup|TestStopCancelsRestartOfStoppedService'
