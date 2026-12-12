@@ -1,7 +1,8 @@
 # Catalogue
 
-Run `prompt-jail agent list --available` or `prompt-jail module list` to see
-the catalogue version, source and matching entries. You need no sandbox.
+Run `prompt-jail agent list --available` to see available agents or
+`prompt-jail module list` to see modules. Both commands show the catalogue
+version and source. You need no sandbox.
 Neither command lists tools. If you have a tool’s local YAML file,
 [preview its definition](definitions.md#preview-a-definition).
 
@@ -59,7 +60,7 @@ Use `--offline` for the baseline. If that fails too, [check your build](#build-e
 
 | Error message excerpt | What to do |
 | --- | --- |
-| `could not complete the exchange with the catalogue server or proxy` | Check your network and proxy settings. If the error persists, contact network support. |
+| `could not complete the exchange with the catalogue server or proxy` | Ask network support to check the connection and proxy settings. If both are working, ask the catalogue publisher to check the server. |
 | `could not verify the TLS certificate for the catalogue connection` | If your network requires a sign-in, complete it and retry. If the error persists, ask network support to check the certificate. |
 | `catalogue server returned HTTP 301`, `HTTP 302`, `HTTP 303`, `HTTP 307` or `HTTP 308` | The CLI refuses redirects. Ask the catalogue publisher to serve the file at the configured URL. |
 | `catalogue server returned HTTP 401` or `catalogue server returned HTTP 403` | Ask the catalogue publisher to check whether the configured URL allows downloads without signing in. |
@@ -67,7 +68,7 @@ Use `--offline` for the baseline. If that fails too, [check your build](#build-e
 | `proxy returned HTTP 403` | Ask network support whether the proxy allows HTTPS connections to the catalogue server. |
 | `proxy returned HTTP 407` | Check your proxy sign-in details and retry. |
 | `HTTP 500`, `HTTP 502`, `HTTP 503` or `HTTP 504` from the server or proxy | Retry later or use `--offline` to see the baseline now. |
-| `unsupported catalogue schema` | Ask the catalogue publisher to keep serving schema 1 at the configured URL. Use `--offline` in the meantime. |
+| `unsupported catalogue schema` | Use `--offline` for now. Ask your CLI provider for a compatible version. If none is available, ask the catalogue publisher to restore schema 1 at the configured URL. |
 | `could not read the complete catalogue response` | Retry on a stable connection. |
 
 Report other HTTP codes from the catalogue server to the catalogue publisher

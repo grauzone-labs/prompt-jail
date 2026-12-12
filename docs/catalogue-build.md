@@ -74,7 +74,7 @@ decompression leaves less than 9 MiB for file contents.
 
 Before publishing or building, run this from the repository root. The Go overlay
 replaces the embedded baseline and server settings for the signature and size checks.
-The test flag `-require-catalogue-server` also rejects `null` in `server.json`.
+The test flag `-require-catalogue-server` rejects `null` in `server.json`.
 **Stop on failure.** This check cannot detect a missed version increment.
 
 ```sh
