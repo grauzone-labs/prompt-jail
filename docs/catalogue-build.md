@@ -31,9 +31,6 @@ For steps using `lockfile` or `from`, add a `files` object keyed by exactly
 those relative paths, matching case. Encode each file in standard base64
 (an empty string for a zero-byte file). Here, `requirements.txt` contains
 `ruff==0.6.9` followed by a newline. The signature covers all named files.
-Encoding the whole document in base64 encodes each file a second time.
-The 16 MiB limit on the signed response after decompression leaves less
-than 9 MiB for file contents.
 
 ## Sign a catalogue and build the CLI
 
@@ -44,9 +41,10 @@ example uses Cosign 3.1.6. Set `catalogue_url` to the direct HTTPS URL for
 ### Choose the signing key
 
 The CLI requires an ECDSA P-256 key dedicated to catalogue revisions.
-The signature covers the bytes without a purpose label. For an existing
-catalogue, copy its independently trusted `cosign.pub` to `catalogue_dir`.
-Changing the key requires a new CLI build.
+If the same key signed a valid catalogue document for another project,
+the CLI could accept it even though it was signed for another purpose.
+For an existing catalogue, copy its independently trusted `cosign.pub` to
+`catalogue_dir`. Changing the key requires a new CLI build.
 
 For a new catalogue, run `cosign generate-key-pair` once in an empty
 private directory outside the repository and choose a password when prompted.
@@ -61,8 +59,10 @@ a missed increment.
 
 Set `signing_dir` to the absolute path of the separate private directory
 with the matching `cosign.key`. Enter the key password when prompted.
-This example disables public services and packages the exact document
-bytes with the keyed Cosign v0.3 blob bundle as described in
+This configuration signs locally. Cosign sends no signing record to a
+transparency log and requests no timestamp from a timestamp authority.
+The last command packages the exact document bytes with the keyed
+Cosign v0.3 blob bundle described in
 [proposed ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
 ```sh
@@ -76,6 +76,10 @@ bytes with the keyed Cosign v0.3 blob bundle as described in
     '{catalogue: ($doc | @base64), bundle: $bundle[0]}' > catalogue.json
 )
 ```
+
+The `@base64` step encodes the whole document, including the already
+encoded files. The 16 MiB limit on the response after decompression
+therefore leaves less than 9 MiB for file contents.
 
 ### Check and build
 
