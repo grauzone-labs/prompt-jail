@@ -13,12 +13,11 @@ signed with the matching private key.
 
 ## Choosing the catalogue source
 
-Use `--offline` to skip the download and list the signed copy in the
-binary (the embedded baseline). If the connection fails or times out
-before a reply, the command warns you and uses this copy. It may be
-out of date. An error reply, an incomplete or invalid reply, or a
-failed security check stops the command with exit code 1. You can
-still use `--offline` to see the verified copy.
+Use `--offline` to read the signed copy in the binary (the embedded baseline).
+If the server or proxy is unreachable, or the connection drops or times
+out before a reply, the CLI warns and uses this copy. It may be out of date.
+Error replies, protocol errors, incomplete or invalid data and failed
+security checks stop the command with exit code 1.
 
 With Wi-Fi off and no other connection, a configured build shows the
 baseline. To choose it yourself, run `prompt-jail module list --offline` or
@@ -78,7 +77,9 @@ catalogue maintainer.
 | `catalogue signature rejected because it does not match the catalogue and public key` or `catalogue signature must be a keyed Cosign v0.3 blob bundle` | The signature error and your CLI version. |
 | `is older than embedded version` or `differs from the embedded baseline at version` | Any catalogue versions shown. |
 | `signed catalogue is missing or malformed` or `signed catalogue exceeds the 16 MiB limit` | The full message about the missing, damaged or oversized download. |
-| `catalogue document has an unknown field at byte offset` or `catalogue must use schema 1 and contain a positive version and a definitions array` | The document error, including any number that locates the problem. |
+| `catalogue document has an unknown field at byte offset` or `catalogue document has a duplicate field at byte offset` | The field error and its position in the document. |
+| `catalogue document has invalid JSON at byte offset` or `catalogue document has an invalid value at byte offset` | The error and its position in the document. |
+| `catalogue document is not valid JSON` or `catalogue must use schema 1 and contain a positive version and a definitions array` | The full document error. |
 | `catalogue defines module "example" more than once` | The component kind and name. |
 | `the file "requirements.txt" is missing`, `no step references the file` or `the catalogue contains a file that no step references` | The definition number and any file name shown. |
 | `catalogue definition 1 is invalid` | The definition number and the listed problems. |

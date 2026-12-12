@@ -2,27 +2,17 @@
 
 For list commands, JSON output and troubleshooting, see the [catalogue guide](catalogue.md).
 
-To test a download and offline use with Go alone, run
+From the repository root, test downloads, tampering and fallback with Go alone.
 `go test -count=1 -v -run '^TestConfiguredCatalogueListsOnlyVerifiedDefinitions$' ./test/e2e`
-from the repository root. The test builds a configured CLI and runs a
-local HTTPS server with temporary keys. It checks both list commands,
-tampering and fallback without contacting a production server.
+runs both list commands against a local HTTPS server with temporary keys.
 
 ## Sign a catalogue and build the CLI
 
-Run the example from the repository root with Bash on Linux, Go,
-Cosign 3.1.6, OpenSSL 3 and jq. It uses the format in proposed
-[ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
-[Catalogue updates](https://github.com/grauzone-labs/prompt-jail/issues/45)
-and [release builds](https://github.com/grauzone-labs/prompt-jail/issues/57)
-are separate automation tasks.
+Both paths use Bash on Linux, Go, Cosign 3.1.6, OpenSSL 3 and jq.
+Run commands from the repository root.
 
-To sign a catalogue yourself, choose one path.
-
-- **Local trial** — Start at [Prepare a trial catalogue](#prepare-a-trial-catalogue)
-  and run the seven shell blocks in order. Stop after the loopback test.
+- **Local trial** — Run the next seven shell blocks in order. Stop after the loopback test.
 - **Existing catalogue** — Start at [Publication and release](#publication-and-release).
-  Use your own inputs and the shared signing and build steps.
 
 ### Prepare a trial catalogue
 
@@ -50,12 +40,9 @@ printf 'catalogue_dir=%q\n' "$catalogue_dir"
 ### Sign the document
 
 Use a dedicated key only to sign catalogue revisions. The signature
-covers the document bytes and carries no label identifying their purpose.
-Keep the private key separate from keys used to sign other artifacts.
-
-This example disables Cosign's default public services, including Rekor.
-The CLI checks the SHA-256 digest and ECDSA signature in the keyed Cosign v0.3 blob bundle
-using the pinned public key. It ignores key hints, timestamps and log entries.
+covers bytes without a purpose label. The CLI verifies the keyed Cosign
+v0.3 blob bundle against the pinned key. This example disables public
+services including Rekor. See [proposed ADR 0024](adr/0024-verify-the-whole-catalogue-with-one-pinned-key.md).
 
 ```sh
 sign_catalogue_revision() (
@@ -73,21 +60,15 @@ sign_catalogue_revision "$catalogue_dir"
 The `catalogue` field in `catalogue.json` holds the exact signed bytes
 in base64 and `bundle` holds the signature bundle.
 
-### Check the revision and build the CLI
+### Required offline check before publication or release
 
-#### Required offline check before publication or release
+Check every new revision before publication and every configured build.
+One run covers both if the inputs stay unchanged. **Stop if it fails.**
+The test verifies the signature and reports the remaining size allowance.
+`PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1` also rejects missing server settings.
 
-Run this check before publishing each revision and before each configured
-build. One run covers both if the inputs stay unchanged. **Stop if it
-fails.** The command uses `go test` to verify the signature and report
-the remaining size allowance. A normal test run permits a source build.
-Setting `PROMPT_JAIL_TEST_REQUIRE_CATALOGUE_SERVER=1` makes the check
-fail if the server configuration is missing.
-
-The Go overlay substitutes the signed response for `baseline.json` and
-the URL and base64-encoded DER public key for `server.json`. Obtain
-the key independently of the server. A mismatched key prevents even
-offline use.
+The overlay supplies the signed baseline, URL and public key for this build.
+Obtain the key independently of the server. A mismatch prevents offline use.
 
 ```sh
 (
@@ -109,7 +90,7 @@ offline use.
 )
 ```
 
-#### Build and check the CLI
+### Build and check the CLI
 
 This example builds the programs with the overlay and checks the CLI's
 server settings and embedded version. It skips the one-time
@@ -128,9 +109,8 @@ and add the [version stamp](../internal/version/version.go) to `go build`.
 
 ### Try a download on loopback
 
-The CLI you built with the loopback URL contains version 1 and the
-`example` module. In the same terminal, create and sign version 2
-with an extra module. Leave the CLI and its embedded baseline unchanged.
+Keep the CLI with version 1. In the first terminal, sign version 2
+with an extra module.
 
 ```sh
 (
@@ -172,32 +152,27 @@ certificate for one invocation.
 SSL_CERT_FILE="$catalogue_dir/trial.crt" bin/prompt-jail module list --output json
 ```
 
-The download shows version 2 with both `example` and `extra`,
-`"source":"remote"` and `"fallback":false`. After the server exits,
-repeat the command. You should see a warning on standard error and
-version 1 with only `example`, `"source":"embedded"` and `"fallback":true`.
-Add `--offline` to choose version 1 without a warning. In that case
-`fallback` is `false`.
+Check the first result, then repeat the command after the server exits.
 
-When you finish the local trial, remove both temporary directories
-(`catalogue_dir` and `signing_dir`) and their disposable keys. Rebuild
-without the overlay to restore the regular source build in `bin/`.
+| Run | Version and modules | `source` | `fallback` |
+| --- | --- | --- | --- |
+| Server running | 2, `example` and `extra` | `remote` | `false` |
+| Server stopped | 1, `example` | `embedded` | `true` with a warning on standard error |
+| With `--offline` | 1, `example` | `embedded` | `false` |
 
-The local trial ends here. Its certificate and version 2 document are
-specific to the loopback server.
+The trial ends here. Remove both temporary directories (`catalogue_dir`
+and `signing_dir`) with their disposable keys. Rebuild without the overlay
+to restore the source build in `bin/`.
 
 ## Publication and release
 
-For an existing catalogue, set the following variables. See the
-[catalogue document format](#catalogue-document) for the contents of
-`document.json`.
+For [publication](https://github.com/grauzone-labs/prompt-jail/issues/45)
+or a [release](https://github.com/grauzone-labs/prompt-jail/issues/57),
+set these variables. Use separate, private directories outside the repository.
 
-- `catalogue_dir` is the absolute path to a private directory outside the
-  repository with `document.json` and the trusted ECDSA P-256 public key
-  in `cosign.pub`.
-- `signing_dir` is the absolute path to a separate private directory holding
-  the matching `cosign.key`. Only the signer needs access to it.
-- `catalogue_url` is the direct HTTPS URL of `catalogue.json`.
+- `catalogue_dir` — Absolute path to the folder containing [`document.json`](#catalogue-document) and the trusted ECDSA P-256 public key, `cosign.pub`.
+- `signing_dir` — Absolute path to the signer's folder with the matching `cosign.key`. Only needed for signing.
+- `catalogue_url` — Direct HTTPS URL of `catalogue.json`.
 
 Before publishing a changed document, ensure its `version` exceeds
 every previously published or shipped version. The offline check

@@ -60,24 +60,15 @@ func newCatalogueListCommand(options *globalOptions, kind definition.Kind, listU
 		Args:  noArguments,
 		Short: fmt.Sprintf("List %ss available in the catalogue", kind),
 		Long: fmt.Sprintf(`List available %ss from the verified catalogue.
+Use --offline to read the signed copy in the binary (the embedded baseline).
+If the server or proxy is unreachable, or the connection drops or times
+out before a reply, the CLI warns and uses this copy. It may be out of date.
+Error replies, protocol errors, incomplete or invalid data and failed
+security checks stop the command with exit code 1.
 
-The result shows the catalogue version and source, then the name, version
-and description of each %s.
-
-Use --offline to skip the download and list the signed copy in the
-binary (the embedded baseline). If the connection fails or times out
-before a reply, the command warns you and uses this copy. It may be
-out of date. An error reply, an incomplete or invalid reply, or a
-failed security check stops the command with exit code 1. You can
-still use --offline to see the verified copy.
-
-A source build uses the repository defaults. It has no catalogue server
-and always uses the embedded baseline. A configured build
-downloads the whole catalogue each time unless you pass --offline.
-
-With --output json, the result has "source", "catalogue_version",
-"server_configured", "fallback" and "%ss". Only an automatic fallback
-sets "fallback" to true.`, kind, kind, kind),
+A source build uses the repository defaults and has no catalogue server.
+A configured build downloads the whole catalogue each time unless you use --offline.
+With --output json, only automatic fallback sets "fallback" to true.`, kind),
 		Example: example + "\n" + example + " --output json\n" + example + " --offline",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			revision, err := catalogue.Load(cmd.Context(), loadOptions)
