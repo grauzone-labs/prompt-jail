@@ -111,9 +111,11 @@ func TestConfiguredCatalogueListsOnlyVerifiedDefinitions(t *testing.T) {
 	t.Run("reject untrusted TLS", func(t *testing.T) {
 		t.Setenv("SSL_CERT_FILE", filepath.Join(t.TempDir(), "absent.pem"))
 		out := run(t, fixture.buildDir, "prompt-jail", "module", "list")
-		if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "certificate") {
-			t.Fatalf("untrusted server = %v, want a certificate error", out)
+		if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "certificate") ||
+			!strings.Contains(out.stderr, "--offline") {
+			t.Fatalf("untrusted server = %v, want a certificate error and offline instructions", out)
 		}
+		fixture.checkBaseline(t, "--offline")
 	})
 	// Run this last because it closes the shared loopback server.
 	t.Run("offline", func(t *testing.T) {
@@ -176,8 +178,12 @@ func newCatalogueFixture(t *testing.T) *catalogueFixture {
 	fixture.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fixture.requests.Add(1)
 		body := fixture.response.Load()
-		if r.URL.Path != "/catalogue.json" || body == nil {
+		if r.URL.Path != "/catalogue.json" {
 			http.NotFound(w, r)
+			return
+		}
+		if body == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		_, _ = w.Write(*body)
@@ -298,7 +304,7 @@ func (fixture *catalogueFixture) rejectTampering(t *testing.T) {
 			body := signedResponse(t, tc.document, fixture.document, tc.signer)
 			fixture.response.Store(&body)
 			out := run(t, fixture.buildDir, "prompt-jail", "module", "list", "--output", "json")
-			if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "catalogue signature") ||
+			if out.exitCode != 1 || out.stdout != "" || !strings.Contains(out.stderr, "catalogue signature rejected") ||
 				!strings.Contains(out.stderr, "catalogue download") || !strings.Contains(out.stderr, "--offline") {
 				t.Errorf("tampered catalogue = %v, want signature error and no results", out)
 			}
@@ -335,7 +341,7 @@ func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
 		body []byte
 		want string
 	}{
-		{"HTTP error", nil, "HTTP 404"},
+		{"server unavailable", nil, "HTTP 503"},
 		{"missing signature", []byte(`{"catalogue":"e30="}`), "catalogue signature"},
 		{"invalid signed definition",
 			signed(`{"schema":1,"version":3,"definitions":[{"yaml":"not-a-definition"}]}`),

@@ -25,10 +25,11 @@ in a source build.
 ## Choosing the catalogue source
 
 Use `--offline` to skip the download and list the signed copy in the
-program (the embedded baseline). If the catalogue server is unavailable,
-the command warns you and uses this copy. It may be out of date.
-If the download is incomplete, access is denied or verification fails,
-the command stops with exit code 1. You can still try `--offline`.
+program (the embedded baseline). If the command cannot reach the
+catalogue server or proxy, it warns you and uses this copy. It may be
+out of date. An HTTP error, an incomplete download or a failed certificate
+or signature check stops the command with exit code 1. You can still
+try `--offline`.
 
 The CLI verifies the embedded baseline first. To use it directly, run
 `prompt-jail module list --offline` or `prompt-jail agent list --available --offline`.
@@ -44,10 +45,14 @@ proxy tunnel and downloading the body, has a one-minute deadline.
 | --- | --- |
 | The download passes all checks. | The command shows the verified download from the catalogue server. |
 | The server or proxy is unreachable, or the request times out before a reply. | The command shows the embedded baseline. |
-| The catalogue server returns HTTP 5xx, or the proxy returns HTTP 502, 503 or 504 while opening the HTTPS connection. | The command shows the embedded baseline. |
 | The connection closes or resets before a reply, for example during the TLS handshake. | The command shows the embedded baseline. |
-| The certificate is invalid, the proxy denies access, or the catalogue server returns a redirect or an HTTP 4xx error. | The command fails with exit code 1. |
+| The certificate is invalid, or the catalogue server or proxy returns a redirect or an HTTP error (including 5xx). | The command fails with exit code 1. |
 | The server sends a malformed response, the body is incomplete, the one-minute deadline passes while reading it, or verification fails. | The command fails with exit code 1. |
+
+A certificate error means the CLI reached a server or proxy but could
+not verify its identity. On a network that requires a sign-in, complete
+that step and retry. To use the verified embedded baseline without
+connecting, add `--offline`.
 
 The five-second wait for headers ends as soon as they arrive. The CLI
 then has the rest of the one-minute deadline to read the response body.

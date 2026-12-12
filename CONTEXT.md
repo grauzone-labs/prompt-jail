@@ -61,7 +61,7 @@ The versioned, signed set of definitions that the project publishes separately f
 _Avoid_: Registry, index, repository, store
 
 **Catalogue revision**:
-One signed catalogue document. Its catalogue version is a number that increases whenever the document changes, independently of the prompt-jail version.
+One signed catalogue document. The publisher increases the catalogue version whenever the document changes, independently of the prompt-jail version.
 _Avoid_: Catalogue release, build number
 
 **Embedded baseline**:

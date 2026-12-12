@@ -48,9 +48,6 @@ func (c client) fetch(ctx context.Context, key *ecdsa.PublicKey) (Revision, erro
 		return Revision{}, connectionError(err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode >= 500 && response.StatusCode < 600 {
-		return Revision{}, errUnavailable
-	}
 	if response.StatusCode != http.StatusOK {
 		return Revision{}, fmt.Errorf("catalogue server returned HTTP %d", response.StatusCode)
 	}
@@ -67,6 +64,10 @@ func connectionError(err error) error {
 	var certificate *tls.CertificateVerificationError
 	if errors.As(err, &certificate) {
 		return errors.New("could not verify the TLS certificate for the catalogue connection")
+	}
+	var proxyError proxyStatusError
+	if errors.As(err, &proxyError) {
+		return proxyError
 	}
 	var network net.Error
 	if errors.Is(err, errUnavailable) || (errors.As(err, &network) && network.Timeout()) ||
@@ -99,14 +100,19 @@ func newTransport(resolver *net.Resolver) *http.Transport {
 	}
 }
 
-// checkProxyConnection handles only the proxy's reply to CONNECT.
-// Upstream outages allow fallback. Access denials remain errors.
+type proxyStatusError int
+
+func (status proxyStatusError) Error() string {
+	return fmt.Sprintf("proxy returned HTTP %d", status)
+}
+
+// checkProxyConnection preserves only the status code from a failed CONNECT.
+// The proxy controls the reason phrase and may include sensitive details.
 func checkProxyConnection(_ context.Context, _ *url.URL, _ *http.Request, response *http.Response) error {
-	switch response.StatusCode {
-	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return errUnavailable
+	if response.StatusCode != http.StatusOK {
+		return proxyStatusError(response.StatusCode)
 	}
-	return nil // Let net/http reject any other unsuccessful CONNECT response.
+	return nil
 }
 
 func checkServerURL(serverURL string) error {
