@@ -34,13 +34,13 @@ those relative paths, matching case. Encode each file in standard base64
 
 ## Sign a catalogue and build the CLI
 
-The commands below use Bash on Linux, Go, OpenSSL 3 and jq. The signing
+These manual build steps use Bash on Linux, Go, OpenSSL 3 and jq. The signing
 example uses Cosign 3.1.6. Set `catalogue_url` to the direct HTTPS URL for
 `catalogue.json`. The CLI requires HTTP 200 and refuses redirects.
 
 ### Choose the signing key
 
-The CLI requires an ECDSA P-256 key dedicated to catalogue revisions.
+The CLI requires an ECDSA P-256 key. Use a key dedicated to catalogue revisions.
 If the same key signed a valid catalogue document for another project,
 the CLI could accept it even though it was signed for another purpose.
 For an existing catalogue, copy its independently trusted `cosign.pub` to
@@ -81,7 +81,7 @@ The `@base64` step encodes the whole document, including the already
 encoded files. The 16 MiB limit on the response after decompression
 therefore leaves less than 9 MiB for file contents.
 
-### Check and build
+### Check the signed catalogue offline
 
 From the repository root, run this offline check before publishing each
 catalogue revision and before building each CLI release.
@@ -110,9 +110,15 @@ if `server.json` is `null`. **Stop on failure.**
 )
 ```
 
-For a catalogue-only update, skip this build and [check the download](#check-the-download)
-with the existing configured CLI in `bin/`. For a new CLI, keep the overlay.
-Set `release_version` to the CLI release tag (for example, `v1.2.3`).
+After the offline check passes, choose the next step.
+
+- **Catalogue update only.** Go directly to [Check the download](#check-the-download)
+  with the existing configured CLI in `bin/`.
+- **New CLI.** Build it below using the same `overlay.json` the check verified.
+
+### Build a new CLI
+
+For a release, set `release_version` to the CLI release tag (for example, `v1.2.3`).
 For a local build, omit the `-ldflags` line to use the [default version](../README.md#build).
 After building, follow the alias setup there once for `pjail`.
 

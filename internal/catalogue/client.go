@@ -24,8 +24,8 @@ type server struct {
 	PublicKey string `json:"public_key"`
 }
 
-// The initial empty catalogue ships with a one-use key. Only source builds
-// without a server use this public key. The private key was discarded.
+// Source builds use this key only to verify the repository's embedded
+// baseline. They have no catalogue server and never download revisions.
 const sourcePublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAELWxZNdoqUaAoxcfwrd3Bm8ZaZcMXw8Hi5yyNkuYcoB+LRgOELEaXX6LpqWaj7VZ3K7w41H7NpMyh2893uLJAXg=="
 
 // ErrRemote identifies a failed attempt to use a catalogue download after
