@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `With no prerequisite checks, "prompt-jail doctor" exits 1.
+const noDoctorChecksHint = `If prerequisite checks are available, run "prompt-jail doctor".
 `
 
 // These backends are made up, so that the list also shows what the
@@ -172,6 +172,8 @@ func TestHelpOfTheBackendCommandsExplainsItsWords(t *testing.T) {
 			"the backend has no checks of its own",
 			"Both reasons for unknown take precedence over needs setup.",
 			"even if a shared prerequisite is missing",
+			"The list exits 0 for all three results.",
+			"If prerequisite checks are available",
 		}},
 	} {
 		help := execute(tc.args)
@@ -249,7 +251,7 @@ func TestHintReportsWhenOnlyOtherBackendsHaveChecks(t *testing.T) {
 	b[1].Prerequisites = []backend.PrerequisiteCheck{checkResult("Tool", backend.PrerequisiteMissing, "Missing.", "Install it.")}
 	got := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"backend", "list"})
 	if got.exitCode != 0 || strings.Contains(got.stdout, "This version has no prerequisite checks") ||
-		!strings.HasSuffix(got.stdout, "With no prerequisite checks, \"prompt-jail setup --backend podman\" exits 1.\n") {
+		!strings.HasSuffix(got.stdout, "If prerequisite checks are available, run \"prompt-jail setup --backend podman\".\n") {
 		t.Errorf("want hint specific to the unchecked default: %+v", got)
 	}
 	help := executeOn(newRootCommandWithPrerequisites(prerequisiteRegistry{backends: b}, prepareSetupPrompt), []string{"setup", "--help"})
@@ -284,7 +286,7 @@ func TestBackendListNamesTheCommandForEachOperatingSystem(t *testing.T) {
 	} {
 		t.Run(tc.system, func(t *testing.T) {
 			result := registry.listBackends(t.Context(), tc.system)
-			hint := `With no prerequisite checks, "` + tc.command + `" exits 1.`
+			hint := `If prerequisite checks are available, run "` + tc.command + `".`
 			parts := strings.Split(result.text(), "\n\n")
 			if parts[len(parts)-1] != hint || len(hint) > 80 {
 				t.Errorf("want one hint with %q within 80 columns, got %q", tc.command, parts[len(parts)-1])

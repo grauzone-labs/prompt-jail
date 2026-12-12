@@ -110,3 +110,27 @@ func TestExplicitInternalCodeOverridesWrappedFailure(t *testing.T) {
 		t.Errorf("explicit internal code lost, got %s, status %d", errorCodes[code].name, status)
 	}
 }
+
+func TestFailurePrecedence(t *testing.T) {
+	usage := newUsageError(newRootCommand(), "missing argument")
+	for _, tc := range []struct {
+		name   string
+		err    error
+		code   string
+		status int
+	}{
+		{"interrupt overrides a repair failure", withCode(codeRepairFailed, &interruption{143}), "interrupted", 143},
+		{"usage overrides a command failure", withCode(codeInternal, usage), "usage", 2},
+		{"outer code overrides the cause", withCode(codeRepairFailed, errInspectionFailed), "repair_failed", 1},
+		{"uncoded wrapper preserves the cause", &detailedError{summary: "inspection failed", cause: errInspectionFailed}, "check_failed", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, format := range []outputFormat{formatText, formatJSON} {
+				got, status := describeFailure(format, tc.err)
+				if got.Code != tc.code || status != tc.status {
+					t.Errorf("want %s and exit %d, got %s and exit %d", tc.code, tc.status, got.Code, status)
+				}
+			}
+		})
+	}
+}

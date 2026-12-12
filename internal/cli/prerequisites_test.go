@@ -650,7 +650,7 @@ func TestSetupHelpPutsOptionsBeforeJSONReference(t *testing.T) {
 			t.Errorf("setup example relies on an operating system default: %s", line)
 		}
 	}
-	for _, want := range []string{"input typed before the question", "cannot discard", "Ctrl-C", "skips later automatic fixes", "without rechecking"} {
+	for _, want := range []string{"discards input typed before the question", "cannot discard", "Ctrl-C", "skips later automatic fixes", "without rechecking"} {
 		if !strings.Contains(afterExamples, want) {
 			t.Errorf("missing setup guidance after examples: %q", want)
 		}

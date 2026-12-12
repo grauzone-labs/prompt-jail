@@ -127,7 +127,7 @@ func printError(stderr io.Writer, err error) int {
 	return status
 }
 
-// errorCode indexes the catalogue. Only the names in errorCodes are part
+// errorCode indexes the error-code table. Only the names are part
 // of the JSON contract (ADR 0024).
 type errorCode uint8
 
@@ -191,8 +191,7 @@ type diagnostic struct {
 // withCode classifies a failure without changing the existing diagnostic.
 func withCode(code errorCode, err error) error {
 	failure := &detailedError{code: code, summary: err.Error(), cause: err}
-	var detail *detailedError
-	if errors.As(err, &detail) {
+	if detail, ok := errors.AsType[*detailedError](err); ok {
 		failure.details = detail.details
 		failure.introducesList = detail.introducesList
 	}
@@ -200,14 +199,13 @@ func withCode(code errorCode, err error) error {
 }
 
 // classifyFailure pairs a failure code with its process status (ADR 0024).
-// An interruption takes precedence over any underlying command error.
+// Interrupts and usage errors determine the exit status even when wrapped.
+// Otherwise use the first explicit code, starting with the outermost error.
 func classifyFailure(err error) (errorCode, int) {
-	var interrupted *interruption
-	var usage *usageError
-	switch {
-	case errors.As(err, &interrupted):
+	if interrupted, ok := errors.AsType[*interruption](err); ok {
 		return codeInterrupted, interrupted.status
-	case errors.As(err, &usage):
+	}
+	if _, ok := errors.AsType[*usageError](err); ok {
 		return codeUsage, commandline.ExitUsage
 	}
 	var failure *detailedError
@@ -220,33 +218,27 @@ func classifyFailure(err error) (errorCode, int) {
 	return codeInternal, commandline.ExitFailure
 }
 
-// describeFailure assembles the diagnostic for either output format.
+// describeFailure uses the outermost diagnostic's details even when its
+// cause supplies the code. A report adds guidance, never a classification.
 func describeFailure(format outputFormat, err error) (diagnostic, int) {
 	code, status := classifyFailure(err)
 	problem := diagnostic{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
 	var guidance reportGuidance
-	var failed *failedReport
-	if errors.As(err, &failed) {
+	if failed, ok := errors.AsType[*failedReport](err); ok {
 		if report, ok := failed.report.(reportWithGuidance); ok {
 			guidance = report.failureGuidance(code)
 		}
 	}
-	var detail *detailedError
-	if errors.As(err, &detail) {
+	if detail, ok := errors.AsType[*detailedError](err); ok {
 		problem.Details = append(problem.Details, detail.details...)
-	}
-
-	if format == formatText {
-		if detail != nil && detail.introducesList && len(detail.details) != 0 {
+		if format == formatText && detail.introducesList && len(detail.details) != 0 {
 			problem.Message += ":"
 		}
-		if guidance.textReference != "" {
-			problem.Message += ". " + guidance.textReference
-		}
-		var usage *usageError
-		if detail == nil && errors.As(err, &usage) {
-			problem.usage = fmt.Sprintf("Run %q for usage.", usage.helpCommand)
-		}
+	} else if usage, ok := errors.AsType[*usageError](err); ok && format == formatText {
+		problem.usage = fmt.Sprintf("Run %q for usage.", usage.helpCommand)
+	}
+	if format == formatText && guidance.textReference != "" {
+		problem.Message += ". " + guidance.textReference
 	}
 	if guidance.nextStep != "" {
 		problem.Message += ". " + guidance.nextStep

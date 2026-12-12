@@ -138,7 +138,7 @@ func TestJSONFailures(t *testing.T) {
 	var defined []string
 	for _, c := range errorCodes[codeUsage:] {
 		if c.name == "" || c.meaning == "" {
-			t.Fatal("missing error code or meaning in the catalogue")
+			t.Fatal("missing error code or meaning in errorCodes")
 		}
 		defined = append(defined, c.name)
 	}

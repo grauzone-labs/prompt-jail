@@ -69,12 +69,12 @@ This version has no prerequisite checks, so readiness is unknown.
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-With no prerequisite checks, "prompt-jail setup --backend podman" exits 1.
+If prerequisite checks are available, run "prompt-jail setup --backend podman".
 ```
 
 In general, readiness is `unknown` if a check reports ERROR or the backend has no checks of its own, even if all shared checks pass. Otherwise it is `needs setup` if any prerequisite is missing or outdated, and `ready` if every shared and backend check passes. The list exits 0 for all three results.
 
-When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. If no prerequisite checks apply to that selection, the line explains why the command exits 1.
+When no backend is ready, the last line in text mode points to `setup` for the default backend on your operating system, or to `prompt-jail doctor` if there is no default. Run the suggested command only when prerequisite checks are available for that selection.
 
 Your workstation is the machine you run prompt-jail on. A Proxmox VE server is another machine, so it cannot share a folder from your workstation.
 

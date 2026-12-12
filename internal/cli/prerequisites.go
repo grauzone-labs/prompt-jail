@@ -24,8 +24,6 @@ const noBackendChecks = "No checks are available for this backend."
 
 const noChecksMessage = "this version has no prerequisite checks"
 
-var noChecksReadiness = capitalised(noChecksMessage) + ", so readiness is unknown."
-
 var (
 	errPrerequisitesUnmet   = withCode(codePrerequisitesUnmet, errors.New("some prerequisites are unmet"))
 	errNoPrerequisiteChecks = withCode(codeNoChecks, errors.New(noChecksMessage))
@@ -49,11 +47,20 @@ func backendCommand(command, name string) string {
 	return line
 }
 
+// newNoChecksError includes the backend name for a single selection.
 func newNoChecksError(name string) error {
 	if name == "" {
 		return errNoPrerequisiteChecks
 	}
 	return fmt.Errorf("%w for %s", errNoPrerequisiteChecks, name)
+}
+
+// noPlanToApprove explains why neither --yes nor --dry-run can produce a plan.
+func noPlanToApprove(name string) error {
+	return confirmationRequired("setup cannot ask for confirmation in JSON mode",
+		fmt.Sprintf("%s for %s, so --dry-run and --yes would both return %s.",
+			capitalised(noChecksMessage), name, errorCodes[codeNoChecks].name),
+		fmt.Sprintf("See %q.", helpCommand("prompt-jail setup")))
 }
 
 // hasChecks reports whether the selection includes any checks, without
@@ -70,16 +77,25 @@ func (registry prerequisiteRegistry) hasChecks(selected ...backendRegistration) 
 	return false
 }
 
+// readinessNote explains a list of unknown results only if the entire
+// registry lacks checks. Other causes of unknown depend on individual findings.
+func (registry prerequisiteRegistry) readinessNote() string {
+	if registry.hasChecks(registry.backends...) {
+		return ""
+	}
+	return capitalised(noChecksMessage) + ", so readiness is unknown."
+}
+
 // noChecksHelp identifies selections with neither shared nor backend checks.
 // Help describes the registry without running checks.
 func noChecksHelp(registry prerequisiteRegistry) string {
-	if !registry.hasChecks(registry.backends...) {
+	if note := registry.readinessNote(); note != "" {
 		return `
 
 The readiness column in "prompt-jail backend list" shows whether this
 workstation meets each backend's prerequisites.
 
-` + noChecksReadiness + `
+` + note + `
 The examples below exit 1 without running checks or making changes.`
 	}
 	var unavailable []string

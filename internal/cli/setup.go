@@ -13,7 +13,7 @@ import (
 
 func setupReference() string {
 	return `Confirmation, failures and interrupts:
-  Setup clears queued input typed before the question. If your terminal
+  Setup discards input typed before the question. If your terminal
   cannot discard pending input, setup refuses to ask. If setup cannot
   read your answer, it applies no fixes.
 
@@ -149,14 +149,6 @@ func (setup setupCommand) checkRequest(selected backendRegistration) error {
 
 func missingSetupApproval() error {
 	return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
-}
-
-// Avoid recommending --yes or --dry-run when neither can produce a plan.
-func noPlanToApprove(name string) error {
-	return confirmationRequired("setup cannot ask for confirmation in JSON mode",
-		fmt.Sprintf("%s for %s, so --dry-run and --yes would both return %s.",
-			capitalised(noChecksMessage), name, errorCodes[codeNoChecks].name),
-		fmt.Sprintf("See %q.", helpCommand(backendCommand("setup", ""))))
 }
 
 // approve shows the plan before asking. JSON mode cannot prompt, even

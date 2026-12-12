@@ -138,10 +138,10 @@ Readiness includes the shared workstation checks and the backend's checks.
 
 Both reasons for unknown take precedence over needs setup. A backend with
 no checks of its own stays unknown even if a shared prerequisite is missing.
-The command exits 0 for all three results. When no backend is ready,
-the last line in text mode points to setup for the default backend, or
-to doctor on systems without a default. If no prerequisite checks apply
-to that selection, the line explains why the command exits 1.
+The list exits 0 for all three results. When no backend is ready, the
+last line in text mode points to setup for the default backend, or to
+doctor on systems without a default. If prerequisite checks are available,
+run the suggested command to review fixes or check prerequisites.
 
 With --output json, "backends" lists each backend's "name", "description",
 "capabilities" and "readiness" ("ready", "needs_setup" or "unknown").`,
@@ -161,7 +161,7 @@ With --output json, "backends" lists each backend's "name", "description",
 type backendListResult struct {
 	Backends []listedBackend `json:"backends"`
 	hint     string
-	noChecks bool
+	note     string
 }
 
 // listedBackend is one backend in a backendListResult.
@@ -224,26 +224,26 @@ func (registry prerequisiteRegistry) listBackends(ctx context.Context, operating
 		result.Backends = append(result.Backends, listed)
 	}
 	if !anyReady {
-		result.noChecks = !registry.hasChecks(registry.backends...)
+		result.note = registry.readinessNote()
 		result.hint = readinessHint(registry, operatingSystem)
 	}
 	return result
 }
 
 // readinessHint gives the last line to show when no backend is ready.
-// Do not recommend running a command that has no checks for this selection.
+// Make the advice conditional if there are no checks for the selection.
 func readinessHint(registry prerequisiteRegistry, operatingSystem string) string {
-	command, backendName, purpose := "doctor", "", "check prerequisites"
+	subcommand, backendName, purpose := "doctor", "", "check prerequisites"
 	backends := registry.backends
 	if selected, ok := defaultSetupBackend(backends, operatingSystem); ok {
-		command, backendName, purpose = "setup", selected.Name, "review available fixes"
+		subcommand, backendName, purpose = "setup", selected.Name, "review available fixes"
 		backends = []backendRegistration{selected}
 	}
-	line := backendCommand(command, backendName)
+	command := backendCommand(subcommand, backendName)
 	if !registry.hasChecks(backends...) {
-		return fmt.Sprintf("With no prerequisite checks, %q exits 1.", line)
+		return fmt.Sprintf("If prerequisite checks are available, run %q.", command)
 	}
-	return fmt.Sprintf("Run %q to %s.", line, purpose)
+	return fmt.Sprintf("Run %q to %s.", command, purpose)
 }
 
 // text lays out a table with one line for every backend and one column for
@@ -269,8 +269,8 @@ func (r backendListResult) text() string {
 		fmt.Fprintln(table, "\t"+listed.Readiness.text())
 	}
 	table.Flush()
-	if r.noChecks {
-		fmt.Fprintln(&b, "\n"+noChecksReadiness)
+	if r.note != "" {
+		fmt.Fprintln(&b, "\n"+terminal.Line(r.note))
 	}
 	b.WriteString("\nCapabilities:\n")
 	meanings := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
