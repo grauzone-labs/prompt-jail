@@ -7,8 +7,9 @@ For list commands, see the [catalogue guide](catalogue.md).
 
 Use UTF-8 JSON with the purpose and schema below, a positive integer version
 and a definitions array. Unknown fields, duplicate keys and repeated kind/name
-pairs fail. Keep schema 1 at the configured URL. Both lists reject other schemas
-even when signed. One option is to serve newer schemas at a separate URL.
+pairs fail. Keep schema 1 at the configured URL. `agent list --available` and
+`module list` reject other schemas even when signed. One option is to serve
+newer schemas at a separate URL.
 
 ```json
 {

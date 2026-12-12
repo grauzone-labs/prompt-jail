@@ -2,7 +2,8 @@
 
 Run `prompt-jail agent list --available` or `prompt-jail module list` to see
 the catalogue version, source and matching entries. You need no sandbox.
-Neither command lists tools. To inspect a tool, [preview its definition](definitions.md#preview-a-definition).
+Neither command lists tools. If you have a tool’s local YAML file,
+[preview its definition](definitions.md#preview-a-definition).
 
 ## Where the catalogue comes from
 
@@ -20,7 +21,7 @@ or `prompt-jail agent list --available --offline`.
 ## Reading JSON output
 
 Check `server_configured` in `prompt-jail module list --offline --output json`.
-`true` means a configured build. This source build reports `false`.
+`true` means a configured build. The example below shows a source build (`false`).
 
 ```json
 {"source":"embedded","catalogue_version":1,"server_configured":false,"fallback":false,"modules":[]}
@@ -46,7 +47,9 @@ be stale. Check the warning on standard error.
 - `hostname lookup failed` can mean a misspelled hostname or DNS outage.
   Check proxy settings and ask your CLI provider to confirm the server address.
 - `could not connect` means the connection never opened.
-- `could not get a reply` means it dropped or timed out before a reply.
+  Check your network and proxy settings before retrying.
+- `could not get a reply` means the connection dropped or timed out
+  before a reply. Retry on a stable connection.
 
 **Error with no list (exit 1).** HTTP errors from the server or proxy,
 unexpected replies, incomplete data and failed verification stop the command.
