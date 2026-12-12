@@ -42,7 +42,14 @@ Send the catalogue publisher the full error and `prompt-jail version` output. Na
 
 ## Build errors
 
-Request a corrected build from your CLI provider or [check the embedded settings, key and baseline](catalogue-build.md#build-errors).
+Request a corrected build from your CLI provider. If you built the CLI, check the following before [rebuilding](catalogue-build.md#check-the-signed-catalogue-offline).
+
+| Message on standard error | What to check in the build |
+| --- | --- |
+| `invalid embedded catalogue server settings` | Check `server.json` syntax and fields. |
+| `catalogue server URL must use HTTPS without user information or a fragment` | Check the host and remove credentials and fragments. |
+| `catalogue public key is not base64-encoded` or `catalogue public key must be a DER-encoded ECDSA P-256 public key` | Encode the DER public key in standard base64. |
+| `invalid embedded baseline` | Check the format and signing key. |
 
 ## Proxy settings and time limits
 

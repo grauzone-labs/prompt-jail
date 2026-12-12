@@ -33,10 +33,12 @@ Run `prompt-jail module list --offline --output json`. For `server_configured`, 
 
 **Error with no list (exit 1).** Retry with `--offline` to see the baseline. HTTP errors, redirects, certificate failures, unexpected replies, incomplete data and failed verification stop the command.
 
-If `--offline` fails too, request a corrected build from your CLI provider or [check your own build](catalogue-build.md#build-errors).
+If `--offline` fails too, request a corrected build from your CLI provider or [check your own build](catalogue-errors.md#build-errors).
 
 [Find your message, proxy settings or support contact](catalogue-errors.md).
 
 ## Limits of verification
 
-A signed download must have a higher version than the baseline or match its document byte for byte at the same version. The CLI keeps no history. A server can replay a signed revision at or above that floor. Blocking the connection can force fallback. Either can hide a security fix. Changing the trusted key requires [a new build with a matching baseline](catalogue-build.md).
+A signed download must have a higher version than the baseline or match its document byte for byte at the same version. The CLI keeps no history. With baseline version 1, a server can send signed version 2 even after you saw version 3. Blocking the connection can force fallback to version 1. Either can hide a security fix.
+
+Changing the trusted key requires [a new build with a matching baseline](catalogue-build.md).

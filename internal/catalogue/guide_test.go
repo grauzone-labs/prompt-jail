@@ -67,6 +67,20 @@ func TestCatalogueErrorGuide(t *testing.T) {
 		record(err)
 	}
 
+	// Exercise Load's build settings decoder without rebuilding the CLI.
+	original := serverSettings
+	t.Cleanup(func() { serverSettings = original })
+	for _, settings := range []string{
+		`{`,
+		`{"url":"http://catalogue.invalid"}`,
+		`{"url":"https://catalogue.invalid","public_key":"!"}`,
+		`{"url":"https://catalogue.invalid","public_key":"AA=="}`,
+	} {
+		serverSettings = []byte(settings)
+		_, err := Load(t.Context(), Options{Offline: true})
+		record(err)
+	}
+
 	// Check the diagnostic column and the quoted messages in list items.
 	// Commands in the surrounding prose and recovery advice aren't errors.
 	checked := 0
@@ -94,39 +108,5 @@ func TestCatalogueErrorGuide(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no diagnostic excerpts found in the error guide")
-	}
-}
-
-func TestCatalogueBuildErrorGuide(t *testing.T) {
-	guide, err := os.ReadFile("../../docs/catalogue-build.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Exercise Load's build settings decoder without rebuilding the CLI.
-	original := serverSettings
-	t.Cleanup(func() { serverSettings = original })
-	for _, settings := range []string{
-		`{`,
-		`{"url":"http://catalogue.invalid"}`,
-		`{"url":"https://catalogue.invalid","public_key":"!"}`,
-		`{"url":"https://catalogue.invalid","public_key":"AA=="}`,
-	} {
-		serverSettings = []byte(settings)
-		_, err := Load(t.Context(), Options{Offline: true})
-		if err == nil {
-			t.Fatalf("accepted invalid settings %s", settings)
-		}
-		if !strings.Contains(string(guide), "`"+err.Error()+"`") {
-			t.Errorf("missing build error in guide: %v", err)
-		}
-	}
-	_, err = (client{}).load(t.Context())
-	if err == nil {
-		t.Fatal("accepted a missing baseline")
-	}
-	// The reason following the baseline error varies with the bad input.
-	prefix, _, _ := strings.Cut(err.Error(), ":")
-	if !strings.Contains(string(guide), "`"+prefix+"`") {
-		t.Errorf("missing baseline error in guide: %s", prefix)
 	}
 }

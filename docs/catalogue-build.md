@@ -62,7 +62,7 @@ Applying `@base64` to the whole document encodes file contents twice. The 16 MiB
 
 ### Check the signed catalogue offline
 
-From the repository root, check size and signature. Stop on failure. The Go overlay (`overlay.json`) substitutes your baseline and settings without editing repository files. `-require-catalogue-server` rejects `null` in `server.json`.
+From the repository root, check size and signature. On failure, [check the build errors](catalogue-errors.md#build-errors) before continuing. The Go overlay (`overlay.json`) substitutes your baseline and settings without editing repository files. `-require-catalogue-server` rejects `null` in `server.json`.
 
 ```sh
 (
@@ -133,15 +133,6 @@ Publish only `catalogue.json` at `catalogue_url`. Keep the private key and build
 Keep `server.json` set to `null`. Copy `catalogue.json` to `internal/catalogue/baseline.json` and set `sourcePublicKey` in `internal/catalogue/client.go` to the independently trusted public key (base64-encoded DER). Reuse it for revisions signed with the same key.
 
 Update the [README](../README.md#build), [JSON example](catalogue.md#reading-json-output) and [source build tests](../test/e2e/catalogue_test.go) (`TestCatalogueExplainsEmptySourceBuild`, `TestCatalogueListsEmbeddedBaseline`). `TestCatalogueGuideMatchesJSONOutput` checks the example.
-
-## Build errors
-
-| Message on standard error | What to check in the build |
-| --- | --- |
-| `invalid embedded catalogue server settings` | Check `server.json` syntax and fields. |
-| `catalogue server URL must use HTTPS without user information or a fragment` | Check the host and remove credentials and fragments. |
-| `catalogue public key is not base64-encoded` or `catalogue public key must be a DER-encoded ECDSA P-256 public key` | Encode the DER public key in standard base64. |
-| `invalid embedded baseline` | Check the format and signing key. |
 
 ## Try a download with Go
 
