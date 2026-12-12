@@ -112,6 +112,9 @@ func TestJSONFailures(t *testing.T) {
 	section, _, _ = strings.Cut(section, "\n\n")
 	var listed []string
 	for _, line := range strings.Split(section, "\n") {
+		if len(line) > 80 {
+			t.Errorf("error code meaning wraps at 80 columns: %s", line)
+		}
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
 			t.Fatalf("missing code or meaning in help: %q", line)
@@ -212,5 +215,16 @@ func TestJSONPanicGivesReportingGuidanceWithoutLeakingValues(t *testing.T) {
 	requireFailure(t, got, "internal", 1)
 	if strings.Contains(got.stdout, "private data") || !strings.Contains(got.stdout, "prompt-jail version") {
 		t.Errorf("want safe reproduction guidance: %s", got.stdout)
+	}
+}
+
+func TestJSONFailureKeepsReadableCharacters(t *testing.T) {
+	command := readOnly(&cobra.Command{Use: "inspect", RunE: func(*cobra.Command, []string) error {
+		return &failedReport{errors.New("cannot read a&b.yaml"), outsideText{Value: "<a&b>"}}
+	}})
+	got := execute([]string{"inspect", "--output=json"}, command)
+	requireFailure(t, got, "internal", 1)
+	if !strings.Contains(got.stdout, "a&b.yaml") || !strings.Contains(got.stdout, "<a&b>") {
+		t.Errorf("unexpected HTML escaping in JSON: %s", got.stdout)
 	}
 }

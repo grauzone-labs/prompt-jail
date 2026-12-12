@@ -33,15 +33,25 @@ func (o *globalOptions) print(w io.Writer, r result) error {
 }
 
 func printJSON(w io.Writer, r any) error {
+	encoded, err := encodeJSON(r)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(harmlessJSON(encoded))
+	return err
+}
+
+// encodeJSON keeps the same character escaping for whole documents and
+// report fields embedded as raw JSON in a failure.
+func encodeJSON(r any) ([]byte, error) {
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
 	// Keep <, > and & readable; the output is not embedded in HTML.
 	encoder.SetEscapeHTML(false)
 	if err := encoder.Encode(r); err != nil {
-		return err
+		return nil, err
 	}
-	_, err := w.Write(harmlessJSON(encoded.Bytes()))
-	return err
+	return encoded.Bytes(), nil
 }
 
 // printReport writes a text report with a blank line before the next message.
@@ -64,7 +74,7 @@ func printJSONFailure(stdout io.Writer, err error) error {
 	document := make(map[string]json.RawMessage)
 	var failed *failedReport
 	if errors.As(err, &failed) {
-		encoded, encodeErr := json.Marshal(failed.report)
+		encoded, encodeErr := encodeJSON(failed.report)
 		if encodeErr != nil {
 			return encodeErr
 		}
@@ -72,7 +82,7 @@ func printJSONFailure(stdout io.Writer, err error) error {
 			return decodeErr
 		}
 	}
-	problem, encodeErr := json.Marshal(describeFailure(err))
+	problem, encodeErr := encodeJSON(describeFailure(err))
 	if encodeErr != nil {
 		return encodeErr
 	}

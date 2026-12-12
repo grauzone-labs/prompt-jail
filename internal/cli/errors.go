@@ -54,9 +54,9 @@ func optionError(cmd *cobra.Command, err error) error {
 	if !known {
 		message = err.Error()
 	}
-	problem := newUsageError(cmd, "%s", message)
-	problem.parseFailed = true
-	return problem
+	usage := newUsageError(cmd, "%s", message)
+	usage.parseFailed = true
+	return usage
 }
 
 // rootOptionError adds usage to pflag errors that Cobra returned directly.
@@ -181,11 +181,11 @@ var errorCodes = [...]struct{ name, meaning string }{
 	codeRepairFailed:         {"repair_failed", "An automatic fix failed."},
 	codePrerequisitesUnmet:   {"prerequisites_unmet", "A prerequisite still needs attention after setup."},
 	codeConfirmationRequired: {"confirmation_required", "Setup needs approval before it can apply fixes."},
-	codeCancelled:            {"cancelled", "Setup was declined or the answer was too long or unreadable."},
+	codeCancelled:            {"cancelled", "Setup was declined or the answer was unusable."},
 	codeInterrupted:          {"interrupted", "A signal stopped the command."},
 	codeDefinitionInvalid:    {"definition_invalid", "The definition has errors."},
 	codeFileUnreadable:       {"file_unreadable", "The definition file could not be read."},
-	codeDryRunUnsupported:    {"dry_run_unsupported", "The command cannot safely perform a dry run."},
+	codeDryRunUnsupported:    {"dry_run_unsupported", "The command could not honor or verify --dry-run."},
 	codeInternal:             {"internal", "An unexpected error occurred or output failed."},
 }
 
@@ -197,7 +197,7 @@ func errorCodesHelp() string {
 	return b.String()
 }
 
-type failure struct {
+type jsonFailure struct {
 	Code    string   `json:"code"`
 	Message string   `json:"message"`
 	Details []string `json:"details"`
@@ -216,7 +216,7 @@ func withCode(code errorCode, err error) error { return &codedError{code, err} }
 
 // describeFailure maps command errors to the failure object in ADR 0024.
 // An interrupted operation takes precedence over any underlying failure.
-func describeFailure(err error) failure {
+func describeFailure(err error) jsonFailure {
 	code := codeInternal
 	var interrupted *interruption
 	var usage *usageError
@@ -230,7 +230,7 @@ func describeFailure(err error) failure {
 	case errors.As(err, &coded):
 		code = coded.code
 	}
-	problem := failure{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
+	problem := jsonFailure{Code: errorCodes[code].name, Message: err.Error(), Details: []string{}}
 	if errors.As(err, &detailed) {
 		problem.Details = append(problem.Details, detailed.details...)
 	}

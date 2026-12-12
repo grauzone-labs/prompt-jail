@@ -36,7 +36,8 @@ at the terminal after the question appears, or pass --yes to skip it.
 Checks that report ERROR appear under "Checks without a result".
 
 With --output json, setup never prompts. Use --dry-run to review the plan
-or --yes to apply it. The JSON report includes the plan.
+or --yes to apply it. Choose one even if you expect no fixes. The JSON
+report includes the plan.
 
 After attempting fixes, setup checks the prerequisites again. A failed fix
 stops the remaining fixes. Setup exits 1 if no checks are available, a check
@@ -45,10 +46,11 @@ is missing or declined. Setup exits 0 if all checked prerequisites are met
 or the only remaining step is a restart after an applied fix.
 
 Ctrl-C asks the running automatic fix to stop. Setup skips later automatic
-fixes and reports each step's outcome. Use --dry-run to see what remains.
-Pressing Ctrl-C again forces prompt-jail to exit and can cut off the
-report. An installer started by a fix may keep running. Wait for it to
-finish before checking what remains or retrying setup.
+fixes and reports each step's outcome. Setup exits 130 after Ctrl-C or
+Ctrl-Break on Windows and 143 after SIGTERM. A second signal forces
+prompt-jail to exit and can cut off the report. An installer started by
+a fix may keep running. Wait for it to finish, then check what remains
+with "prompt-jail setup --backend <name> --dry-run" for the same backend.
 
 A JSON report includes "backend", "plan" and "backend_checks_available".
 The last field is false when only shared checks ran. Each plan step has

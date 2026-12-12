@@ -20,28 +20,51 @@ import (
 	"github.com/grauzone-labs/prompt-jail/internal/backend"
 )
 
+type interruptPoint int
+
+const (
+	duringRepair interruptPoint = iota
+	duringDoctor
+	duringInitialCheck
+	duringFailureRecheck
+	afterSetup
+)
+
+type interruptScenario struct {
+	name             string
+	signal           syscall.Signal
+	exit             int
+	text             bool
+	twice            bool
+	point            interruptPoint
+	wrapCancellation bool
+	repairError      bool
+	flagValue        bool
+}
+
 // Signal only a subprocess. A missing handler or a forced exit must not
-// stop the test runner.
+// stop the test runner. The parent and child select the same table row.
 func TestInterrupt(t *testing.T) {
-	if scenario := os.Getenv("PROMPT_JAIL_INTERRUPT_TEST"); scenario != "" {
-		os.Exit(interruptCommand(scenario))
-	}
-	for _, tc := range []struct {
-		name string
-		exit int
-	}{
-		{"doctor-json", 130},
-		{"setup-json", 130},
-		{"setup-initial-json", 130},
-		{"setup-wrapped-json", 130},
-		{"setup-term-json", 143},
-		{"setup-text", 130},
-		{"setup-after-failure-text", 130},
-		{"setup-twice-text", 130},
-		{"setup-term-twice-json", 143},
-		{"setup-value-twice-json", 130},
-		{"setup-after-recheck-json", 130},
+	child := os.Getenv("PROMPT_JAIL_INTERRUPT_TEST")
+	for _, tc := range []interruptScenario{
+		{name: "doctor-json", signal: syscall.SIGINT, exit: 130, point: duringDoctor},
+		{name: "setup-json", signal: syscall.SIGINT, exit: 130},
+		{name: "setup-initial-json", signal: syscall.SIGINT, exit: 130, point: duringInitialCheck},
+		{name: "setup-wrapped-json", signal: syscall.SIGINT, exit: 130, wrapCancellation: true},
+		{name: "setup-term-json", signal: syscall.SIGTERM, exit: 143, repairError: true},
+		{name: "setup-text", signal: syscall.SIGINT, exit: 130, text: true, repairError: true},
+		{name: "setup-after-failure-text", signal: syscall.SIGINT, exit: 130, text: true, point: duringFailureRecheck},
+		{name: "setup-twice-text", signal: syscall.SIGINT, exit: 130, text: true, twice: true},
+		{name: "setup-term-twice-json", signal: syscall.SIGTERM, exit: 143, twice: true},
+		{name: "setup-value-twice-json", signal: syscall.SIGINT, exit: 130, twice: true, flagValue: true},
+		{name: "setup-after-recheck-json", signal: syscall.SIGINT, exit: 130, point: afterSetup},
 	} {
+		if child != "" {
+			if child == tc.name {
+				os.Exit(interruptCommand(tc))
+			}
+			continue
+		}
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -53,26 +76,26 @@ func TestInterrupt(t *testing.T) {
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.exit {
 				t.Fatalf("want exit %d: %v, %s %s", tc.exit, err, &stdout, &stderr)
 			}
-			if strings.Contains(tc.name, "twice") {
-				if stdout.Len() != 0 || (strings.HasSuffix(tc.name, "json") && stderr.Len() != 0) {
+			if tc.twice {
+				if stdout.Len() != 0 || (!tc.text && stderr.Len() != 0) {
 					t.Errorf("second signal: %s %s", &stdout, &stderr)
 				}
-				if strings.HasSuffix(tc.name, "text") {
+				if tc.text {
 					_, warning, found := strings.Cut(stderr.String(), "prompt-jail: interrupted again.")
 					if !found || strings.Count(warning, "\n") != 1 || !strings.Contains(warning, "a fix may be incomplete") ||
-						!strings.Contains(warning, "Wait for any installer") || !strings.Contains(warning, "prompt-jail setup --dry-run") {
+						!strings.Contains(warning, "Wait for any installer") || !strings.Contains(warning, "prompt-jail setup --backend <name> --dry-run") {
 						t.Errorf("missing forced exit guidance: %s", &stderr)
 					}
 				}
 				return
 			}
 			const preview = "prompt-jail setup --backend podman --dry-run"
-			if strings.HasSuffix(tc.name, "text") {
+			if tc.text {
 				if stdout.Len() != 0 {
 					t.Errorf("unexpected stdout %s", &stdout)
 				}
 				outcome := "Interrupted fix for second"
-				if tc.name == "setup-after-failure-text" {
+				if tc.point == duringFailureRecheck {
 					outcome = "Fix failed for second"
 				}
 				for _, part := range []string{"Applied fix for first", outcome, "Skipped fix for third", "Settings still needs a manual fix.", "restart may be needed", "partial installation", preview} {
@@ -83,13 +106,13 @@ func TestInterrupt(t *testing.T) {
 				return
 			}
 			doc := requireFailure(t, execution{stdout.String(), stderr.String(), tc.exit}, "interrupted", tc.exit)
-			if tc.name == "doctor-json" {
+			if tc.point == duringDoctor {
 				if len(doc) != 1 {
 					t.Errorf("interrupted doctor included a report: %s", &stdout)
 				}
 				return
 			}
-			if tc.name == "setup-initial-json" {
+			if tc.point == duringInitialCheck {
 				if len(doc) != 1 || !strings.Contains(string(doc["error"]), "No fixes were applied") || !strings.Contains(string(doc["error"]), preview) {
 					t.Errorf("missing assurance before approval: %s", &stdout)
 				}
@@ -98,7 +121,7 @@ func TestInterrupt(t *testing.T) {
 			if string(doc["shared"]) != "null" || string(doc["checks"]) != "null" {
 				t.Errorf("got findings without a recheck: %s", &stdout)
 			}
-			if tc.name == "setup-after-recheck-json" {
+			if tc.point == afterSetup {
 				if strings.Count(string(doc["plan"]), `"outcome":"applied"`) != 3 || !strings.Contains(string(doc["error"]), preview) {
 					t.Errorf("missing completed repair outcomes or next step: %s", &stdout)
 				}
@@ -110,7 +133,7 @@ func TestInterrupt(t *testing.T) {
 			if !strings.Contains(string(doc["error"]), "restart may be needed") {
 				t.Errorf("missing uncertain restart warning: %s", &stdout)
 			}
-			if tc.name == "setup-term-json" && !strings.Contains(string(doc["error"]), "partial installation") {
+			if tc.repairError && !strings.Contains(string(doc["error"]), "partial installation") {
 				t.Errorf("repair diagnostic missing: %s", &stdout)
 			}
 			var steps []struct{ Outcome string }
@@ -121,15 +144,11 @@ func TestInterrupt(t *testing.T) {
 	}
 }
 
-func interruptCommand(scenario string) int {
+func interruptCommand(tc interruptScenario) int {
 	interrupt := func(ctx context.Context) error {
-		sig := syscall.SIGINT
-		if strings.Contains(scenario, "term") {
-			sig = syscall.SIGTERM
-		}
-		syscall.Kill(os.Getpid(), sig)
+		syscall.Kill(os.Getpid(), tc.signal)
 		<-ctx.Done()
-		if strings.Contains(scenario, "twice") {
+		if tc.twice {
 			syscall.Kill(os.Getpid(), syscall.SIGINT)
 			select {}
 		}
@@ -137,51 +156,50 @@ func interruptCommand(scenario string) int {
 	}
 	command := "setup"
 	args := []string{"--backend", "podman"}
-	if strings.HasPrefix(scenario, "doctor") {
+	if tc.point == duringDoctor {
 		command = "doctor"
 	} else {
 		args = append(args, "--yes")
 	}
-	if strings.HasSuffix(scenario, "json") {
+	if !tc.text {
 		args = append(args, "--output=json")
 	}
 	checks := prerequisiteChecks{}
-	late := scenario == "setup-after-recheck-json"
 	inspections := 0
 	for _, name := range []string{"first", "second", "third"} {
 		checks["podman"] = append(checks["podman"], backend.PrerequisiteCheck{Name: name, Run: func(ctx context.Context) (backend.PrerequisiteResult, error) {
 			inspections++
-			if inspections > 3 && scenario == "setup-after-failure-text" {
+			if inspections > 3 && tc.point == duringFailureRecheck {
 				// Stop during the recheck of a repair that already failed.
 				if inspections == 4 {
 					interrupt(ctx)
 				}
 				return backend.PrerequisiteResult{}, ctx.Err()
 			}
-			if inspections > 3 && late {
+			if inspections > 3 && tc.point == afterSetup {
 				return backend.PrerequisiteResult{Status: backend.PrerequisiteOK, Reason: "Installed."}, nil
 			}
 			if inspections > 3 {
 				os.Exit(20)
 			}
-			if command == "doctor" || scenario == "setup-initial-json" {
+			if tc.point == duringDoctor || tc.point == duringInitialCheck {
 				interrupt(ctx)
 				return backend.PrerequisiteResult{}, ctx.Err()
 			}
 			return backend.PrerequisiteResult{Status: backend.PrerequisiteMissing, Reason: "Missing.", Fix: "Install.", Repair: &backend.PrerequisiteRepair{Source: "Example", RequiresRestart: name == "second", Apply: func(ctx context.Context) error {
-				if late {
+				if tc.point == afterSetup {
 					return nil
 				}
 				switch name {
 				case "second":
-					if scenario == "setup-after-failure-text" {
+					if tc.point == duringFailureRecheck {
 						return errors.New("partial installation")
 					}
 					interrupt(ctx)
-					if scenario == "setup-term-json" || scenario == "setup-text" {
+					if tc.repairError {
 						return errors.New("partial installation")
 					}
-					if scenario == "setup-wrapped-json" {
+					if tc.wrapCancellation {
 						return fmt.Errorf("install: %w", ctx.Err())
 					}
 					return nil
@@ -192,16 +210,16 @@ func interruptCommand(scenario string) int {
 			}}}, nil
 		}})
 	}
-	if scenario == "setup-text" || scenario == "setup-after-failure-text" {
+	if tc.text && !tc.twice {
 		checks["podman"] = append(checks["podman"], checkResult("Settings", backend.PrerequisiteMissing, "Missing.", "Enable it manually."))
 	}
 	root := newRootCommandWithChecks(checks, prepareSetupPrompt)
-	if scenario == "setup-value-twice-json" {
+	if tc.flagValue {
 		// A value resembling --output cannot change the parsed output format.
 		root.PersistentFlags().String("label", "", "label")
 		args = append(args, "--label", "--output=text")
 	}
-	if late {
+	if tc.point == afterSetup {
 		// Signal between the completed action and publication of its result.
 		root.PersistentPostRun = func(cmd *cobra.Command, args []string) { interrupt(cmd.Context()) }
 	}

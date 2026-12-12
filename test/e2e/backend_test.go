@@ -17,7 +17,7 @@ proxmox  LXC containers on a Proxmox VE server  no              unknown
 Capabilities:
   shared-folders  Can share a folder from your workstation with a sandbox.
 
-This version has no prerequisite checks. When a later version adds them, run "prompt-jail setup --backend podman" to review fixes.
+No prerequisite checks are available for "prompt-jail setup --backend podman".
 `
 
 const backendListJSON = `{"backends":[` +
@@ -36,7 +36,7 @@ func TestBackendListShowsEachBackendWithItsCapabilities(t *testing.T) {
 			case "windows":
 				text = strings.Replace(text, "--backend podman", "--backend wslc", 1)
 			default:
-				text = strings.Replace(text, `run "prompt-jail setup --backend podman" to review fixes`, `run "prompt-jail doctor" to check prerequisites`, 1)
+				text = strings.Replace(text, "prompt-jail setup --backend podman", "prompt-jail doctor", 1)
 			}
 			want := invocation{stdout: text}
 			if got != want {

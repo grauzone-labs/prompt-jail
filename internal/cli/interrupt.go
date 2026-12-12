@@ -70,7 +70,7 @@ func (state *interruptState) listen(stderr io.Writer) (context.Context, func()) 
 			case <-signals:
 				if !state.jsonOutput.Load() {
 					fmt.Fprintln(stderr, "prompt-jail: interrupted again. If setup was running, a fix may be incomplete. "+
-						`Wait for any installer to finish, then run "prompt-jail setup --dry-run" with the same backend before retrying.`)
+						`Wait for any installer to finish, then run "prompt-jail setup --backend <name> --dry-run" for the same backend before retrying.`)
 				}
 				os.Exit(status)
 			}
