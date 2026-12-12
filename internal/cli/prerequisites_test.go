@@ -650,6 +650,9 @@ func TestHelpExplainsUnavailableChecks(t *testing.T) {
 		args := []string{command, "--help"}
 		empty := executeOn(newRootCommandWithChecks(nil, prepareSetupPrompt), args)
 		const unavailable = "This version has no prerequisite checks"
+		if !strings.Contains(strings.Join(strings.Fields(empty.stdout), " "), `"prompt-jail backend list" shows each backend's readiness`) {
+			t.Errorf("%s help should tell users where to find readiness for each backend", command)
+		}
 		if empty.exitCode != 0 || !strings.Contains(empty.stdout, unavailable) || !strings.Contains(empty.stdout, "readiness is unknown") || !strings.Contains(empty.stdout, "meets the prerequisites") {
 			t.Errorf("%s help should explain why readiness is unknown", command)
 		}
@@ -681,7 +684,7 @@ func TestUnreadableConfirmationStopsSetup(t *testing.T) {
 	if got.exitCode != 1 || got.stdout != "" || !strings.Contains(got.stderr, "read setup confirmation: "+io.ErrClosedPipe.Error()) {
 		t.Fatalf("read error: %+v", got)
 	}
-	if help := execute([]string{"setup", "--help"}); !strings.Contains(help.stdout, "If setup cannot read your answer, it applies no fixes.") {
+	if help := execute([]string{"setup", "--help"}); !strings.Contains(strings.Join(strings.Fields(help.stdout), " "), "If setup cannot read your answer, it applies no fixes.") {
 		t.Error("setup help does not explain an unreadable answer")
 	}
 }

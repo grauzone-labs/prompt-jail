@@ -27,7 +27,7 @@ func TestEveryKnownBackendHasAValidDeclarationAndANameOfItsOwn(t *testing.T) {
 	}
 }
 
-const noDoctorChecksHint = `No prerequisite checks included. See "prompt-jail doctor -h".
+const noDoctorChecksHint = `This version can't check readiness. See "prompt-jail doctor -h".
 `
 
 // These backends are made up, so that the list also shows what the
@@ -254,7 +254,7 @@ func TestReadinessWithOnlySharedChecks(t *testing.T) {
 		!strings.Contains(got.stdout, "prompt-jail setup --backend podman") || !strings.Contains(got.stdout, "review and apply shared fixes only") {
 		t.Errorf("want a hint limited to shared prerequisites: %+v", got)
 	}
-	if got := list("--help"); got.exitCode != 0 || strings.Contains(got.stdout, "No prerequisite checks included") {
+	if got := list("--help"); got.exitCode != 0 || strings.Contains(got.stdout, "This version can't check readiness") {
 		t.Errorf("help misrepresents available checks: %+v", got)
 	}
 }

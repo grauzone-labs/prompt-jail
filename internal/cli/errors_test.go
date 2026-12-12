@@ -97,8 +97,8 @@ func TestTextDiagnosticsKeepEveryDetailRegardlessOfCode(t *testing.T) {
 		var stderr bytes.Buffer
 		err := withCode(code, &detailedError{summary: "failed", details: []string{"first", "second"}})
 		printError(&stderr, err)
-		if !strings.HasSuffix(stderr.String(), "\n  first\n  second\n") {
-			t.Errorf("%s lost details: %q", errorCodes[code].name, stderr.String())
+		if stderr.String() != "prompt-jail: failed\n  first\n  second\n" {
+			t.Errorf("%s changed the diagnostic: %q", errorCodes[code].name, stderr.String())
 		}
 	}
 }

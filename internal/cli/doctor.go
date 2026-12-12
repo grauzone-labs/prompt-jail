@@ -46,7 +46,7 @@ Each check has a "name", "status", "reason" and "fix". The JSON status is
 				selected = []backendRegistration{registered}
 			}
 			if !registry.hasChecks(selected...) {
-				return options.output.noPrerequisiteChecks(cmd.Name(), name)
+				return noPrerequisiteChecks(cmd.Name(), name)
 			}
 			report := doctorResult{registry.inspect(cmd.Context(), selected)}
 			if err := report.findings().inspectionFailure(); err != nil {

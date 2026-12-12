@@ -30,27 +30,26 @@ func newSetupCommand(options *globalOptions, registry prerequisiteRegistry, prep
 The plan lists automatic fixes, their sources and manual steps. It also
 shows which fixes need administrator rights or a restart.
 
-Use --dry-run to preview the plan. Run setup without it to apply fixes.
-Wait for the question. Setup discards earlier input.
-If setup cannot read your answer, it applies no fixes.
-If the terminal cannot discard input, setup refuses to prompt. Review
-the plan with --dry-run before using --yes to apply it without asking.
-JSON mode never prompts and requires --dry-run or --yes.` + setupDefaultsHelp(registry.backends) + registry.noChecksHelp() + `
+Preview with --dry-run. To apply fixes, run setup and wait for the question.
+Setup discards earlier input. If setup cannot read your answer, it applies
+no fixes. If your terminal cannot discard input, setup refuses to ask.
+Review the plan with --dry-run before using --yes to apply it without a
+prompt. JSON mode requires --dry-run or --yes and never prompts.` + setupDefaultsHelp(registry.backends) + registry.noChecksHelp() + `
 
-A failed fix stops later fixes. Unless interrupted, setup rechecks after
-attempting fixes. Setup exits 0 if all checks pass or only a restart remains.
+A failed fix stops later fixes. Setup rechecks after attempting fixes
+unless interrupted. It exits 0 if all checks pass or only a restart remains.
 A dry run also exits 0 for missing or outdated prerequisites. Setup exits 1
-if no checks are available, a check or fix fails, or a prerequisite still
-needs a fix after setup. Setup also exits 1 if it cannot ask for approval,
-you decline, or the answer is unreadable, incomplete or too long.
+if no checks exist, a check or fix fails, or a prerequisite remains unmet.
+It also exits 1 if it cannot ask for approval, you decline, or the answer
+is unreadable, incomplete or too long.
 
-Ctrl-C during the initial checks or at the prompt stops setup before any
-fix runs. During a fix, Ctrl-C asks it to stop. Setup skips later fixes and
-reports each step without rechecking. It discards any unfinished recheck.
-Ctrl-C exits 130, as does Ctrl-Break on Windows. SIGTERM exits 143.
-A second signal forces exit and can cut off the report. An installer may
-keep running. Wait for it to finish, then preview again with the same
-backend and --dry-run.` + backendNamesHelp(registry.backends),
+Ctrl-C during initial checks or at the prompt prevents all fixes. During
+a fix, Ctrl-C asks it to stop. Setup skips later fixes and reports each
+step without rechecking. It discards any unfinished recheck.
+
+Ctrl-C and Windows Ctrl-Break exit 130. SIGTERM exits 143. A second signal
+forces exit and may cut off the report. An installer may keep running.
+Wait for it to finish, then use --dry-run with the same backend.` + backendNamesHelp(registry.backends),
 		Example: `  # Preview what setting up Podman would change
   prompt-jail setup --backend podman --dry-run
 
@@ -95,8 +94,8 @@ func setupDefaultsHelp(backends []backendRegistration) string {
 	if len(defaults) == 0 {
 		return "\n\nChoose a backend with --backend."
 	}
-	return "\n\nSetup selects a default backend on these operating systems.\n  " + strings.Join(defaults, "\n  ") +
-		"\nOn other operating systems, choose a backend with --backend."
+	return "\n\nSetup defaults to " + strings.Join(defaults, " and ") +
+		".\nOn other operating systems, choose a backend with --backend."
 }
 
 func defaultSetupBackend(backends []backendRegistration, operatingSystem string) (backendRegistration, bool) {
@@ -113,18 +112,18 @@ func (registry prerequisiteRegistry) runSetup(cmd *cobra.Command, options *globa
 	hasChecks := registry.hasChecks(selected)
 	if options.output == formatJSON && !yes && !options.dryRun {
 		if !hasChecks {
-			return confirmationRequired("setup cannot ask for confirmation in JSON mode",
-				fmt.Sprintf("This version has no prerequisite checks for %s, so there is no plan to preview with --dry-run or apply with --yes.", selected.Name),
+			return confirmationRequired(fmt.Sprintf("setup cannot ask for confirmation in JSON mode. This version has no prerequisite checks for %s", selected.Name),
+				"There is no plan to preview with --dry-run or apply with --yes.",
 				noChecksGuidance(cmd.Name(), selected.Name))
 		}
 		return confirmationRequired("setup needs confirmation. " + previewBeforeApproval)
 	}
+	if !hasChecks {
+		return noPrerequisiteChecks(cmd.Name(), selected.Name)
+	}
 	changes := newSetupRun(selected.Name)
 	if err := interruptStateFrom(ctx).trackChanges(changes); err != nil {
 		return err
-	}
-	if !hasChecks {
-		return options.output.noPrerequisiteChecks(cmd.Name(), selected.Name)
 	}
 	observed, err := registry.inspectSetup(ctx, selected)
 	if err != nil {

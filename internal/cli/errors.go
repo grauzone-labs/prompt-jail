@@ -32,13 +32,14 @@ func newUsageError(cmd *cobra.Command, format string, args ...any) *usageError {
 	}
 }
 
-// detailedError is a failure that takes more than one line to report, such
-// as a file with several problems: printError writes the summary and, below
-// it, every detail on a line of its own.
+// detailedError carries a summary and optional details. Both formats keep
+// every detail. JSON can also include a hint for scripts without changing
+// an existing text diagnostic.
 type detailedError struct {
-	summary string
-	details []string
-	cause   error
+	summary  string
+	details  []string
+	jsonHint string
+	cause    error
 }
 
 func (e *detailedError) Error() string { return e.summary }
@@ -114,17 +115,16 @@ func isCommandOf(parent *cobra.Command, name string) bool {
 
 // failureMessage places a report reference before the next step only in
 // text mode. A JSON report has no field order or punctuation before lists.
-func failureMessage(format outputFormat, code errorCode, err error) string {
+func failureMessage(format outputFormat, err error) string {
 	message := err.Error()
-	if format == formatText && code == codeDefinitionInvalid {
-		message += ":"
-	}
 	var failed *failedReport
 	if !errors.As(err, &failed) {
 		return message
 	}
 	if format == formatText {
-		message += failed.textReference()
+		if reference := failed.textReference(); reference != "" {
+			message += ". " + reference
+		}
 	}
 	if failed.next != "" {
 		message += ". " + failed.next
@@ -137,8 +137,8 @@ func printError(stderr io.Writer, err error) int {
 	if err == nil {
 		return commandline.ExitOK
 	}
-	code, status := classifyFailure(err)
-	message := failureMessage(formatText, code, err)
+	_, status := classifyFailure(err)
+	message := failureMessage(formatText, err)
 	fmt.Fprintf(stderr, "prompt-jail: %s\n", terminal.Line(message))
 	var detailed *detailedError
 	if errors.As(err, &detailed) {
@@ -238,9 +238,16 @@ func classifyFailure(err error) (errorCode, int) {
 // describeFailure preserves the message and individual detail lines for JSON.
 func describeFailure(code errorCode, err error) jsonFailure {
 	var detailed *detailedError
-	problem := jsonFailure{Code: errorCodes[code].name, Message: failureMessage(formatJSON, code, err), Details: []string{}}
+	problem := jsonFailure{Code: errorCodes[code].name, Message: failureMessage(formatJSON, err), Details: []string{}}
 	if errors.As(err, &detailed) {
+		// In text, a colon can introduce the lines that follow the summary.
+		if len(detailed.details) > 0 {
+			problem.Message = strings.TrimSuffix(problem.Message, ":")
+		}
 		problem.Details = append(problem.Details, detailed.details...)
+		if detailed.jsonHint != "" {
+			problem.Details = append(problem.Details, detailed.jsonHint)
+		}
 	}
 	return problem
 }

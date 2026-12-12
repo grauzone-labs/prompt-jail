@@ -239,11 +239,10 @@ func (registry prerequisiteRegistry) readinessHint(operatingSystem string) strin
 	if hasDefault {
 		command = backendCommand("setup", selected.Name)
 	}
-	// The short help option keeps the command on an 80-column terminal.
-	help := command + " -h"
+	help := shortHelpCommand(command)
 	switch {
 	case !registry.hasChecks(registry.backends...):
-		return fmt.Sprintf("No prerequisite checks included. See %q.", help)
+		return fmt.Sprintf("This version can't check readiness. See %q.", help)
 	case !hasDefault:
 		return fmt.Sprintf("Run %q to check prerequisites.", command)
 	case !registry.hasChecks(selected):

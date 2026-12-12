@@ -42,8 +42,8 @@ JSON mode never prompts, so it cannot return "cancelled" today.
 
 Ctrl-C, Ctrl-Break on Windows or SIGTERM stops the command. In JSON mode
 the error code is "interrupted". A second signal forces immediate exit
-and can leave output empty or incomplete.
-In text mode, a forced exit prints one final line on stderr.
+and can leave output empty or incomplete. In text mode, a forced exit
+prints one final line on stderr.
 
 Exit codes:
     0  the command succeeded

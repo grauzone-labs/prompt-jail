@@ -284,9 +284,8 @@ func TestJSONSetupExplainsWhenNoPlanCanBePreviewed(t *testing.T) {
 	if err := json.Unmarshal(doc["error"], &problem); err != nil {
 		t.Fatal(err)
 	}
-	if problem.Message != "setup cannot ask for confirmation in JSON mode" || len(problem.Details) != 2 ||
-		!strings.Contains(problem.Details[0], "no prerequisite checks for podman") ||
-		!strings.Contains(problem.Details[0], "no plan to preview with --dry-run or apply with --yes") ||
+	if !strings.Contains(problem.Message, "confirmation in JSON mode") || !strings.Contains(problem.Message, "no prerequisite checks for podman") ||
+		len(problem.Details) != 2 || !strings.Contains(problem.Details[0], "no plan to preview with --dry-run or apply with --yes") ||
 		!strings.Contains(problem.Details[1], "prompt-jail setup --backend podman --help") {
 		t.Errorf("want a short refusal with the reason and next step in details: %s", got.stdout)
 	}
@@ -323,5 +322,19 @@ func TestInterruptReportCannotBeReplaced(t *testing.T) {
 	err := state.trackChanges(newSetupRun("wslc"))
 	if err == nil || state.reporter != first {
 		t.Fatal("a second registration must fail and preserve the original report")
+	}
+}
+
+func TestSetupWithoutChecksDoesNotSuggestAPreviewOnInterrupt(t *testing.T) {
+	root := newRootCommandWithChecks(nil, prepareSetupPrompt)
+	state := new(interruptState)
+	ctx, stop := context.WithCancelCause(context.WithValue(context.Background(), interruptStateKey{}, state))
+	args := []string{"setup", "--backend", "podman", "--dry-run"}
+	root.SetContext(withTypedWords(ctx, args))
+	root.SetArgs(args)
+	stop(&interruption{130})
+	err := executeCommand(root, args, state)
+	if code, status := classifyFailure(err); code != codeInterrupted || status != 130 || strings.Contains(err.Error(), "--dry-run") {
+		t.Errorf("want an interrupt without a preview suggestion, got %v (exit %d)", err, status)
 	}
 }

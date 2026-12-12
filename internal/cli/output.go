@@ -71,9 +71,9 @@ func (r *failedReport) Unwrap() error { return r.error }
 func (r *failedReport) textReference() string {
 	switch {
 	case errors.Is(r.error, errInspectionFailed):
-		return ". See the details above"
+		return "See the details above"
 	case errors.Is(r.error, errPrerequisitesUnmet):
-		return ". See the report above for fixes"
+		return "See the report above for fixes"
 	default:
 		return ""
 	}
