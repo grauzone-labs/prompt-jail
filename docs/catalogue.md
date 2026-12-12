@@ -42,7 +42,7 @@ Run `prompt-jail module list --offline --output json`. A source build prints the
 
 **Error with no list (exit 1).** Retry with `--offline` to see the baseline. If that fails too, see [build errors](#build-errors). Ask whoever supplied your CLI for the catalogue publisher's contact details.
 
-For network errors, match the message after `catalogue download failed` to the table without the status code. Retry later for HTTP 5xx from the server or proxy.
+For network errors, look up the words after `catalogue download failed`. For example, look up `proxy returned HTTP 407` under `proxy returned HTTP`. Retry later for HTTP 5xx from the server or proxy.
 
 | Message | What to do |
 | --- | --- |
@@ -54,14 +54,21 @@ For network errors, match the message after `catalogue download failed` to the t
 
 ### Rejected catalogues
 
-For `invalid embedded baseline`, see [build errors](#build-errors). For a rejected download, use `--offline` and send the error and `prompt-jail version` output to the publisher. Version numbers and file names below are examples.
+For `invalid embedded baseline`, see [build errors](#build-errors). For a rejected download, use `--offline` and send the full error and `prompt-jail version` output to the publisher.
 
-- `catalogue must use schema 1` means the publisher needs to correct the schema.
-- For `unsupported catalogue schema`, request a compatible CLI or ask the publisher to keep serving schema 1.
-- `downloaded catalogue version 1 is older than embedded version 2` or `downloaded catalogue differs from the embedded baseline at version 2` means the download failed the [version check](#limits-of-verification).
-- `catalogue purpose must be prompt-jail/catalogue` or a `catalogue document` error with a `byte offset` points to a problem in the signed JSON.
-- `the file "requirements.txt" is missing` means a definition names a file the publisher left out. An extra file produces `no step references the file "extra"` or `the catalogue contains a file that no step references`.
-- Other rejections include `catalogue signature rejected`, `signed catalogue is missing or malformed` and `signed catalogue exceeds the 16 MiB limit`.
+In `catalogue download failed: catalogue definition 2: the file "requirements.txt" is missing`, the second definition names a file the publisher left out. Numbers and names in these examples vary.
+
+| Problem | Message excerpts |
+| --- | --- |
+| Extra file | `no step references the file "extra"` or `the catalogue contains a file that no step references` |
+| Invalid or repeated definition | `catalogue definition 1 is invalid (2 problems reported)` or `catalogue defines module "example" more than once` |
+| Signature | `catalogue signature rejected` or `catalogue signature is missing or uses an unsupported format` |
+| Response | `signed catalogue is missing or malformed` or `signed catalogue exceeds the 16 MiB limit` |
+| [Version check](#limits-of-verification) | `downloaded catalogue version 1 is older than embedded version 2` or `downloaded catalogue differs from the embedded baseline at version 2` |
+| Signed JSON | `catalogue document is not valid JSON` or a `catalogue document` error with a `byte offset` |
+| Required fields | `catalogue purpose must be prompt-jail/catalogue` or `catalogue must contain a positive version and a definitions array` |
+
+For `catalogue must use schema 1`, ask the publisher to correct the schema. For `unsupported catalogue schema`, request a compatible CLI or ask the publisher to keep serving schema 1.
 
 ### Build errors
 
@@ -105,7 +112,7 @@ Maintainers need Bash on Linux with Go, jq 1.7 (decimal support), OpenSSL 3 and 
 
 Use UTF-8 JSON with the purpose and schema shown below, a positive integer version and a definitions array. The CLI rejects unknown fields, duplicate keys and repeated kind/name pairs.
 
-This CLI rejects newer schemas. Keep serving schema 1 at the existing URL when introducing a new schema. Changing the URL requires a new CLI build.
+Give each schema its own URL, for example `/schema-1/catalogue.json`. This CLI rejects newer schemas. When a new CLI uses `/schema-2/catalogue.json`, keep serving schema 1 at its original URL for supported older CLIs. Changing the built-in URL requires a new build.
 
 ```json
 {
@@ -154,7 +161,7 @@ Applying `@base64` to the whole document encodes file contents twice. The 16 MiB
 
 #### Check the signed catalogue offline
 
-Check size and signature. The Go overlay (`overlay.json`) substitutes your baseline and settings without editing repository files. `-require-catalogue-server` rejects `null` in `server.json`.
+Run this check on every revision before publishing. It verifies the signature and reports the signed size and bytes remaining under the 16 MiB limit. The Go overlay (`overlay.json`) substitutes your baseline and settings without editing repository files. `-require-catalogue-server` rejects `null` in `server.json`.
 
 ```bash
 (
