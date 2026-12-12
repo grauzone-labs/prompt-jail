@@ -20,12 +20,13 @@ For example, `pjail module list --output json` prints this in a source build.
 | `agents` or `modules` | A list sorted by name. Each entry has `name`, `version` and `description`. |
 
 A build configured with a catalogue server verifies the baseline first and
-tries a fresh HTTPS request on each list call. If the server or your proxy
-is unreachable, or five seconds pass before the response headers arrive,
-the command uses the baseline. The source in the result tells you when
-this happened. A certificate error, an HTTP error from the server or proxy,
-a redirect, an incomplete response body or a failed verification ends the
-command with exit code 1. The five-second limit includes reading the body.
+makes a new HTTPS request each time you list components. If the server
+or your proxy is unreachable, the command uses the baseline. If the
+five-second request deadline passes before the response headers arrive,
+the command uses the baseline, but if it passes while reading the body,
+the command fails. A certificate error, an HTTP error from the server or
+proxy, a redirect, an incomplete response body or a failed verification
+also ends the command with exit code 1.
 
 The client refuses revisions older than its baseline. It keeps no history
 of previously fetched revisions. A server could therefore replay an older
@@ -58,6 +59,8 @@ YAML alone.
 
 ## Sign a catalogue and build the CLI
 
+[ADR 0021](adr/0021-signed-catalogue-published-separately-with-gated-bumps.md)
+explains how the catalogue is published separately from the CLI.
 Catalogue publication and release automation are planned. The following
 manual example uses Bash on Linux, Go, Cosign 3.1.6, OpenSSL and jq.
 Run it from the repository root with `catalogue_dir` set to the absolute
@@ -113,3 +116,10 @@ the baseline and every downloaded catalogue.
 
 Run `bin/prompt-jail module list --output json` and check that `source` is
 `remote` with the server running and `embedded` with it unreachable.
+
+The overlay leaves the regular source build unchanged. The private key
+for the initial source baseline was discarded after signing. To replace
+that baseline, sign the new document with a fresh key and update both
+`internal/catalogue/baseline.json` and `sourcePublicKey` in
+`internal/catalogue/catalogue.go` together. Use the same signed response
+and base64-encoded DER public key formats as in the example above.

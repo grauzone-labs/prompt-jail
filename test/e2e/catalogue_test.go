@@ -47,6 +47,8 @@ func TestAgentListRequiresAvailable(t *testing.T) {
 }
 
 func TestConfiguredCatalogue(t *testing.T) {
+	// These tests use run with a configured binary because promptJail
+	// uses the source baseline and has no catalogue server.
 	fixture := newCatalogueFixture(t)
 	t.Run("verified definitions", fixture.listVerified)
 	t.Run("reject tampering", fixture.rejectTampering)
@@ -58,6 +60,7 @@ func TestConfiguredCatalogue(t *testing.T) {
 			t.Fatalf("untrusted server = %v, want a certificate error", out)
 		}
 	})
+	// Run this last because it closes the shared loopback server.
 	t.Run("offline", fixture.offline)
 }
 
@@ -254,10 +257,10 @@ func (fixture *catalogueFixture) rejectInvalidResponses(t *testing.T) {
 			"line 1: a definition needs the field \"version\"\n  line 1: a definition needs the field \"description\""},
 		{"missing signed file",
 			signed(strings.Replace(string(fixture.document), `"requirements.txt":"cnVmZj09MC42LjkK",`, "", 1)),
-			`is missing "requirements.txt"`},
+			`the file "requirements.txt" is missing`},
 		{"unreferenced signed file",
 			signed(strings.Replace(string(fixture.document), `"files":{`, `"files":{"extra":"AA==",`, 1)),
-			"no step references"},
+			`no step references the file "extra"`},
 		{"older signed revision",
 			signed(`{"schema":1,"version":1,"definitions":[]}`), "older than embedded version 2"},
 		{"invalid signed revision",
